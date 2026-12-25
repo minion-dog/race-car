@@ -1334,6 +1334,13 @@ class App:
             warn.append("CAR ANSWERS %.1f s LATE" % rl)
         if not self.car.allow and self.state in ("AUTO", "MANUAL"):
             warn.append("NO FRESH PICTURE - CAR STOPPED")
+        # REAL (21 Dec 23:24): with a weak battery 0xA8 gave 5 cm/s and full lock did not turn the car. Say it on the screen.
+        weak = (self.state == "AUTO" and self.car.raw is not None and self.car.raw[1] >= 0xA2 and self.speed.v < 8.0)
+        self._weak_t0 = (getattr(self, "_weak_t0", None) or now) if weak else None
+        if self._weak_t0 is not None and now - self._weak_t0 > 2.0:
+            self._weak_show = now
+        if now - getattr(self, "_weak_show", -99.0) < 6.0:
+            warn.append("CAR IS WEAK - CHARGE IT")
         for i, wtxt in enumerate(warn):
             (tw, _), _ = cv2.getTextSize(wtxt, F, 0.7, 2)
             txt(wtxt, (1250 - tw, 50 + 34 * i), 0.7, (60, 60, 255), 2)
@@ -1877,7 +1884,7 @@ class App:
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
                 if not self.video.is_file:                   # how late the car answers depends on the video reader in use
-                    self.pilot.cfg["delay_s"] = 0.36 if (self.video.one_thread and (self.video.dec_threads or 1) <= 1) else 0.80
+                    self.pilot.cfg["delay_s"] = 0.17 if (self.video.one_thread and (self.video.dec_threads or 1) <= 1) else 0.80
                 if self.resp["last"] is not None and 0.15 < self.resp["last"] < 1.5:
                     self.pilot.cfg["delay_s"] = float(np.clip(self.resp["last"] - 0.05, 0.2, 1.0))   # ... or better: what was just measured
                 print("[race] the driver counts on the car answering %.2f s late" % self.pilot.cfg["delay_s"])
@@ -2267,7 +2274,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v16 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v17 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))

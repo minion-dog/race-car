@@ -65,11 +65,11 @@ DEFAULTS = {
                               #   turns on about 20 cm, the right on 8.5, so a left bend has to be started much earlier
     "extend_cm": 14.0,        # the seen row is continued this far along its own bend (the car must know where the road goes
                               #   after the last dash it can see, or it straightens in the middle of a corner)
-    "delay_s": 0.36,          # how late the car answers. OURS: 0.80 s with the old video reader. With one decoder thread the
+    "delay_s": 0.17,          # how late the car answers. OURS: 0.80 s with the old video reader. With one decoder thread the
                               #   picture part should fall from about 0.63 to 0.19 s (OTHER TEAM, maayancohen-coder) -> about 0.36
     "predict": True,          # move the seen row to where the car will be after delay_s (from the commands already sent)
     # OURS (338 rolling pictures of 20 Dec): curvature (1/cm, + = left) for a wheel command (0 = full left ... 100 = full right)
-    "steer_map": [[0, 0.050], [30, 0.025], [42, 0.0045], [50, 0.0017], [58, -0.0144], [70, -0.047], [100, -0.120]],
+    "steer_map": [[0, 0.064], [30, 0.025], [42, 0.0045], [50, 0.0017], [58, -0.0144], [70, -0.040], [100, -0.105]],
     "cam_ahead_cm": 3.5,      # OTHER TEAM: camera ahead of the rear axle
     "smooth": 0.35,           # steering smoothing per picture (0 = none)
     "min_dashes": 3,          # how many marks in a row make "the dashed line"
@@ -80,6 +80,9 @@ DEFAULTS = {
     # ---- 20 Dec; the driver assumes 195. v9 only READS the row and logs it (columns horizon_read / horizon_used).
     # ---- Using it is switched off: in the replica, where the true row is known, the reading was up to 8 rows off after
     # ---- a put-back and the car did worse (fixed row: 3.4-4.0 laps and 2-7 exits a minute; with reading: 0.4-4.0 and 1-15).
+    "horizon_row": 205.0,     # the camera row the driver starts with (REAL, 21 Dec: 205-212; 20 Dec: 195-197)
+    "lane_row_auto": False,   # OFF: it needs the lane width, and that differs per board (map: pink 11.8, white 10.2 cm)
+    "lane_cm": 11.8,          # middle of the left edge line to middle of the right one (board maps; his ruler: 12)
     "horizon_auto": False,    # True = use the row it reads (NOT ready, see above)
     "horizon_min": 184.0,     # GUESS: never use a row outside these two
     "horizon_max": 216.0,
@@ -92,10 +95,10 @@ DEFAULTS = {
     # ---- v11 (21 Dec evening): the car sets its own throttle. REAL (21 Dec, 20:46 run): at 0x96 the car crawled 1-8 cm/s
     # ---- (on 20 Dec the same byte gave 23 cm/s). Rule: no keys during a race. So: measure the speed from the dashes and
     # ---- raise the cruise byte until the car really rolls; lower it if it is too fast.
-    "speed_target_cm_s": 15.0,  # like the team in his 21:23 video: slow, steady, no exits (about 15 cm/s)
+    "speed_target_cm_s": 18.0,  # like the team in his 21:23 video: slow, steady, no exits (about 15 cm/s)
     "speed_band_cm_s": 3.0,   # inside target +- band: leave the byte alone
     "speed_step_s": 0.35,     # at most one byte step this often
-    "cruise_min": 0x96,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
+    "cruise_min": 0x90,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
     "cruise_max": 0xA4,
 }
 
@@ -253,6 +256,49 @@ def horizon_from_dashes(row_px, cam):
     return float(HORIZON_ROWS[k])
 
 
+def lane_row(row_px, small, h_cm, lane_cm):
+    """The camera row (horizon) from the LANE WIDTH: at picture row v the lane is lane_cm * (v - horizon) / h_cm pixels wide,
+    whatever the lens is. Only on a straight piece with both edge lines in view; None otherwise.
+    REAL films: 20 Dec 23:15 pink 197; 21 Dec white 20:46 211, 21:47 212, 22:53 205 (the camera moves between runs)."""
+    q = np.array(row_px, float)
+    if len(q) < 4:
+        return None
+    a = np.polyfit(q[:, 1], q[:, 0], 1)
+    if np.abs(np.polyval(a, q[:, 1]) - q[:, 0]).max() > 6 or abs(a[0]) > 1.2:
+        return None
+    g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) if small.ndim == 3 else small
+    V, D = [], []
+    ker = np.ones((1, 81), np.uint8)
+    for v in range(232, 320, 4):
+        row = g[v:v + 1]
+        bg = cv2.morphologyEx(row, cv2.MORPH_CLOSE, ker)[0].astype(float)
+        dk = (row[0].astype(float) < 0.6 * bg) & (bg > 70)
+        u0 = float(np.polyval(a, v))
+        if not 60 < u0 < 580:
+            continue
+        L = np.flatnonzero(dk[:int(u0 - 40)]) if u0 > 41 else np.zeros(0, int)
+        R = np.flatnonzero(dk[int(u0 + 40):]) + int(u0 + 40)
+        if len(L) == 0 or len(R) == 0:
+            continue
+        l0 = l1 = int(L[-1])
+        while l0 > 0 and dk[l0 - 1]:
+            l0 -= 1
+        r0 = r1 = int(R[0])
+        while r1 < len(dk) - 1 and dk[r1 + 1]:
+            r1 += 1
+        l, r = 0.5 * (l0 + l1), 0.5 * (r0 + r1)
+        if l < 3 or r > len(dk) - 4 or not 0.6 < (u0 - l) / max(r - u0, 1.0) < 1.65:
+            continue
+        V.append(v)
+        D.append(r - l)
+    if len(V) < 6:
+        return None
+    hz = np.array(V) - np.array(D) * h_cm / lane_cm
+    if np.percentile(hz, 80) - np.percentile(hz, 20) >= 8:
+        return None
+    return float(np.median(hz))
+
+
 def dash_speed(prev, chain, t):
     """Speed in cm/s from the dashes themselves: how much closer did each one come since the last picture.
     prev = (time, dash row of the last picture) or None. Returns None when it cannot be measured in this picture."""
@@ -287,10 +333,13 @@ class Pilot:
         self.cfg.setdefault("nudge_max", 0)
         self.cam = Cam()
         self.hz_read = None                                      # the horizon row as read from the dashes (None = not read yet)
+        self.cam.horizon = float(self.cfg["horizon_row"])
         self.eyes = Eyes(self.cam, self.cfg)
         self.eyes.out_bias = float(self.cfg["horizon_bias"]) if self.cfg["horizon_auto"] else 0.0
         self.map = None
         self.power = None
+        self.row_votes = []                                      # camera rows read from the lane width (kept over put-backs)
+        self.n_pic = 0
         self.cruise_now = int(self.cfg["cruise_byte"])          # the throttle the car found it needs (kept over put-backs)
         self.t_adapt = -1e9
         self.reset()
@@ -417,6 +466,17 @@ class Pilot:
     def step(self, small, t):
         c = self.cfg
         self.eyes.look(small)
+        self.n_pic += 1
+        if c["lane_row_auto"] and (len(self.row_votes) < 8 or self.n_pic % 4 == 0):
+            hz = lane_row(self.eyes.row_px, small, self.cam.height_cm, c["lane_cm"])
+            if hz is not None and 186.0 <= hz <= 222.0:
+                self.row_votes = (self.row_votes + [hz])[-25:]
+                if len(self.row_votes) >= 4:
+                    new = float(np.median(self.row_votes))
+                    if abs(new - self.cam.horizon) >= 2.0:
+                        self.eyes.set_horizon(new)
+                        self.prev = None                           # the old dash places were measured with the old row
+                        self.eyes.look(small)
         chain = self.eyes.chain
         if chain:                                                  # the horizon row as the dashes show it: logged, and used
             hz = horizon_from_dashes(self.eyes.row_px, self.cam)   # only if horizon_auto is on (it is off: see DEFAULTS)
