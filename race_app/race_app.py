@@ -1038,6 +1038,7 @@ class App:
                 self.test_msg = f"RACE OVER: {self.laps} laps, {self.putbacks} put-backs"
                 print(f"[race] over: laps {self.laps}, put-backs {self.putbacks}, lap times {[round(t, 1) for t in self.lap_times]}")
                 self.race_t0 = None
+                self.end_race_files()
             if self.auto is not None:
                 w, s = self.auto_step(now)
             elif self.test:
@@ -1110,6 +1111,8 @@ class App:
             elif ch == "g":
                 self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, driving by itself (X = stop)"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
+                if self.rec is None:
+                    self.toggle_rec()          # every race is filmed: car camera + dashboard
                 print("[race] start")
             elif ch == "l" and self.state != "MANUAL":
                 self.laps += 1
@@ -1129,6 +1132,7 @@ class App:
                 if self.race_t0 is not None:
                     print(f"[race] stopped by hand at {now - self.race_t0:.1f} s: laps {self.laps}, put-backs {self.putbacks}")
                     self.race_t0 = None
+                    self.end_race_files()
             elif ch == "r":
                 self.toggle_rec()
             elif self.state == "MANUAL":
@@ -1190,6 +1194,22 @@ class App:
                 self.test_msg = f"AUTO TEST saved in {self.out_dir.name} (zip failed: {e})"
         threading.Thread(target=work, daemon=True).start()
         return 50.0, 0.0
+
+    def end_race_files(self):
+        """Race over: stop the recording and zip the whole folder (videos + telemetry) for Claude."""
+        if self.rec is not None:
+            self.toggle_rec()
+        msg = self.test_msg
+        def work():
+            import shutil
+            try:
+                self.log.flush()
+                z = shutil.make_archive(str(self.out_dir), "zip", str(self.out_dir))
+                self.test_msg = f"{msg}  |  videos saved: send {Path(z).name} (Desktop) to Claude"
+                print("[race] saved", z)
+            except Exception as e:
+                self.test_msg = f"{msg}  |  saved in {self.out_dir.name} (zip failed: {e})"
+        threading.Thread(target=work, daemon=True).start()
 
     def toggle_rec(self):
         if self.rec is None:
