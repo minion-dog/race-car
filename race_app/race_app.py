@@ -320,7 +320,7 @@ class DashFinder:
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import pilot as PILOT        # v6: the new driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
+import pilot0 as PILOT        # v6: the new driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
 CFG = {
     "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
@@ -432,9 +432,15 @@ class CarLink:
             time.sleep(1.0 / CFG["cmd_hz"])
 
     def set(self, w, s):
+        """A new command goes out at once; an unchanged one at most every 20 ms (the loop can spin much faster than
+        the car needs: 187 packets a second were measured with the light pilot, the old ones sent 58-86)."""
+        now = time.perf_counter()
+        key = (round(float(w), 1), round(float(s), 1), self.raw)
         self.want = (float(w), float(s))
-        self.t_set = time.perf_counter()
-        self._send_now()                      # don't wait for the next tick
+        self.t_set = now
+        if key != getattr(self, "_last_key", None) or now - getattr(self, "_last_tx", 0.0) >= 0.02:
+            self._last_key, self._last_tx = key, now
+            self._send_now()                  # don't wait for the next tick
 
     def stop(self):
         self.raw = None
@@ -815,7 +821,7 @@ class App:
             cv2.rectangle(D, (bx + bw + 1, by + 5), (bx + bw + 4, by + bh - 5), (150, 150, 150), -1)
             if pw is None:
                 cv2.putText(D, "?", (bx + bw + 16, by + 13), F, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
-                note, nc = "shows once the car drives", (180, 180, 180)
+                note, nc = "not measured in this version", (180, 180, 180)
             else:
                 frac = float(np.clip(pw, 0.0, 1.0))
                 nc = (60, 255, 120) if frac >= 0.6 else ((0, 200, 255) if frac >= 0.3 else (0, 0, 255))
@@ -832,9 +838,9 @@ class App:
                 cc = (0, 0, 255) if mins > 12 else ((0, 200, 255) if mins > 8 else (230, 230, 230))
             cv2.putText(D, ctxt, (x0 + 10, y0 + 71), F, 0.4, cc, 1, cv2.LINE_AA)
             if racing and info:
-                txt = "real speed %4.1f cm/s (want %2.0f)   throttle 0x%02X   free road %2.0f cm   turning circle L %2.0f R %2.0f cm   pilot %2.0f ms" % (
-                    info.get("v", 0), p.cfg["cruise_cm_s"], int(self._auto_cmd[1]), info.get("free", 0),
-                    2 * info.get("r_left", 0), 2 * info.get("r_right", 0), self.pilot_ms)
+                txt = "throttle now %d %%   (set: %d %%, change with + and -)   dashes in the row: %d   row seen up to %2.0f cm   pilot %2.0f ms" % (
+                    round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
+                    info.get("n_row", 0), info.get("free", 0), self.pilot_ms)
                 ov = D.copy()
                 cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
                 cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
@@ -1129,7 +1135,7 @@ class App:
         else:
             st_ = self.pinfo.get("state", "") if self.state in ("AUTO", "RECOVER") else ""
             if st_:
-                road = "PILOT %s   edges %s  dashes %s" % ({"GO": "DRIVING", "HOLD": "BLIND - holding the turn", "LOST": "NO ROAD - waiting"}.get(st_, st_), self.pinfo.get("n_solid", 0), self.pinfo.get("n_dash", 0))
+                road = "PILOT %s   dashes in the row: %s" % ({"GO": "DRIVING", "LOST": "NO DASHED LINE - STANDING"}.get(st_, st_), self.pinfo.get("n_row", 0))
                 rc = (0, 220, 255) if st_ == "GO" else (0, 0, 255)
             else:
                 road, rc = "eyes only - press G to race", (200, 200, 200)
@@ -1150,11 +1156,11 @@ class App:
             for xx in xs[h[:, 4] < 0.5]:
                 cv2.line(D, (int(xx), 163), (int(xx), 167), (0, 0, 255), 2)
         # legend for the road drawing (small, top left under the state)
-        legend = [("green = where it WILL go", (60, 255, 120)), ("green dots = the path it chose", (0, 255, 0)),
-                  ("yellow = centre dashes", (0, 220, 255)), ("pink = road edges", (255, 80, 255))]
+        legend = [("green = where it WILL go", (60, 255, 120)), ("green dots = the dashed row it follows", (0, 255, 0)),
+                  ("yellow = the dashes it sees", (0, 220, 255)), ("green ring = the point it aims at", (255, 80, 255))]
         for i, (t_, c_) in enumerate(legend):
             cv2.putText(D, t_, (18, 232 + 20 * i), F, 0.45, c_, 1, cv2.LINE_AA)
-        cv2.putText(D, "G race   SPACE stop   W A S D drive by hand   +/- speed   L lap   P put-back   B charged   T tests   R rec   Q quit",
+        cv2.putText(D, "G race   SPACE stop   W A S D drive by hand   +/- throttle   L lap   P put-back   B charged   T tests   R rec   Q quit",
                     (250, 712), F, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
         return D
 
@@ -1244,7 +1250,7 @@ class App:
             w_out, s_out = self.car.out
             self.speed.update(s_out)
             if self.state in ("AUTO", "RECOVER"):
-                self.speed.v = float(self.pinfo.get("v", 0.0))      # the speedometer shows the MEASURED speed
+                pass                                                # this pilot does not measure speed: the dial shows the estimate from the throttle
             self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
             view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
@@ -1258,7 +1264,7 @@ class App:
                                int(self._auto_cmd[1]) if self.state in ("AUTO", "RECOVER") else "", f"{self.pinfo.get('v', 0):.1f}", f"{self.pinfo.get('yaw', 0):.2f}",
                                f"{self.pinfo.get('free', 0):.0f}", self.pinfo.get("n_solid", ""), self.pinfo.get("n_dash", ""), self.pinfo.get("n_row", ""),
                                self.pinfo.get("specks", ""), f"{self.pinfo.get('r_left', 0):.1f}", f"{self.pinfo.get('r_right', 0):.1f}",
-                               f"{self.pilot.cfg['cruise_cm_s']:.0f}", f"{self.pilot_ms:.1f}", int(bool(self.pinfo.get("no_power")))])
+                               f"{self.pilot.cfg['cruise_byte']}", f"{self.pilot_ms:.1f}", int(bool(self.pinfo.get("no_power")))])
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
@@ -1316,9 +1322,10 @@ class App:
                 print("[circle test] mark where each circle's far side is, then measure the widest width (the diameter)")
                 continue
             if ch in ("+", "=", "-", "_"):
-                d = 2 if ch in ("+", "=") else -2
-                self.pilot.cfg["cruise_cm_s"] = float(np.clip(self.pilot.cfg["cruise_cm_s"] + d, 8, 40))
-                self.test_msg = f"RACE speed: {self.pilot.cfg['cruise_cm_s']:.0f} cm/s (real, measured)   + faster   - slower"
+                d = 1 if ch in ("+", "=") else -1
+                self.pilot.cfg["cruise_byte"] = int(np.clip(self.pilot.cfg["cruise_byte"] + d, 0x8C, 0xA8))
+                cb = self.pilot.cfg["cruise_byte"]
+                self.test_msg = f"RACE throttle: {round((cb - 0x80) / 0x7F * 100)} % (byte 0x{cb:02X})   + more   - less"
                 print("[speed]", self.test_msg)
                 continue
             if ch == "t":
@@ -1326,7 +1333,7 @@ class App:
             elif ch == "m":
                 self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "BY HAND: W faster  S slower/reverse  A left  D right  SPACE stop"
             elif ch == "g":
-                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, the car drives by itself   (SPACE = stop)   - REC on"
+                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: it drives only while it sees the dashed line   (SPACE = stop,  + / - = throttle)   - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
                 if self.rec is None:
