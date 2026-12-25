@@ -1,0 +1,19 @@
+# Secrets: keys and names of the team never go into git
+*.local.*
+.env
+
+# Recordings of drives: big, and they show a board (rule R1: no board data in the project)
+Drives/
+*.mp4
+*.npz
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# System and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
