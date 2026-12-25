@@ -1,5 +1,10 @@
 """Race app (laptop): drives the FPV car over WiFi and shows what it thinks.
 
+v6 (20 Dec 2026, evening): when it races (G) the car is driven by the new pilot in pilot.py (must sit next
+to this file): new eyes (edge lines / centre dashes / end of the board), real speed and turning measured from
+the picture, a short memory of lines beside the car, and many tried-out futures per frame. The old line
+finder further down is no longer used for driving.
+
 Screen: live video + the found centre line + the steering target, steering in DEGREES,
 throttle in %, estimated speed in cm/s, the state, frame age (delay) and loop time.
 
@@ -313,6 +318,8 @@ class DashFinder:
 # ---- end of lane finder ----
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pilot as PILOT        # v6: the new driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
 CFG = {
     "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
@@ -566,9 +573,11 @@ AUTO_STEPS = [  # (what, steering byte, throttle byte, seconds). The car rests b
     ("steer 0xC0, slow", 0xC0, 0xB0, 1.0), ("rest", 0x80, 0x80, 1.5),
 ]
 
-CIRCLE_STEPS = [  # C = turning-circle test (a classmate found cars whose one side turns far too wide)
-    ("circle: steer 0x40 full lock, slow", 0x40, 0xB0, 8.0), ("rest", 0x80, 0x80, 2.0),
-    ("circle: steer 0xC0 full lock, slow", 0xC0, 0xB0, 8.0), ("rest", 0x80, 0x80, 1.5),
+CIRCLE_STEPS = [  # C = turning-circle test: full lock each way, at a slow and at a faster throttle
+    ("circle LEFT, slow (0x93)", 0x40, 0x93, 6.0), ("rest", 0x80, 0x80, 1.5),
+    ("circle LEFT, faster (0x9A)", 0x40, 0x9A, 6.0), ("rest", 0x80, 0x80, 1.5),
+    ("circle RIGHT, slow (0x93)", 0xC0, 0x93, 6.0), ("rest", 0x80, 0x80, 1.5),
+    ("circle RIGHT, faster (0x9A)", 0xC0, 0x9A, 6.0), ("rest", 0x80, 0x80, 1.5),
 ]
 
 
@@ -642,7 +651,16 @@ class App:
         self.video = Video(args.video or CFG["rtsp"], args.video is not None)
         self.car = CarLink(self.send, frame_time=lambda: self.video.t if self.video.frame is not None else 0.0)
         self.cam = Camera()
-        self.finder = DashFinder(self.cam)
+        self.cam.f, self.cam.horizon, self.cam.height_cm = 270.0, 195.0, 3.1     # REAL (our car, 20 Dec) - same as the pilot
+        self.finder = DashFinder(self.cam)                     # (old line finder: only its drawing slots are still used)
+        self.finder.edge_floor = np.zeros((0, 2))
+        self.pilot = PILOT.Pilot()
+        self.pinfo = {}
+        self._pilot_n = self._eyes_n = -1
+        self._auto_cmd = (50.0, 0x80)
+        self.pilot_ms = 0.0
+        self._nopts = np.zeros((0, 2))
+        self._pilot_err = 0
         self.speed = SpeedEstimate()
         self.state = "IDLE"
         self.manual = [50.0, 0.0]
@@ -659,7 +677,9 @@ class App:
         self.log = open(self.out_dir / "telemetry.csv", "w", newline="")
         self.csv = csv.writer(self.log)
         self.csv.writerow(["time", "frame", "wheel", "speed", "steer_deg", "throttle_pct", "speed_est_cm_s",
-                           "state", "frame_age_ms", "loop_ms", "line_found", "laps", "putbacks"])
+                           "state", "frame_age_ms", "loop_ms", "line_found", "laps", "putbacks",
+                           "pilot", "u", "thr_byte", "v_cm_s", "yaw_rad_s", "free_cm", "edges", "dashes", "dash_row", "specks",
+                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms"])
         self.t0 = time.perf_counter()
         self.auto = None                      # running automatic test: {"t0", "k", "cmds", "stamp"}
         self.last_n = -1
@@ -695,6 +715,80 @@ class App:
         w0, _ = self.last_good
         fade = 1 - (now - self.lost_since) / CFG["recover_s"]
         return 50 + (w0 - 50) * fade, min(CFG["auto_speed_pct"], 20)
+
+    def pilot_command(self, small, n, t_arr):
+        """v6: one step of the new pilot per NEW picture. Returns (wheel 0..100, throttle %) for the HUD;
+        the exact bytes go out through car.raw."""
+        if n != self._pilot_n:
+            self._pilot_n = n
+            t0 = time.perf_counter()
+            try:
+                wheel, tb, info = self.pilot.step(small, t_arr)
+            except Exception:
+                import traceback
+                self._pilot_err += 1
+                if self._pilot_err <= 3:
+                    print("[pilot] ERROR (car stopped for this frame):", traceback.format_exc())
+                wheel, tb, info = 50.0, 0x80, {"state": "ERROR"}
+            self.pilot_ms = (time.perf_counter() - t0) * 1000
+            self.pinfo = info
+            self._auto_cmd = (float(wheel), int(tb))
+        wheel, tb = self._auto_cmd
+        self.car.raw = (wheel_to_byte(wheel), int(tb))
+        return wheel, max(0.0, (tb - 0x80) / 0x7F * 100)
+
+    def feed_old_drawing(self):
+        """Give the HUD's edge glow and side 'lasers' what the NEW eyes see."""
+        m = self.pilot.map
+        if m is None:
+            return
+        ii, jj = np.nonzero(m.solid)
+        ex, ey = m.X0 + (ii + 0.5) * m.RES, m.Y1 - (jj + 0.5) * m.RES
+        self.finder.edge_floor = np.stack([ex, ey], 1) if len(ex) else np.zeros((0, 2))
+        if len(ex):
+            u, v = self.cam.to_image(ex, ey)
+            ok = (u >= 0) & (u < 640) & (v >= 0) & (v < 360)
+            self.finder.edge_px = (u[ok].astype(int), v[ok].astype(int))
+        else:
+            self.finder.edge_px = (np.zeros(0, int), np.zeros(0, int))
+
+    def draw_pilot(self, D):
+        """On top of the HUD: the dashes the pilot found (yellow), the path it chose (green dots), its floor map."""
+        p, F = self.pilot, cv2.FONT_HERSHEY_DUPLEX
+        try:
+            dp = getattr(p.eyes, "dash_px", None)
+            if dp is not None and dp.any():
+                big = cv2.resize(dp, (1280, 720), interpolation=cv2.INTER_NEAREST) > 0
+                D[big] = (D[big] * 0.35 + np.array([0, 220, 255]) * 0.65).astype(np.uint8)
+            racing = self.state in ("AUTO", "RECOVER")
+            info = self.pinfo if racing else {}
+            plan = info.get("plan")
+            if plan is not None and len(plan):
+                P = plan[plan[:, 0] > 5.5]
+                if len(P):
+                    u, v = self.cam.to_image(P[:, 0], P[:, 1])
+                    for a, b in zip(u[::2] * 2, v[::2] * 2):
+                        if 0 <= a < 1280 and 0 <= b < 720:
+                            cv2.circle(D, (int(a), int(b)), 5, (0, 255, 0), -1, cv2.LINE_AA)
+                            cv2.circle(D, (int(a), int(b)), 5, (0, 90, 0), 1, cv2.LINE_AA)
+            if p.map is not None:
+                mp = PILOT.draw_map(p.map, scale=2, plan=plan, pose=info.get("pose"))
+                mp = cv2.resize(mp, (238, int(mp.shape[0] * 238 / mp.shape[1])), interpolation=cv2.INTER_NEAREST)
+                x1, y1 = 1280 - 12 - mp.shape[1], 182
+                D[y1:y1 + mp.shape[0], x1:x1 + mp.shape[1]] = mp
+                cv2.rectangle(D, (x1 - 1, y1 - 1), (x1 + mp.shape[1], y1 + mp.shape[0]), (230, 230, 230), 1)
+                cv2.putText(D, "what the pilot sees (from above)", (x1, y1 - 6), F, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
+            if racing and info:
+                txt = "real speed %4.1f cm/s (want %2.0f)   throttle 0x%02X   free road %2.0f cm   turning circle L %2.0f R %2.0f cm   pilot %2.0f ms" % (
+                    info.get("v", 0), p.cfg["cruise_cm_s"], int(self._auto_cmd[1]), info.get("free", 0),
+                    2 * info.get("r_left", 0), 2 * info.get("r_right", 0), self.pilot_ms)
+                ov = D.copy()
+                cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
+                cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
+                cv2.putText(D, txt, (300, 230), F, 0.45, (60, 255, 120), 1, cv2.LINE_AA)
+        except Exception as e:                                 # drawing must never stop the car loop
+            cv2.putText(D, "overlay error: %r" % (e,), (300, 230), F, 0.45, (0, 0, 255), 1, cv2.LINE_AA)
+        return D
 
     def test_command(self, now):
         name, t0 = self.test
@@ -960,7 +1054,7 @@ class App:
         hot = (0, int(255 * (1 - frac)), int(255 * min(1, 2 * frac)))
         cv2.putText(D, f"{kmh:3.1f}", (cx - 40, cy + 58), F, 1.2, hot, 2, cv2.LINE_AA)
         cv2.putText(D, "km/h", (cx - 20, cy + 78), F, 0.45, (200, 200, 200), 1, cv2.LINE_AA)
-        cv2.putText(D, f"SPEED  {self.speed.v:3.0f} cm/s (est.)", (1022, 494), F, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
+        cv2.putText(D, f"SPEED  {self.speed.v:3.0f} cm/s " + ("(measured)" if self.state in ("AUTO", "RECOVER") else "(est.)"), (1022, 494), F, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
         # throttle bar inside the speedo panel
         cv2.rectangle(D, (1236, 690), (1244, 520), (60, 60, 60), -1)
         cv2.rectangle(D, (1236, 690), (1244, int(690 - 170 * np.clip(s / 100, 0, 1))), (0, 200, 255), -1)
@@ -973,13 +1067,18 @@ class App:
             road = f"LINE {abs(yy):3.1f} cm {'L' if yy > 0 else 'R'}   seen {pts[-1, 0]:2.0f} cm"
             rc = (0, 220, 255)
         else:
-            road, rc = "LINE LOST", (0, 0, 255)
+            st_ = self.pinfo.get("state", "") if self.state in ("AUTO", "RECOVER") else ""
+            if st_:
+                road = "PILOT %s   edges %s  dashes %s" % ({"GO": "DRIVING", "HOLD": "BLIND - holding the turn", "LOST": "NO ROAD - waiting"}.get(st_, st_), self.pinfo.get("n_solid", 0), self.pinfo.get("n_dash", 0))
+                rc = (0, 220, 255) if st_ == "GO" else (0, 0, 255)
+            else:
+                road, rc = "eyes only - press G to race", (200, 200, 200)
         gl = f"{self.gap_l:3.1f}" if self.gap_l is not None else " - "
         gr = f"{self.gap_r:3.1f}" if self.gap_r is not None else " - "
         cv2.putText(D, road, (305, 124), F, 0.55, rc, 1, cv2.LINE_AA)
         gf = f"{self.gap_f:2.0f}" if self.gap_f is not None else " -"
         cv2.putText(D, f"EDGE  L {gl}  R {gr}  AHEAD {gf} cm", (620, 124), F, 0.55, (255, 80, 255), 1, cv2.LINE_AA)
-        self.hist.append((now, deg, s, min(age_ms, 500.0), len(pts) >= 2))
+        self.hist.append((now, deg, s, min(age_ms, 500.0), len(pts) >= 2 or self.state not in ("AUTO", "RECOVER") or self.pinfo.get("state") == "GO"))
         while self.hist and now - self.hist[0][0] > 10:
             self.hist.popleft()
         h = np.array(list(self.hist))
@@ -991,8 +1090,8 @@ class App:
             for xx in xs[h[:, 4] < 0.5]:
                 cv2.line(D, (int(xx), 163), (int(xx), 167), (0, 0, 255), 2)
         # legend for the road drawing (small, top left under the state)
-        legend = [("green = where it WILL go", (60, 255, 120)), ("cyan = where it WANTS to go", (255, 230, 0)),
-                  ("yellow = centre line", (0, 220, 255)), ("pink = road edges", (255, 80, 255))]
+        legend = [("green = where it WILL go", (60, 255, 120)), ("green dots = the path it chose", (0, 255, 0)),
+                  ("yellow = centre dashes", (0, 220, 255)), ("pink = road edges", (255, 80, 255))]
         for i, (t_, c_) in enumerate(legend):
             cv2.putText(D, t_, (18, 232 + 20 * i), F, 0.45, c_, 1, cv2.LINE_AA)
         cv2.putText(D, "G race  +/- speed  M manual  A test  C circle  T tests  R rec  L lap  P put-back  X STOP  Q quit",
@@ -1051,7 +1150,13 @@ class App:
                 self.last_n = n
             age = now - t_arr
             small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
-            pts, _ = self.finder.find(small)
+            pts = self._nopts
+            if self.state not in ("AUTO", "RECOVER") and n != self._eyes_n:
+                self._eyes_n = n                         # not racing: still SHOW what the pilot's eyes see
+                try:
+                    self.pilot.map = self.pilot.eyes.look(small)
+                except Exception:
+                    pass
             target = None
             if self.race_t0 is not None and now - self.race_t0 >= 60.0 and self.state in ("AUTO", "RECOVER"):
                 self.state = "STOP"; self.car.stop()
@@ -1066,22 +1171,30 @@ class App:
             elif self.state == "MANUAL":
                 w, s = self.manual
             elif self.state in ("AUTO", "RECOVER"):
-                w, s = self.auto_command(pts)
-                if len(pts) >= 2:
-                    target = point_at(pts, getattr(self, 'look', lookahead(pts, self.speed.v)))
+                w, s = self.pilot_command(small, n, t_arr)
             else:
                 w, s = 50.0, 0.0
+            if self.auto is None and self.state not in ("AUTO", "RECOVER"):
+                self.car.raw = None                      # exact bytes are only for the pilot and the automatic tests
             self.car.set(w, s)
             w_out, s_out = self.car.out
             self.speed.update(s_out)
+            if self.state in ("AUTO", "RECOVER"):
+                self.speed.v = float(self.pinfo.get("v", 0.0))      # the speedometer shows the MEASURED speed
+            self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
-            view = self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms)
+            view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
             if self.rec is not None and n != getattr(self, "_rec_n", -1):
                 self._rec_n = n
                 self.rec[1].write(cv2.resize(view, (1280, 720)))
             self.csv.writerow([f"{now - self.t0:.3f}", n, f"{w_out:.1f}", f"{s_out:.1f}", f"{wheel_to_deg(w_out):.1f}",
                                f"{s_out:.0f}", f"{self.speed.v:.1f}", "TEST" if self.test else self.state,
-                               f"{age*1000:.0f}", f"{loop_ms:.1f}", int(len(pts) >= 2), self.laps, self.putbacks])
+                               f"{age*1000:.0f}", f"{loop_ms:.1f}", int(self.pinfo.get("state") == "GO"), self.laps, self.putbacks,
+                               self.pinfo.get("state", "") if self.state in ("AUTO", "RECOVER") else "", f"{self.pinfo.get('u', 0):.2f}",
+                               int(self._auto_cmd[1]) if self.state in ("AUTO", "RECOVER") else "", f"{self.pinfo.get('v', 0):.1f}", f"{self.pinfo.get('yaw', 0):.2f}",
+                               f"{self.pinfo.get('free', 0):.0f}", self.pinfo.get("n_solid", ""), self.pinfo.get("n_dash", ""), self.pinfo.get("n_row", ""),
+                               self.pinfo.get("specks", ""), f"{self.pinfo.get('r_left', 0):.1f}", f"{self.pinfo.get('r_right', 0):.1f}",
+                               f"{self.pilot.cfg['cruise_cm_s']:.0f}", f"{self.pilot_ms:.1f}"])
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
@@ -1124,9 +1237,9 @@ class App:
                 print("[circle test] mark where each circle's far side is, then measure the widest width (the diameter)")
                 continue
             if ch in ("+", "=", "-", "_"):
-                d = 5 if ch in ("+", "=") else -5
-                CFG["auto_speed_pct"] = int(np.clip(CFG["auto_speed_pct"] + d, 5, 100))
-                self.test_msg = f"AUTO speed {CFG['auto_speed_pct']}%  (throttle byte 0x{speed_to_byte(CFG['auto_speed_pct']):02X})"
+                d = 2 if ch in ("+", "=") else -2
+                self.pilot.cfg["cruise_cm_s"] = float(np.clip(self.pilot.cfg["cruise_cm_s"] + d, 8, 40))
+                self.test_msg = f"RACE speed: {self.pilot.cfg['cruise_cm_s']:.0f} cm/s (real, measured)   + faster   - slower"
                 print("[speed]", self.test_msg)
                 continue
             if ch == "t":
@@ -1136,6 +1249,7 @@ class App:
             elif ch == "g":
                 self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, driving by itself (X = stop)  - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
+                self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
                 if self.rec is None:
                     self.toggle_rec()          # every race is filmed: car camera + dashboard
                 print("[race] start")
@@ -1147,12 +1261,14 @@ class App:
                 print(f"[race] lap {self.laps}  {self.lap_times[-1] if self.lap_times else 0:.1f} s")
             elif ch == "p" and self.state != "MANUAL":
                 self.putbacks += 1
+                self.pilot.reset()                       # the car was moved by hand: forget what was remembered
                 print(f"[race] put-back {self.putbacks}")
             elif ch == "i":
                 self.test = None; self.state = "IDLE"; self.test_msg = ""
             elif ch == "x":
+                self.car.raw = None
                 if self.auto is not None:
-                    self.auto = None; self.car.raw = None
+                    self.auto = None
                 self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED (press I, M or A)"
                 if self.race_t0 is not None:
                     print(f"[race] stopped by hand at {now - self.race_t0:.1f} s: laps {self.laps}, put-backs {self.putbacks}")
