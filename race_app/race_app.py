@@ -1755,6 +1755,12 @@ class App:
                 self.car.raw = hand if (self.state == "MANUAL" and not self.test) else None   # exact bytes: pilot, tests, by hand
             self.car.set(w, s)
             self.measure_response(small, now, t_arr, n)
+            rl_ = self.resp["last"]                         # measured during this race: the driver uses it at once
+            if rl_ is not None and 0.15 < rl_ < 1.5 and self.state in ("AUTO", "RECOVER"):
+                d_ = float(np.clip(rl_ - 0.05, 0.15, 1.0))
+                if abs(d_ - self.pilot.cfg["delay_s"]) > 0.02:
+                    self.pilot.cfg["delay_s"] = d_
+                    print("[race] measured: the car answers %.2f s late - the driver now counts on %.2f s" % (rl_, d_))
             self.maybe_other_reader()
             w_out, s_out = self.car.out
             self.speed.update(s_out)
@@ -2261,7 +2267,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v13 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v14 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
