@@ -57,7 +57,8 @@ DEFAULTS = {
     "look_cm": 16.0,          # aim at the dashed row this far ahead of where the car will be ...
     "right_out_cm": 0.0,      # in a right bend aim this far to the OUTSIDE of the dashes (the right side turns very tight
                               #   and the car cuts across the inside of right hairpins)
-    "look_tight": 1.3,       # in a tight bend the aim point comes nearer: look = look_tight x the bend's radius (never under
+    "look_tight": 1.0,       # in a tight bend the aim point comes nearer: look = look_tight x the bend's radius (never under
+                              #   v10: 1.0, was 1.3. Driver 9 cut the tip of the right U-turn that follows the long left bend
     "look_min_cm": 8.0,       #   look_min_cm). Aiming 16 cm ahead in a 9 cm hairpin cuts 5 cm across its inside; at 10 cm it cuts 1.6
     "look_far_left_cm": 26.0, # ... and, for bends to the LEFT only, also check every point of the row up to this far: if one of
     "look_far_right_cm": 16.0,#   them needs a bigger share of what the steering can do, steer for that one. OURS: the left side
@@ -84,6 +85,10 @@ DEFAULTS = {
     "horizon_max": 216.0,
     "horizon_need": 5,        # this many clear pictures, all within 6 rows of each other, make one reading
     "horizon_bias": 0.0,      # (only with horizon_auto) rows added when the row of dashes is put on the floor
+    # ---- v10. REPLICA only (8 races of 30 s): driver 9 left the road 15 times, with these two changes 5 times.
+    "hold_by_road": True,     # line lost: keep turning the way the ROAD was bending, not the way the wheel happened to be
+                              #   (driver 9 used the wheel: after steering back to the dashes it could hold the wrong way)
+    "hold_bend_rad": 0.30,
 }
 
 
@@ -259,7 +264,7 @@ def dash_speed(prev, chain, t):
 class Pilot:
     """step(picture 640x360 BGR, time s) -> (wheel 0..100 with 0 = full left, throttle byte, info).
 
-    Driver 9. Same eyes as before (the dashed centre row). What changed, each from a measured fact:
+    Driver 10 = driver 9 with two changes (look_tight, hold_by_road). Same eyes as before (the dashed centre row). What changed, each from a measured fact:
       START   a short push from rest, then the cruise byte            (the car does not start on the cruise byte)
       TURNS   more throttle the more the wheels are turned            (turned wheels scrub and stall the car)
       AIM     further ahead                                           (the car answers late; aiming near makes it swing)
@@ -297,6 +302,7 @@ class Pilot:
         self.pushes = 0
         self.turn_mem = 0.0        # the strongest steering of the last half second or so (signed)
         self.sent = []             # (time, wheel command) of the last second, to know what is still on its way to the car
+        self.bend_mem = 0.0        # which way the road ahead was bending when it was last seen (+ = left), fades in half a second
         self.hz_votes = []         # horizon rows from the first clear pictures after this reset
         self.hz_done = False       # the row is read once per start (G, or after the car was moved) and then kept for the run
         self.info = {}
@@ -424,6 +430,13 @@ class Pilot:
             self.turn_mem *= 0.90                                  # fades in about half a second of pictures
             if abs(self.s) > abs(self.turn_mem):
                 self.turn_mem = self.s
+            E = np.array(self._extend(chain), float)               # which way does the road itself go, from the car's nose?
+            far = E[-1]
+            self.bend_mem *= 0.90
+            if far[0] > E[0][0] + 3.0:                             # (only a row that leads away from the car says where the road goes)
+                bend = float(np.arctan2(far[1], max(far[0] + c["cam_ahead_cm"], 1e-3)))    # direction to the far end of the seen road
+                if abs(bend) > abs(self.bend_mem):
+                    self.bend_mem = bend
         # ---- the speed, measured from the dashes themselves ----
         self.v = dash_speed(self.prev, list(chain), t)
         if self.v is not None:
@@ -440,7 +453,10 @@ class Pilot:
             state = "HOLD"                                         # row lost while rolling: keep the turn for a moment
             if self.t_hold is None:
                 self.t_hold = t
-                if abs(self.turn_mem) >= c["hold_turn"]:
+                if c["hold_by_road"]:
+                    if abs(self.bend_mem) >= c["hold_bend_rad"]:
+                        self.s = float(np.sign(self.bend_mem))     # the road went that way: full lock that way
+                elif abs(self.turn_mem) >= c["hold_turn"]:
                     self.s = float(np.sign(self.turn_mem))         # it was turning: full lock the same way
         else:
             state = "LOST" if self.driving or self.t_hold is not None else "STAND"

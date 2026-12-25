@@ -320,7 +320,7 @@ class DashFinder:
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import pilot9 as PILOT        # the driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
+import pilot10 as PILOT       # the driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
 CFG = {
     "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
@@ -558,6 +558,49 @@ class CarLink:
         self.run = False
 
 
+class AvCap:
+    """The car's video read with PyAV instead of OpenCV. Three other teams got 0.15-0.18 s picture delay this way on the same
+    car. Used ONLY if the app measured the car answering 0.6 s late or more with the OpenCV reader. Same few calls as
+    cv2.VideoCapture, so the reader thread does not care which one it has."""
+
+    def __init__(self, src):
+        import av
+        opts = {"rtsp_transport": "udp", "fflags": "nobuffer", "flags": "low_delay", "max_delay": "0", "reorder_queue_size": "0"}
+        self.c = av.open(src, options=opts, timeout=(5.0, 3.0))
+        self.s = self.c.streams.video[0]
+        try:
+            self.s.thread_type = "SLICE"                    # never frame threads: each one holds the picture back a frame
+            self.s.codec_context.thread_count = 1
+        except Exception:
+            pass
+        self.it = self.c.decode(self.s)
+        self.ok = True
+
+    def isOpened(self):
+        return self.ok
+
+    def read(self):
+        try:
+            fr = next(self.it)
+            return True, fr.to_ndarray(format="bgr24")
+        except Exception:
+            self.ok = False                                 # the stream ended or stalled: the reader thread connects again
+            return False, None
+
+    def get(self, prop):
+        return 1.0 if prop == cv2.CAP_PROP_N_THREADS else 0.0
+
+    def set(self, prop, value):
+        return False
+
+    def release(self):
+        self.ok = False
+        try:
+            self.c.close()
+        except Exception:
+            pass
+
+
 class Video:
     """Newest frame + the time it arrived. A file plays at its own speed (for testing without the car)."""
 
@@ -580,13 +623,41 @@ class Video:
         self.reconnects = 0
         self.t_last_ok = time.perf_counter()
         self.opened_at = None
+        self.backend = "opencv"              # "pyav" after the app saw the car answer late with OpenCV (see App.maybe_other_reader)
+        self.av_fails = 0
+        try:
+            import av                        # noqa: F401  (only there if Race App.bat could install it)
+            self.av_ok = True
+        except Exception:
+            self.av_ok = False
         threading.Thread(target=self._loop, daemon=True).start()
+
+    def use_pyav(self):
+        """Switch to the other reader. The stream is closed here; the reader thread opens it again with PyAV."""
+        if not self.av_ok or self.is_file or self.backend == "pyav":
+            return False
+        self.backend = "pyav"
+        self.switch = True                   # the reader thread closes the OpenCV stream itself (it may be inside read())
+        return True
 
     def _open_live(self):
         """Open the car's video with ONE decoder thread. FFmpeg's default is one thread per CPU core, and every extra thread
         holds the live picture back by one frame: measured here, 20 threads = 0.85 s late, 1 thread = 0.08 s (plus the camera)."""
         c = None
         self.one_thread = False
+        if self.backend == "pyav":
+            try:
+                c = AvCap(self.src)
+                self.one_thread, self.dec_threads = True, 1.0
+                print("[video] connected with the other reader (PyAV)")
+                return c
+            except Exception as e:
+                self.av_fails += 1
+                print("[video] the other reader (PyAV) could not open the video: %r" % (e,))
+                if self.av_fails >= 3:
+                    self.backend = "opencv"
+                    print("[video] back to the OpenCV reader")
+                return None
         try:
             want = [cv2.CAP_PROP_N_THREADS, 1, cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000]
             c = cv2.VideoCapture(self.src, cv2.CAP_FFMPEG, want)
@@ -621,17 +692,40 @@ class Video:
     def _loop(self):
         while self.run:
             if self.cap is None or not self.cap.isOpened():
+                if self.cap is not None:                             # a stream that closed itself: let go of it before opening again
+                    try:
+                        self.cap.release()
+                    except Exception:
+                        pass
+                    self.cap = None
+                    if not self.is_file:
+                        self.reconnects += 1
+                        print("[video] the video stopped - connecting again (%d)" % self.reconnects)
                 c = self._open_live() if not self.is_file else cv2.VideoCapture(self.src, cv2.CAP_FFMPEG)
                 if c is None or not c.isOpened():
                     time.sleep(0.5)
                     continue
                 self.cap = c
                 self.opened_at = self.t_last_ok = time.perf_counter()
+            if getattr(self, "switch", False):                       # the app asked for the other reader
+                self.switch = False
+                try:
+                    self.cap.release()
+                except Exception:
+                    pass
+                self.cap = None
+                self.t_last_ok = time.perf_counter()
+                continue
             ok, f = self.cap.read()
             if not ok:
                 if self.is_file:
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                 elif time.perf_counter() - self.t_last_ok > 2.5:      # the stream died: connect again by itself
+                    if self.backend == "pyav":
+                        self.av_fails += 1
+                        if self.av_fails >= 3:                       # the other reader gives no pictures here: back to OpenCV
+                            self.backend = "opencv"
+                            print("[video] the other reader (PyAV) gave no pictures 3 times - back to the OpenCV reader")
                     self.reconnects += 1
                     print("[video] no picture for %.1f s - connecting again (%d)" % (time.perf_counter() - self.t_last_ok, self.reconnects))
                     try:
@@ -644,6 +738,8 @@ class Video:
                 time.sleep(0.01)
                 continue
             self.t_last_ok = time.perf_counter()
+            if self.backend == "pyav":
+                self.av_fails = 0
             if not self.paused:
                 with self.lock:
                     self.frame, self.t, self.n = f, time.perf_counter(), self.n + 1
@@ -848,6 +944,8 @@ class App:
         self._hand_t = time.perf_counter()
         self.hud = None                      # the new dashboard (hud.py). If it cannot load, the old drawing is used
         self.old_view = False                # key V: the old dashboard with all the debug drawings
+        self.left_extra = False              # key E: when the driver wants FULL left, send steering byte 0x00 instead of 0x40
+                                             #   (another team's car turned 25 % tighter that way; ours: not measured yet)
         try:
             import hud as _hud
             self.hud = _hud.HUD()
@@ -882,7 +980,7 @@ class App:
         self.csv.writerow(["time", "frame", "wheel", "speed", "steer_deg", "throttle_pct", "speed_est_cm_s",
                            "state", "frame_age_ms", "loop_ms", "line_found", "laps", "putbacks",
                            "pilot", "u", "thr_byte", "v_cm_s", "yaw_rad_s", "free_cm", "edges", "dashes", "dash_row", "specks",
-                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms", "no_power", "answer_s", "decoder_threads", "delay_used_s", "horizon_read", "horizon_used"])
+                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms", "no_power", "answer_s", "decoder_threads", "delay_used_s", "horizon_read", "horizon_used", "extra_left", "steer_byte", "video_reader"])
         self.t0 = time.perf_counter()
         self.auto = None                      # running automatic test: {"t0", "k", "cmds", "stamp"}
         self.last_n = -1
@@ -938,7 +1036,10 @@ class App:
             self.pinfo = info
             self._auto_cmd = (float(wheel), int(tb))
         wheel, tb = self._auto_cmd
-        self.car.raw = (wheel_to_byte(wheel), int(tb))
+        sb = wheel_to_byte(wheel)
+        if self.left_extra and wheel <= 1.0:
+            sb = 0x00                         # full left, and beyond what the phone app sends
+        self.car.raw = (sb, int(tb))
         return wheel, max(0.0, (tb - 0x80) / 0x7F * 100)
 
     def feed_old_drawing(self):
@@ -1451,6 +1552,7 @@ class App:
                 self.car.raw = hand if (self.state == "MANUAL" and not self.test) else None   # exact bytes: pilot, tests, by hand
             self.car.set(w, s)
             self.measure_response(small, now, t_arr, n)
+            self.maybe_other_reader()
             w_out, s_out = self.car.out
             self.speed.update(s_out)
             if self.state in ("AUTO", "RECOVER"):
@@ -1477,7 +1579,8 @@ class App:
                                "" if self.resp["last"] is None else f"{self.resp['last']:.2f}",
                                "" if self.video.dec_threads is None else f"{self.video.dec_threads:.0f}", f"{self.pilot.cfg.get('delay_s', 0):.2f}",
                                "" if getattr(self.pilot, "hz_read", None) is None else f"{self.pilot.hz_read:.0f}",
-                               f"{getattr(self.pilot.eyes, 'out_horizon', 195.0):.0f}"])
+                               f"{getattr(self.pilot.eyes, 'out_horizon', 195.0):.0f}", int(self.left_extra),
+                               "" if self.car.raw is None else int(self.car.raw[0]), self.video.backend])
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
@@ -1531,7 +1634,7 @@ class App:
                 continue
             if ch == "c" and self.auto is None and self.state != "MANUAL":
                 self.start_auto(now, CIRCLE_STEPS)
-                print("[circle test] mark where each circle's far side is, then measure the widest width (the diameter)")
+                print("[circle test] four circles by itself: left 0x40, left 0x00, right 0xC0, right 0xFF. Best ON the board: its lines let the video measure each circle")
                 continue
             if ch in ("+", "=", "-", "_"):
                 d = 1 if ch in ("+", "=") else -1
@@ -1542,6 +1645,12 @@ class App:
                 continue
             if ch == "v":
                 self.old_view = not self.old_view
+                continue
+            if ch == "e":
+                self.left_extra = not self.left_extra
+                self.test_msg = ("EXTRA LEFT is ON: full left now sends byte 0x00   (E = off)" if self.left_extra
+                                 else "Extra left is off: full left sends byte 0x40, as before   (E = on)")
+                print("[steer]", self.test_msg)
                 continue
             if ch == "t":
                 menu = True; self.test = None; self.test_msg = ""
@@ -1646,6 +1755,8 @@ class App:
             st["message"] = msg[:90]
         elif racing and ps == "GO" and not self.pinfo.get("rolling") and self.pinfo.get("pushes", 0) >= 3:
             st["pill_override"] = ("IT DOES NOT ROLL", "charge the car, or press + a few times")
+        elif mode in ("READY", "STOPPED") and self.resp["last"] is not None and self.resp["last"] >= 0.6:
+            st["message"] = "The car answers %.1f s late - it will miss bends. Send Claude the zip." % self.resp["last"]
         elif live and self.video.dec_threads and not self.video.one_thread and mode == "READY":
             st["message"] = "Old OpenCV: the picture arrives late"
         return st
@@ -1666,10 +1777,11 @@ class App:
                 return
             R["n"] = n
             g = cv2.resize(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (320, 180), interpolation=cv2.INTER_AREA).astype(np.float32)
+            g = g[100:180]                                           # only the floor: people walking in the room are not the car moving
             moved = False
             if R["prev"] is not None and R["prev"].shape == g.shape:
                 if "win" not in R:
-                    R["win"] = cv2.createHanningWindow((320, 180), cv2.CV_32F)
+                    R["win"] = cv2.createHanningWindow((320, 80), cv2.CV_32F)
                 (dx, dy), _ = cv2.phaseCorrelate(R["prev"], g, R["win"])
                 moved = abs(dx) + abs(dy) > 0.20                     # at 320 px wide: clearly more than camera noise
             R["prev"] = g
@@ -1681,16 +1793,34 @@ class App:
                 R["armed"], R["t_cmd"] = True, now                   # throttle just went on, the picture was still
             elif R["armed"]:
                 if moved:
-                    R["last"] = t_arr - R["t_cmd"]
-                    R["all"].append(R["last"])
+                    one = t_arr - R["t_cmd"]
                     R["armed"] = False
                     R["still_since"] = now
-                    print("[delay] the car answered %.2f s after the throttle went on (decoder threads: %s)" % (R["last"], self.video.dec_threads))
+                    if 0.15 <= one <= 1.5:                           # under 0.15 s no command can have reached the car: something else moved
+                        R["all"].append(one)
+                        R["last"] = float(np.median(R["all"][-3:]))  # the middle of the last three starts
+                        print("[delay] the car answered %.2f s after the throttle went on; middle of the last three: %.2f s (decoder threads: %s)"
+                              % (one, R["last"], self.video.dec_threads))
+                    else:
+                        print("[delay] a reading of %.2f s was thrown away (not possible for the car)" % one)
                 elif now - R["t_cmd"] > 3.0:
                     R["armed"] = False
             R["was_on"] = on
         except Exception:
             R["armed"] = False
+
+    def maybe_other_reader(self):
+        """The car answered 0.6 s late or more with the OpenCV reader, twice the time the driver can live with: try the
+        other video reader, once, by itself. Only while the car is not racing (the video drops for a second or two)."""
+        R = self.resp
+        if (R["last"] is None or R["last"] < 0.6 or self.video.backend != "opencv" or not self.video.av_ok
+                or self.state in ("AUTO", "RECOVER") or self.auto is not None or getattr(self, "_reader_tried", False)):
+            return
+        self._reader_tried = True
+        if self.video.use_pyav():
+            self.test_msg = "The car answered %.1f s late. Switched to the other video reader - press G again." % R["last"]
+            print("[video]", self.test_msg)
+            R["all"].clear(); R["last"] = None; R["armed"] = False
 
     HAND_MSG = "BY HAND: hold W = forward, S = back, A / D = steer. Let go = it stops.   + / - = throttle   SPACE = stop"
 
@@ -1916,7 +2046,17 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v10 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    try:
+        import platform
+        print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
+        try:
+            import av
+            print("[versions] the other video reader (PyAV %s) is installed: used only if the car answers late" % av.__version__)
+        except Exception:
+            print("[versions] the other video reader (PyAV) is not installed")
+    except Exception as e:
+        print("[versions] could not read them:", e)
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", help="play an FPV video file instead of the car (nothing is sent)")
     ap.add_argument("--selftest", action="store_true", help="no window: press keys by script and save screenshots")

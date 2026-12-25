@@ -1,4 +1,4 @@
-"""hud.py - Race App dashboard v9 (frosted glass over the live car video, 1280 x 720).
+"""hud.py - Race App dashboard v10 (frosted glass over the live car video, 1280 x 720).
 
     import hud
     H = hud.HUD()                       # once (loads fonts, builds the static layers lazily)

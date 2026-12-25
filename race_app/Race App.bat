@@ -1,7 +1,7 @@
 @echo off
-title Race App v9
+title Race App v10
 cd /d "%~dp0"
-echo Race App v9 is starting...
+echo Race App v10 is starting...
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"
 if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
@@ -10,6 +10,7 @@ if not defined PY goto nopython
 %PY% -c "import cv2, numpy" >nul 2>&1 || %PY% -m pip install --quiet --disable-pip-version-check opencv-python numpy
 %PY% -c "import PIL" >nul 2>&1 || %PY% -m pip install --quiet --disable-pip-version-check --no-index --find-links "%~dp0wheels" pillow >nul 2>&1
 %PY% -c "import PIL" >nul 2>&1 || %PY% -m pip install --quiet --disable-pip-version-check pillow >nul 2>&1
+%PY% -c "import av" >nul 2>&1 || %PY% -m pip install --quiet --disable-pip-version-check --no-index --find-links "%~dp0wheels" av >nul 2>&1
 echo.
 echo  The laptop must be on the car's WiFi and the car switched ON (battery charged!).
 echo  A window called Race opens. Click it.
@@ -19,6 +20,7 @@ echo    G = race. The car follows the dashed middle line. No line at the start =
 echo        Put it on the road with the dashed line under it. Everything is filmed.
 echo    + / - = more / less throttle.   P = you put the car back by hand.   L = lap.   Q = quit.
 echo    T = tests the car runs by itself. T then 9 = four turning circles.   V = the old look.
+echo    E = extra left steering on / off. Try it if the car runs wide in left bends.
 echo  Files go to the Races folder NEXT TO THIS APP as Race_DATE_TIME.zip
 echo  (a folder window opens on it). Send that zip to Claude.
 echo.
