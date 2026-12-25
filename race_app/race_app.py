@@ -1245,6 +1245,153 @@ class App:
         return 50, 0
 
     # ---------------- drawing ----------------
+    def draw_game(self, frame, target, w, s, age_ms):
+        """The race screen, video-game style (us, 21 Dec: the old look, cleaned up - no boxes).
+        Full camera picture; on the road: the dashed line it follows (yellow), the path the car will drive with its
+        steering now (green ribbon), its target (cyan ring). Top: race clock and laps. Bottom left: steering wheel.
+        Bottom right: speedometer. One message line at the bottom. Warnings only when something is wrong."""
+        now = time.perf_counter()
+        D = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_LINEAR)
+        D = cv2.addWeighted(D, 0.82, np.zeros_like(D), 0.18, 0)
+        cam = self.cam
+        k = 1280 / cam.w
+        deg = wheel_to_deg(w)
+        F = cv2.FONT_HERSHEY_DUPLEX
+
+        def to_px(P):
+            u, v = cam.to_image(P[:, 0], P[:, 1])
+            return np.stack([u * k, v * k], 1)
+
+        def txt(t, org, scale, col, th=2, center=False):
+            (tw, tht), _ = cv2.getTextSize(t, F, scale, th)
+            x, y = (org[0] - tw // 2, org[1]) if center else org
+            cv2.putText(D, t, (x + 2, y + 2), F, scale, (0, 0, 0), th + 3, cv2.LINE_AA)
+            cv2.putText(D, t, (x, y), F, scale, col, th, cv2.LINE_AA)
+
+        def disc(cx, cy, r):                                  # soft dark circle behind a dial, no box
+            ov = D.copy()
+            cv2.circle(ov, (cx, cy), r, (10, 10, 10), -1, cv2.LINE_AA)
+            cv2.addWeighted(ov, 0.45, D, 0.55, 0, D)
+
+        # --- the dashes the driver follows ---
+        dp = getattr(self.pilot.eyes, "dash_px", None)
+        if dp is not None and dp.any():
+            big = cv2.resize(dp, (1280, 720), interpolation=cv2.INTER_NEAREST) > 0
+            D[big] = (D[big] * 0.3 + np.array([0, 230, 255]) * 0.7).astype(np.uint8)
+        chain = np.array(getattr(self.pilot.eyes, "chain", []) or [], float)
+        if len(chain) >= 2:
+            cv2.polylines(D, [to_px(chain).astype(np.int32)], False, (0, 230, 255), 3, cv2.LINE_AA)
+        # --- the path the car WILL drive with this steering (ribbon as wide as the car) ---
+        kap = float(np.interp(w, [q[0] for q in self.pilot.cfg["steer_map"]], [q[1] for q in self.pilot.cfg["steer_map"]]))
+        sarc = np.linspace(5.5, 30.0, 40)
+        if abs(kap) < 1e-4:
+            cx_, cy_, th = sarc, np.zeros_like(sarc), np.zeros_like(sarc)
+        else:
+            th = sarc * kap
+            cx_, cy_ = np.sin(th) / kap, (1 - np.cos(th)) / kap
+        nx, ny, hw = -np.sin(th), np.cos(th), 1.6
+        lf = np.stack([cx_ + nx * hw, cy_ + ny * hw], 1)
+        rt = np.stack([cx_ - nx * hw, cy_ - ny * hw], 1)
+        ok = (cx_ > 5.0) & (np.abs(th) < np.radians(75))
+        if ok.sum() >= 2:
+            poly = np.vstack([to_px(lf[ok]), to_px(rt[ok])[::-1]]).astype(np.int32)
+            ov = D.copy()
+            cv2.fillPoly(ov, [poly], (60, 255, 120))
+            D = cv2.addWeighted(ov, 0.30, D, 0.70, 0)
+            for side in (lf, rt):
+                cv2.polylines(D, [to_px(side[ok]).astype(np.int32)], False, (60, 255, 120), 2, cv2.LINE_AA)
+        # --- its target ---
+        if target is not None and self.state in ("AUTO", "RECOVER"):
+            tp = to_px(np.array([[float(target[0]), float(target[1])]]))[0].astype(int)
+            if 0 <= tp[0] < 1280 and 0 <= tp[1] < 720:
+                cv2.circle(D, tuple(tp), 16, (255, 230, 0), 3, cv2.LINE_AA)
+                cv2.circle(D, tuple(tp), 5, (255, 230, 0), -1, cv2.LINE_AA)
+
+        # --- top left: state ---
+        st = "TEST" if (self.test or self.auto) else self.state
+        if not self.car.allow and st in ("AUTO", "MANUAL"):
+            st = "STOP"
+        names = {"IDLE": ("READY" if len(chain) >= 3 else "NO LINE", (60, 255, 120) if len(chain) >= 3 else (0, 200, 255)),
+                 "MANUAL": ("BY HAND", (255, 200, 0)), "AUTO": ("RACING", (60, 255, 120)), "RECOVER": ("RACING", (0, 165, 255)),
+                 "STOP": ("STOPPED", (0, 0, 255)), "TEST": ("TEST", (255, 0, 255))}
+        nm, col = names.get(st, (st, (200, 200, 200)))
+        txt(nm, (30, 58), 1.3, col, 3)
+        if self.rec is not None and int(now * 2) % 2 == 0:
+            cv2.circle(D, (30 + cv2.getTextSize(nm, F, 1.3, 3)[0][0] + 22, 45), 9, (0, 0, 255), -1, cv2.LINE_AA)
+        # --- top centre: race clock ---
+        if self.race_t0 is not None:
+            left = max(0.0, 60.0 - (now - self.race_t0))
+            txt(f"{int(left // 60)}:{left % 60:04.1f}", (640, 70), 2.0, (255, 255, 255) if left > 10 else (0, 0, 255), 4, True)
+            best = min(self.lap_times) if self.lap_times else None
+            txt(f"LAP {self.laps}" + (f"   BEST {best:.1f} s" if best else "") + (f"   PUT-BACKS {self.putbacks}" if self.putbacks else ""),
+                (640, 104), 0.7, (255, 220, 120), 2, True)
+        else:
+            txt("1:00.0", (640, 70), 2.0, (170, 170, 170), 4, True)
+        # --- top right: only what is wrong ---
+        warn = []
+        rl = self.resp["last"]
+        if rl is not None and rl >= 0.6:
+            warn.append("CAR ANSWERS %.1f s LATE" % rl)
+        if not self.car.allow and self.state in ("AUTO", "MANUAL"):
+            warn.append("NO FRESH PICTURE - CAR STOPPED")
+        for i, wtxt in enumerate(warn):
+            (tw, _), _ = cv2.getTextSize(wtxt, F, 0.7, 2)
+            txt(wtxt, (1250 - tw, 50 + 34 * i), 0.7, (60, 60, 255), 2)
+        if rl is not None and rl < 0.6:
+            (tw, _), _ = cv2.getTextSize("delay %.2f s" % rl, F, 0.6, 1)
+            txt("delay %.2f s" % rl, (1250 - tw, 50), 0.6, (180, 255, 180), 1)
+        if not self.video.is_file and age_ms > 1500:
+            txt("NO VIDEO FROM THE CAR", (640, 330), 1.6, (60, 60, 255), 4, True)
+            txt("car on?  laptop on the car's WiFi?  it reconnects by itself", (640, 380), 0.7, (255, 255, 255), 2, True)
+
+        # --- bottom left: steering wheel ---
+        cx, cy, R = 140, 600, 92
+        disc(cx, cy, R + 22)
+        mx = CFG["max_steer_deg"]
+        cv2.ellipse(D, (cx, cy), (R + 10, R + 10), 0, 210, 330, (90, 90, 90), 6, cv2.LINE_AA)
+        a_end = 270 - 60 * np.clip(deg / mx, -1, 1)
+        cv2.ellipse(D, (cx, cy), (R + 10, R + 10), 0, min(270, a_end), max(270, a_end), (60, 255, 120), 6, cv2.LINE_AA)
+        rot = -deg * 4.0
+        def rp(r, a):
+            t = np.radians(a + rot)
+            return (int(cx + r * np.sin(t)), int(cy - r * np.cos(t)))
+        cv2.circle(D, (cx, cy), R - 8, (225, 225, 225), 9, cv2.LINE_AA)
+        for a in (-100, 100, 180):
+            cv2.line(D, rp(18, a), rp(R - 12, a), (225, 225, 225), 7, cv2.LINE_AA)
+        cv2.circle(D, (cx, cy), 20, (40, 40, 40), -1, cv2.LINE_AA)
+        cv2.line(D, rp(R - 22, 0), rp(R - 2, 0), (0, 0, 255), 6, cv2.LINE_AA)
+        side = "LEFT" if deg > 0.5 else "RIGHT" if deg < -0.5 else "STRAIGHT"
+        txt(side, (cx, cy - R - 26), 0.6, (60, 255, 120), 2, True)
+
+        # --- bottom right: speedometer ---
+        cx, cy, R = 1140, 600, 100
+        disc(cx, cy, R + 16)
+        frac = float(np.clip(self.speed.v / CFG["v_max_cm_s"], 0, 1))
+        a0, a1 = 135, 405
+        for i in range(61):
+            f = i / 60
+            t = np.radians(a0 + (a1 - a0) * f)
+            c_ = (0, int(255 * (1 - f)), int(255 * min(1, 2 * f))) if f <= frac else (70, 70, 70)
+            cv2.line(D, (int(cx + (R - 4) * np.cos(t)), int(cy + (R - 4) * np.sin(t))),
+                     (int(cx + (R - 18) * np.cos(t)), int(cy + (R - 18) * np.sin(t))), c_, 3, cv2.LINE_AA)
+        t = np.radians(a0 + (a1 - a0) * frac)
+        cv2.line(D, (cx, cy), (int(cx + (R - 12) * np.cos(t)), int(cy + (R - 12) * np.sin(t))), (0, 60, 255), 4, cv2.LINE_AA)
+        cv2.circle(D, (cx, cy), 9, (0, 60, 255), -1, cv2.LINE_AA)
+        sp_known = self.state in ("AUTO", "RECOVER") or (now - self._sp_ok) < 0.6
+        txt(f"{self.speed.v:.0f}" if sp_known else "?", (cx, cy + 62), 1.3, (255, 255, 255), 3, True)
+        txt("cm/s", (cx, cy + 86), 0.5, (200, 200, 200), 1, True)
+        thr = int(round((self.car.raw[1] - 0x80) / 0x7F * 100)) if self.car.raw is not None else int(round(s))
+        txt(f"THROTTLE {thr}%", (cx, cy - R - 26), 0.55, (0, 200, 255), 1, True)
+
+        # --- bottom centre: one message line ---
+        msg = self.test_msg
+        if not msg:
+            if self.state == "IDLE":
+                msg = "G = RACE     W A S D = drive by hand     SPACE = stop" if len(chain) >= 3 else "PUT THE CAR ON THE DASHED LINE"
+        if msg:
+            txt(msg[:90], (640, 700), 0.75 if len(msg) <= 60 else 0.55, (255, 255, 255), 2, True)
+        return D
+
     def draw(self, frame, pts, target, w, s, age_ms, loop_ms):
         """RACE HUD 1280x720, game style: the camera fills the screen; on the road: the centre line,
         the edges, the side "lasers", the path the car WILL drive with its steering right now (green
@@ -1617,8 +1764,8 @@ class App:
                 self.speed.v = self._sp_v if (now - self._sp_ok) < 0.6 else 0.0
             self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
-            if self.hud is not None and not self.old_view:
-                view = self.hud.draw(cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_LINEAR), self.hud_state(now, w_out, s_out, age, menu))
+            if not self.old_view:
+                view = self.draw_game(frame, target, w_out, s_out, age * 1000)
             else:
                 view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
             if self.rec is not None and n != getattr(self, "_rec_n", -1):
@@ -2114,7 +2261,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v10.2 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v11 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
