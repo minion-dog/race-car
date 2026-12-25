@@ -43,7 +43,7 @@ DEFAULTS = {
     # ---- every number says where it comes from: OURS = measured on our car from his recordings,
     # ---- OTHER TEAM = measured by a classmate team on the same car model, GUESS = not measured ----
     "cruise_byte": 0x96,      # OURS (23:15 run, 20 Dec): 0x96 rolls at about 22.5 cm/s on a fresh battery. + / - change it
-    "boost_max": 4,           # OTHER TEAM (Gashaw-ambaw): at full lock the front wheels scrub and 0x93-0x96 only crawls;
+    "boost_max": 0,           # OTHER TEAM (Gashaw-ambaw): at full lock the front wheels scrub and 0x93-0x96 only crawls;
     "boost_from": 0.30,       #   0x9A at full lock gives a tight, fast circle. So: up to +4 bytes, growing with the steering
     "push_byte": 0xA4,        # OURS (23:15): from rest, 0xA4 for 0.5 s got it rolling; OURS (00:01): 0x91..0x97 without a push never did
     "push_s": 0.5,
@@ -98,7 +98,7 @@ DEFAULTS = {
     "speed_target_cm_s": 18.0,  # like the team in his 21:23 video: slow, steady, no exits (about 15 cm/s)
     "speed_band_cm_s": 3.0,   # inside target +- band: leave the byte alone
     "speed_step_s": 0.35,     # at most one byte step this often
-    "cruise_min": 0x90,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
+    "cruise_min": 0x96,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
     "cruise_max": 0xA4,
 }
 

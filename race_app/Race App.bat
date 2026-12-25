@@ -1,7 +1,7 @@
 @echo off
-title Race App v17
+title Race App v18
 cd /d "%~dp0"
-echo Race App v17 is starting...
+echo Race App v18 is starting...
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"
 if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
