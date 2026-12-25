@@ -924,6 +924,23 @@ def show_in_explorer(path):
         pass
 
 
+H_TEST_CM = 30.0        # key H: the laptop's front edge (or any straight edge on the floor) this far in front of the CAMERA
+
+
+def edge_row(small):
+    """Row (640x360 picture) of the strongest dark-above / bright-below edge in the middle of the picture, or None."""
+    g = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    g = cv2.GaussianBlur(g, (5, 5), 0)
+    band = g[:, 220:420]
+    d = band[4:] - band[:-4]                              # + = brighter below
+    prof = np.median(d, axis=1)
+    lo, hi = 150, 352
+    r = int(np.argmax(prof[lo:hi])) + lo
+    if prof[r] < 12.0:
+        return None
+    return float(r + 2)
+
+
 class App:
     def __init__(self, args):
         self.send = args.video is None
@@ -934,6 +951,14 @@ class App:
         self.finder = DashFinder(self.cam)                     # (old line finder: only its drawing slots are still used)
         self.finder.edge_floor = np.zeros((0, 2))
         self.pilot = PILOT.Pilot()
+        self._h_meas = None; self._h_show = 0.0; self._h_row = None
+        try:                                             # camera height row measured with key H (kept between runs)
+            hz = float((HERE / "horizon.txt").read_text().split()[0])
+            if 150.0 <= hz <= 235.0:
+                self.pilot.eyes.set_horizon(hz)
+                print("[camera] using the row measured with H: %.0f" % hz)
+        except Exception:
+            pass
         self.pinfo = {}
         self._pilot_n = self._eyes_n = -1
         self._auto_cmd = (50.0, 0x80)
@@ -1525,6 +1550,29 @@ class App:
                 self.last_n = n
             age = now - t_arr
             small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+            if self._h_meas is not None and n != self._h_meas.get("n"):
+                self._h_meas["n"] = n
+                r_ = edge_row(small)
+                if r_ is not None:
+                    self._h_meas["rows"].append(r_)
+                if now - self._h_meas["t0"] >= 2.0:
+                    rows_ = self._h_meas["rows"]; self._h_meas = None
+                    if len(rows_) >= 8 and np.ptp(rows_) <= 8:
+                        edge = float(np.median(rows_))
+                        hz = edge - self.pilot.cam.height_cm * self.pilot.cam.f / H_TEST_CM
+                        if 150.0 <= hz <= 235.0:
+                            self.pilot.eyes.set_horizon(hz)
+                            try:
+                                (HERE / "horizon.txt").write_text("%.1f" % hz)
+                            except Exception:
+                                pass
+                            self._h_row, self._h_show = edge, now + 8.0
+                            self.test_msg = "CAMERA ROW = %.0f (was %s). The green line must sit on the edge. Saved - kept next time." % (hz, "195")
+                        else:
+                            self.test_msg = "H: found an edge at row %.0f, that gives row %.0f - not believable. Check 30 cm and try again." % (edge, hz)
+                    else:
+                        self.test_msg = "H: no steady edge found (%d readings). Laptop edge 30 cm in front of the camera, nothing else in view - try again." % len(rows_)
+                    print("[camera H]", self.test_msg)
             pts = self._nopts
             if self.state not in ("AUTO", "RECOVER") and n != self._eyes_n:
                 self._eyes_n = n                         # not racing: still SHOW what the pilot's eyes see
@@ -1599,6 +1647,9 @@ class App:
                     cv2.putText(view, t, (60, 110 + 40 * i), 0, 0.75, (255, 255, 255), 2)
                 cv2.putText(view, "3, 8, 9: THE CAR DRIVES BY ITSELF, 8 at FULL power.", (60, 110 + 40 * 7), 0, 0.6, (0, 0, 255), 2)
                 cv2.putText(view, "Floor, 1 m free in front. It starts 3 s after you press.", (60, 110 + 40 * 7 + 26), 0, 0.6, (0, 0, 255), 2)
+            if self._h_row is not None and now < self._h_show:
+                y_ = int(round(self._h_row * view.shape[0] / 360.0))
+                cv2.line(view, (0, y_), (view.shape[1] - 1, y_), (0, 255, 0), 2)
             if not headless:
                 cv2.imshow("Race", view)
             if getattr(self, "_pending_key", None) is not None:
@@ -1707,6 +1758,12 @@ class App:
                     self.end_race_files()
             elif ch == "r":
                 self.toggle_rec()
+            elif ch == "h":                                  # camera height test: edge at 30 cm
+                if self.state in ("AUTO", "RECOVER"):
+                    self.test_msg = "H works only while the car stands - press X first"
+                else:
+                    self._h_meas = {"t0": now, "rows": [], "n": -1}
+                    self.test_msg = "H: measuring 2 s - car still, laptop front edge 30 cm in front of the camera..."
             elif ch == "b":                                  # "I just charged the car": the battery clock starts now
                 self.charged_at = time.time()
                 self.on_s, self._on_saved = 0.0, 0.0
@@ -2057,7 +2114,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v10.1 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v10.2 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
