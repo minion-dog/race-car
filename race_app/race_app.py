@@ -954,7 +954,7 @@ class App:
         self._h_meas = None; self._h_show = 0.0; self._h_row = None
         try:                                             # camera height row measured with key H (kept between runs)
             hz = float((HERE / "horizon.txt").read_text().split()[0])
-            if 150.0 <= hz <= 235.0:
+            if 185.0 <= hz <= 225.0:
                 self.pilot.eyes.set_horizon(hz)
                 print("[camera] using the row measured with H: %.0f" % hz)
         except Exception:
@@ -1707,7 +1707,7 @@ class App:
                     if len(rows_) >= 8 and np.ptp(rows_) <= 8:
                         edge = float(np.median(rows_))
                         hz = edge - self.pilot.cam.height_cm * self.pilot.cam.f / H_TEST_CM
-                        if 150.0 <= hz <= 235.0:
+                        if 185.0 <= hz <= 225.0:
                             self.pilot.eyes.set_horizon(hz)
                             try:
                                 (HERE / "horizon.txt").write_text("%.1f" % hz)
@@ -2267,7 +2267,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v14 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v15 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
