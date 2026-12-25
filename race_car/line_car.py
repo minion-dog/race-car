@@ -1,4 +1,4 @@
-"""Line Car 2 (v13's driving, Line Car's eyes): the car follows the dashed line for 60 seconds. G = go, SPACE = stop, Q = quit.
+"""Line Car 3 = Line Car 2 + backs up in a left bend that is too tight for the car. It follows the dashed line for 60 seconds. G = go, SPACE = stop, Q = quit.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
 import csv
 import os
@@ -218,7 +218,7 @@ def main():
         if camera.n == last_n:
             if now - camera.t > 1.0:
                 car.set(0x80, 0x80)
-                cv2.imshow("Line Car 2", cv2.resize(draw(black if camera.img is None else camera.img, [], doctor.text[0], RED, doctor.text[1]),
+                cv2.imshow("Line Car 3", cv2.resize(draw(black if camera.img is None else camera.img, [], doctor.text[0], RED, doctor.text[1]),
                                                   (1280, 720)))
                 time.sleep(0.03)
             continue
@@ -237,7 +237,7 @@ def main():
                          "steering %d   throttle %d %%   SPACE = stop" % (steer, round((gas - 128) / 1.27)))
             rec.add(img, shown, ["%.3f" % (now - start), last_n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word,
                                  steer, gas, len(brain.line), "%.4f" % brain.bend, car.errors, "%.1f" % brain.speed])
-        cv2.imshow("Line Car 2", cv2.resize(shown, (1280, 720)))
+        cv2.imshow("Line Car 3", cv2.resize(shown, (1280, 720)))
     car.set(0x80, 0x80)
     car.on = camera.on = doctor.on = False
     for _ in range(5):
