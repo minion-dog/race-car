@@ -316,9 +316,9 @@ HERE = Path(__file__).resolve().parent
 CFG = {
     "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
-    "throttle_max": 0xA0,                             # byte at 100 % (raise after Car Lab's speed test)
+    "throttle_max": 0xFF,                             # byte at 100 % (0xA0 crawled on the real track, 20 Dec)
     "max_steer_deg": 19.0, "v_max_cm_s": 83.0,
-    "auto_speed_pct": 35, "test_throttle_pct": 40,
+    "auto_speed_pct": 30, "test_throttle_pct": 40,
     "cmd_hz": 20, "watchdog_s": 0.3, "launch_s": 0.4, "recover_s": 1.5,
     "look_bend": 15.0, "look_min": 9.0,
     "steer_mode": "pursuit", "stanley_k": 1.0, "stanley_near": 8.0,          # target closer in bends (tested on the board #1 photo)
@@ -975,7 +975,7 @@ class App:
                   ("yellow = centre line", (0, 220, 255)), ("pink = road edges", (255, 80, 255))]
         for i, (t_, c_) in enumerate(legend):
             cv2.putText(D, t_, (18, 232 + 20 * i), F, 0.45, c_, 1, cv2.LINE_AA)
-        cv2.putText(D, "G race  M manual  A test  C circle  T tests  R rec  L lap  P put-back  X STOP  Q quit",
+        cv2.putText(D, "G race  +/- speed  M manual  A test  C circle  T tests  R rec  L lap  P put-back  X STOP  Q quit",
                     (300, 712), F, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
         return D
 
@@ -1096,6 +1096,12 @@ class App:
             if ch == "c" and self.auto is None and self.state != "MANUAL":
                 self.start_auto(now, CIRCLE_STEPS)
                 print("[circle test] mark where each circle's far side is, then measure the widest width (the diameter)")
+                continue
+            if ch in ("+", "=", "-", "_"):
+                d = 5 if ch in ("+", "=") else -5
+                CFG["auto_speed_pct"] = int(np.clip(CFG["auto_speed_pct"] + d, 5, 100))
+                self.test_msg = f"AUTO speed {CFG['auto_speed_pct']}%  (throttle byte 0x{speed_to_byte(CFG['auto_speed_pct']):02X})"
+                print("[speed]", self.test_msg)
                 continue
             if ch == "t":
                 menu = True; self.test = None; self.test_msg = ""
