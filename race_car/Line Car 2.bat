@@ -3,7 +3,7 @@ rem Two car programs at once fight over the car: the idle one keeps sending "str
 rem They run as python3.12.exe, not python.exe, so this looks for the name of the script.
 rem An older Line Car is closed by line_car.py itself, so its film is finished properly.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'py*' -and $_.CommandLine -match 'race_app|car_lab|car_check|car_poke|car_test|beginner_car' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" >nul 2>&1
-title Line Car
+title Line Car 2
 cd /d "%~dp0"
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"

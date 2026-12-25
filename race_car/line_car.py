@@ -1,4 +1,4 @@
-"""Line Car: the car follows the dashed line for 60 seconds. G = go, SPACE = stop, Q = quit.
+"""Line Car 2 (v13's driving, Line Car's eyes): the car follows the dashed line for 60 seconds. G = go, SPACE = stop, Q = quit.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
 import csv
 import os
@@ -165,7 +165,7 @@ class Recording:
         self.overlay = cv2.VideoWriter(str(self.dir / "overlay.mp4"), code, 25, (640, 360))
         self.file = open(self.dir / "drive.csv", "w", newline="")
         self.csv = csv.writer(self.file)
-        self.csv.writerow(["time", "frame", "wheel", "speed", "state", "steer_byte", "gas_byte", "dashes", "bend", "send_errors"])
+        self.csv.writerow(["time", "frame", "wheel", "speed", "state", "steer_byte", "gas_byte", "dashes", "bend", "send_errors", "cm_s"])
 
     def add(self, img, shown, row):
         self.original.write(img)
@@ -218,7 +218,7 @@ def main():
         if camera.n == last_n:
             if now - camera.t > 1.0:
                 car.set(0x80, 0x80)
-                cv2.imshow("Line Car", cv2.resize(draw(black if camera.img is None else camera.img, [], doctor.text[0], RED, doctor.text[1]),
+                cv2.imshow("Line Car 2", cv2.resize(draw(black if camera.img is None else camera.img, [], doctor.text[0], RED, doctor.text[1]),
                                                   (1280, 720)))
                 time.sleep(0.03)
             continue
@@ -226,9 +226,9 @@ def main():
         steer, gas, word = brain.step(img, t)
         if start is None:
             car.set(0x80, 0x80)
-            brain.t_push = None
+            brain.stop()
             seen = bool(brain.line)
-            shown = draw(img, brain.line, "I SEE THE LINE - press G" if seen else "NO LINE - put the car on the dashes",
+            shown = draw(img, brain.line, "I SEE THE LINE, clockwise: press G" if seen else "NO LINE - put the car on the dashes",
                          GREEN if seen else RED, note or "G = go     SPACE = stop     Q = quit")
         else:
             car.set(steer, gas)
@@ -236,8 +236,8 @@ def main():
             shown = draw(img, brain.line, "%4.1f s   %s   %s" % (RACE_S - (now - start), word, side), GREEN if word == "LINE" else RED,
                          "steering %d   throttle %d %%   SPACE = stop" % (steer, round((gas - 128) / 1.27)))
             rec.add(img, shown, ["%.3f" % (now - start), last_n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word,
-                                 steer, gas, len(brain.line), "%.4f" % brain.bend, car.errors])
-        cv2.imshow("Line Car", cv2.resize(shown, (1280, 720)))
+                                 steer, gas, len(brain.line), "%.4f" % brain.bend, car.errors, "%.1f" % brain.speed])
+        cv2.imshow("Line Car 2", cv2.resize(shown, (1280, 720)))
     car.set(0x80, 0x80)
     car.on = camera.on = doctor.on = False
     for _ in range(5):
