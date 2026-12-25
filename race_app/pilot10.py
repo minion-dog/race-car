@@ -75,12 +75,15 @@ DEFAULTS = {
     "min_dashes": 3,          # how many marks in a row make "the dashed line"
     "far_cm": 40.0,           # marks farther than this are ignored
     "contrast": 0.55,         # a pixel belongs to a mark if it is darker than this share of the board around it
+    "pale": True,             # second look for pale dashes, only when the first look finds no row
+    "pale_contrast": 0.78,
+    "pale_ink": 0.80,
     "ink": 0.36,              # and the whole mark must be this dark: real ink is 0.10-0.30, a floor joint 0.4+
     # ---- the camera does not sit the same way every run. The row read from the dashes was 177 to 208 in the runs of
     # ---- 20 Dec; the driver assumes 195. v9 only READS the row and logs it (columns horizon_read / horizon_used).
     # ---- Using it is switched off: in the replica, where the true row is known, the reading was up to 8 rows off after
     # ---- a put-back and the car did worse (fixed row: 3.4-4.0 laps and 2-7 exits a minute; with reading: 0.4-4.0 and 1-15).
-    "horizon_row": 205.0,     # the camera row the driver starts with (REAL, 21 Dec: 205-212; 20 Dec: 195-197)
+    "horizon_row": 197.0,     # the camera row the driver starts with (REAL, NEW car 24 Dec: 194-202; old car 21 Dec: 205-212)
     "lane_row_auto": False,   # OFF: it needs the lane width, and that differs per board (map: pink 11.8, white 10.2 cm)
     "lane_cm": 11.8,          # middle of the left edge line to middle of the right one (board maps; his ruler: 12)
     "horizon_auto": False,    # True = use the row it reads (NOT ready, see above)
@@ -112,6 +115,7 @@ class Eyes:
         self.chain = []                                         # [(x cm ahead, y cm left)] nearest first
         self.n_marks = 0                                        # dash-like marks in the picture
         self.n_other = 0                                        # dark things that are not dashes
+        self._last_row, self._since_row = None, 0
         self.row_px = []                                        # the same row in the picture: [(u, v)] nearest first
         self.out_bias = 0.0                                     # rows added to the horizon when the row is put on the floor
         self.top = int(cam.horizon + cam.height_cm * cam.f / cfg["far_cm"])
@@ -128,9 +132,61 @@ class Eyes:
     def look(self, bgr):
         cam, c = self.cam, self.cfg
         gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+        best, marks, other, lab = self._find(gray, c["contrast"], c["ink"])
+        self.pale = False
+        if len(best) < c["min_dashes"] and c["pale"] and bgr.ndim == 3:          # REAL (24 Dec, pink, new car): lamps shine on the
+            got = self._find(bgr[:, :, 2], c["pale_contrast"], c["pale_ink"])    #   dashes and they look grey. In RED the board stays bright
+            if len(got[0]) >= c["min_dashes"] and self._real_pale(got[0]) and self._fits_last(got[0]):
+                best, marks, other, lab = got
+                self.pale = True
+        if len(best) >= c["min_dashes"]:
+            self._last_row, self._since_row = best, 0
+        else:
+            self._since_row += 1
+        self.n_marks, self.n_other = len(marks), other
+        self.dash_px[:] = 0
+        if len(best) >= c["min_dashes"]:
+            self.chain = [(m[0], m[1]) for m in best]
+            self.row_px = [(m[4], m[5]) for m in best]
+            if self.out_bias:                                                   # the same marks, measured with the shifted row
+                hz = self.out_horizon
+                ch = []
+                for m in best:
+                    dv = np.maximum(m[6][:, 1], hz + 2.0) - hz
+                    gx = cam.height_cm * cam.f / dv
+                    gy = -(m[6][:, 0] - cam.cx) * gx / cam.f
+                    ch.append((float(gx.mean()), float(gy.mean())))
+                self.chain = ch
+            for m in best:
+                self.dash_px[self.top:][lab == m[3]] = 255
+        else:
+            self.chain = []
+            self.row_px = []
+        return None                                                             # (the old pilot returned a floor map here)
+
+    def _fits_last(self, row):
+        """Just after a row was lost (a corner!) a pale row must lie on the old one, or it belongs to another lane.
+        SIMULATION: without this check white 1# counter-clockwise got worse (36 fails against 21)."""
+        if self._last_row is None or self._since_row > 80:                     # about 3 s of pictures: standing lost
+            return True
+        A = np.array([(m[0], m[1]) for m in self._last_row]); B = np.array([(m[0], m[1]) for m in row])
+        ya = np.interp(B[:, 0], A[:, 0], A[:, 1]) if np.all(np.diff(A[:, 0]) > 0) else None
+        return ya is not None and float(np.abs(B[:2, 1] - ya[:2]).max()) <= 2.0
+
+    @staticmethod
+    def _real_pale(row):
+        """Pale rows can also be specks on the floor or things in a hand. Believe one only when it starts close in front of the
+        car with a clear, dash-long mark, and at least two of its marks are clearly darker than the board."""
+        a = row[0]
+        return (np.hypot(a[0], a[1]) <= 14.0 and abs(a[1]) <= 7.0 and a[2] >= 0.9 and a[7] <= 0.66
+                and sum(m[7] <= 0.70 for m in row) >= 2 and np.median([m[2] for m in row]) >= 0.8)
+
+    def _find(self, gray, contrast, ink_max):
+        """All dash-like marks in one grey picture and the best row of them."""
+        cam = self.cam
         roi = gray[self.top:]
         closed = cv2.morphologyEx(roi, cv2.MORPH_CLOSE, self.kernel)            # the board with the marks painted out
-        dark = ((roi.astype(np.float32) < c["contrast"] * closed.astype(np.float32)) & (closed > 70)).astype(np.uint8)
+        dark = ((roi.astype(np.float32) < contrast * closed.astype(np.float32)) & (closed > 70)).astype(np.uint8)
         n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
         marks, other = [], 0
         H, W = roi.shape
@@ -159,32 +215,12 @@ class Eyes:
             # Pink board: 2-4 cm long, 0.3-0.8 wide, 0.13-0.27. Floor joints and shadows are faint (0.4 and more).
             ink = float(roi[y:y + h, x:x + w][sub > 0].mean()) / max(float(closed[y:y + h, x:x + w][sub > 0].mean()), 1.0)
             ok = ((0.55 if not cut else 0.4) <= long_ <= 4.8 and 0.28 <= short <= 1.9 and long_ <= 11.0 * short
-                  and fill >= 0.5 and cx_ <= 30.0 and ink <= c["ink"])
+                  and fill >= 0.5 and cx_ <= 30.0 and ink <= ink_max)
             if not ok:
                 other += 1                                                      # a long line, a joint, a shadow, a wheel
                 continue
-            marks.append((cx_, cy_, float(long_), i, float(box[:, 0].mean()), float(box[:, 1].mean()), box))
-        best = self._row(marks)
-        self.n_marks, self.n_other = len(marks), other
-        self.dash_px[:] = 0
-        if len(best) >= c["min_dashes"]:
-            self.chain = [(m[0], m[1]) for m in best]
-            self.row_px = [(m[4], m[5]) for m in best]
-            if self.out_bias:                                                   # the same marks, measured with the shifted row
-                hz = self.out_horizon
-                ch = []
-                for m in best:
-                    dv = np.maximum(m[6][:, 1], hz + 2.0) - hz
-                    gx = cam.height_cm * cam.f / dv
-                    gy = -(m[6][:, 0] - cam.cx) * gx / cam.f
-                    ch.append((float(gx.mean()), float(gy.mean())))
-                self.chain = ch
-            for m in best:
-                self.dash_px[self.top:][lab == m[3]] = 255
-        else:
-            self.chain = []
-            self.row_px = []
-        return None                                                             # (the old pilot returned a floor map here)
+            marks.append((cx_, cy_, float(long_), i, float(box[:, 0].mean()), float(box[:, 1].mean()), box, ink))
+        return self._row(marks), marks, other, lab
 
     @staticmethod
     def _row(marks):
