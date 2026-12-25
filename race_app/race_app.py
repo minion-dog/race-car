@@ -320,7 +320,7 @@ class DashFinder:
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import pilot0 as PILOT        # v6: the new driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
+import pilot9 as PILOT        # the driver (eyes + speed/turn sensing + planner). pilot.py must sit next to this file
 CFG = {
     "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
@@ -575,26 +575,75 @@ class Video:
         self.jpg_dir = None                  # when set, every frame is ALSO saved as a JPEG (survives a crash)
         self.lock = threading.Lock()
         self.run = True
+        self.dec_threads = None              # decoder threads OpenCV really uses (1 = no extra picture delay)
+        self.one_thread = False              # True when the app managed to ask for one decoder thread
+        self.reconnects = 0
+        self.t_last_ok = time.perf_counter()
+        self.opened_at = None
         threading.Thread(target=self._loop, daemon=True).start()
+
+    def _open_live(self):
+        """Open the car's video with ONE decoder thread. FFmpeg's default is one thread per CPU core, and every extra thread
+        holds the live picture back by one frame: measured here, 20 threads = 0.85 s late, 1 thread = 0.08 s (plus the camera)."""
+        c = None
+        self.one_thread = False
+        try:
+            want = [cv2.CAP_PROP_N_THREADS, 1, cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000]
+            c = cv2.VideoCapture(self.src, cv2.CAP_FFMPEG, want)
+            self.one_thread = True
+        except Exception as e:
+            print("[video] this OpenCV (%s) cannot be asked for one decoder thread: %r" % (cv2.__version__, e))
+            c = None
+        if c is None or not c.isOpened():
+            if c is not None:
+                try:
+                    c.release()
+                except Exception:
+                    pass
+            if not self.one_thread:
+                try:
+                    c = cv2.VideoCapture(self.src, cv2.CAP_FFMPEG)
+                except Exception:
+                    c = None
+            else:
+                c = None
+        if c is not None and c.isOpened():
+            try:
+                c.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                self.dec_threads = c.get(cv2.CAP_PROP_N_THREADS)
+            except Exception:
+                pass
+            print("[video] connected. OpenCV %s, decoder threads: %s%s" % (
+                cv2.__version__, self.dec_threads, "" if self.one_thread else "  (NOT one thread: the picture arrives late)"))
+            return c
+        return None
 
     def _loop(self):
         while self.run:
             if self.cap is None or not self.cap.isOpened():
-                try:
-                    c = cv2.VideoCapture(self.src, cv2.CAP_FFMPEG)
-                    c.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                except Exception:
-                    c = None
+                c = self._open_live() if not self.is_file else cv2.VideoCapture(self.src, cv2.CAP_FFMPEG)
                 if c is None or not c.isOpened():
-                    time.sleep(1.0)
+                    time.sleep(0.5)
                     continue
                 self.cap = c
+                self.opened_at = self.t_last_ok = time.perf_counter()
             ok, f = self.cap.read()
             if not ok:
                 if self.is_file:
                     self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                elif time.perf_counter() - self.t_last_ok > 2.5:      # the stream died: connect again by itself
+                    self.reconnects += 1
+                    print("[video] no picture for %.1f s - connecting again (%d)" % (time.perf_counter() - self.t_last_ok, self.reconnects))
+                    try:
+                        self.cap.release()
+                    except Exception:
+                        pass
+                    self.cap = None
+                    self.t_last_ok = time.perf_counter()
+                    continue
                 time.sleep(0.01)
                 continue
+            self.t_last_ok = time.perf_counter()
             if not self.paused:
                 with self.lock:
                     self.frame, self.t, self.n = f, time.perf_counter(), self.n + 1
@@ -697,11 +746,13 @@ AUTO_STEPS = [  # (what, steering byte, throttle byte, seconds). The car rests b
     ("steer 0xC0, slow", 0xC0, 0xB0, 1.0), ("rest", 0x80, 0x80, 1.5),
 ]
 
-CIRCLE_STEPS = [  # C = turning-circle test: full lock each way, at a slow and at a faster throttle
-    ("circle LEFT, slow (0x93)", 0x40, 0x93, 6.0), ("rest", 0x80, 0x80, 1.5),
-    ("circle LEFT, faster (0x9A)", 0x40, 0x9A, 6.0), ("rest", 0x80, 0x80, 1.5),
-    ("circle RIGHT, slow (0x93)", 0xC0, 0x93, 6.0), ("rest", 0x80, 0x80, 1.5),
-    ("circle RIGHT, faster (0x9A)", 0xC0, 0x9A, 6.0), ("rest", 0x80, 0x80, 1.5),
+CIRCLE_STEPS = [  # turning-circle test (T, then 9): does the steering turn tighter with a bigger byte than 0x40 / 0xC0?
+    # OURS (20 Dec): full left turns on about 20 cm, full right on 8.5. Another team's car turned 25 % tighter to the left at byte 0x01.
+    # Each circle starts with the short push this car needs, then rolls at 0x9A (turned wheels scrub: less throttle only crawls).
+    ("start LEFT, byte 0x40", 0x40, 0xA4, 0.5), ("circle LEFT, byte 0x40", 0x40, 0x9A, 4.0), ("rest", 0x80, 0x80, 1.2),
+    ("start LEFT, byte 0x00", 0x00, 0xA4, 0.5), ("circle LEFT, byte 0x00", 0x00, 0x9A, 4.0), ("rest", 0x80, 0x80, 1.2),
+    ("start RIGHT, byte 0xC0", 0xC0, 0xA4, 0.5), ("circle RIGHT, byte 0xC0", 0xC0, 0x9A, 4.0), ("rest", 0x80, 0x80, 1.2),
+    ("start RIGHT, byte 0xFF", 0xFF, 0xA4, 0.5), ("circle RIGHT, byte 0xFF", 0xFF, 0x9A, 4.0), ("rest", 0x80, 0x80, 1.2),
 ]
 
 
@@ -795,6 +846,15 @@ class App:
         self.manual = [50.0, 0.0]            # by hand: [wheel 0..100, throttle % (below zero = reverse)]
         self.keys = Keys()
         self._hand_t = time.perf_counter()
+        self.hud = None                      # the new dashboard (hud.py). If it cannot load, the old drawing is used
+        self.old_view = False                # key V: the old dashboard with all the debug drawings
+        try:
+            import hud as _hud
+            self.hud = _hud.HUD()
+        except Exception as e:
+            print("[dashboard] new dashboard not available (%r) - using the old one" % (e,))
+        self.resp = {"armed": False, "t_cmd": 0.0, "prev": None, "still_since": time.perf_counter(), "last": None, "all": []}
+        self._hand_fwd_t = None              # when W (or S) went down, for the short start push by hand
         self._hand_block = False             # after SPACE / X: by hand re-arms only once every drive key was let go
         self._sp_prev, self._sp_v, self._sp_ok = None, 0.0, -9.0     # speed measured from the dashes while not racing
         self._hand_rec = False               # a recording that was started because the car was driven by hand
@@ -822,7 +882,7 @@ class App:
         self.csv.writerow(["time", "frame", "wheel", "speed", "steer_deg", "throttle_pct", "speed_est_cm_s",
                            "state", "frame_age_ms", "loop_ms", "line_found", "laps", "putbacks",
                            "pilot", "u", "thr_byte", "v_cm_s", "yaw_rad_s", "free_cm", "edges", "dashes", "dash_row", "specks",
-                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms", "no_power"])
+                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms", "no_power", "answer_s", "decoder_threads", "delay_used_s", "horizon_read", "horizon_used"])
         self.t0 = time.perf_counter()
         self.auto = None                      # running automatic test: {"t0", "k", "cmds", "stamp"}
         self.last_n = -1
@@ -867,6 +927,7 @@ class App:
             t0 = time.perf_counter()
             try:
                 wheel, tb, info = self.pilot.step(small, t_arr)
+                self.cam.horizon = float(getattr(self.pilot.eyes, "out_horizon", self.cam.horizon))   # the drawings use the driver's row
             except Exception:
                 import traceback
                 self._pilot_err += 1
@@ -952,8 +1013,9 @@ class App:
                 txt = "speed %2.0f cm/s (from the dashes)   throttle %d %%  (set %d %%, + and - change it)   dashes in the row: %d   pilot %2.0f ms" % (
                     info.get("v", 0) or 0, round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
                     info.get("n_row", 0), self.pilot_ms)
-                if info.get("state") == "GO" and info.get("standing", 0) > 2.5 and info.get("nudge", 0) >= p.cfg["nudge_max"]:
-                    txt = "IT SEES THE LINE BUT DOES NOT MOVE: press + a few times, or charge the car.   throttle %d %%" % round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100)
+                if info.get("state") == "GO" and not info.get("rolling") and info.get("pushes", 0) >= 3:
+                    txt = "IT SEES THE LINE BUT DOES NOT ROLL (%d pushes): charge the car, or press + a few times.   throttle %d %%" % (
+                        info.get("pushes", 0), round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100))
                 ov = D.copy()
                 cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
                 cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
@@ -1181,8 +1243,19 @@ class App:
             cv2.circle(D, (1068, y - 5), 6, okc, -1, cv2.LINE_AA)
             cv2.putText(D, txt, (1082, y), F, 0.5, (230, 230, 230), 1, cv2.LINE_AA)
         dot(34, (0, 255, 0) if fps > 15 else (0, 200, 255) if fps > 5 else (0, 0, 255), f"VIDEO {fps:4.1f} fps")
-        dot(56, (0, 255, 0) if age_ms < 150 else (0, 200, 255) if age_ms < 300 else (0, 0, 255), f"DELAY {age_ms:4.0f} ms")
-        dot(78, (0, 255, 0) if self.car.allow else (0, 0, 255), "LINK OK" if self.car.allow else "WATCHDOG STOP")
+        rl = self.resp["last"]
+        dot(56, (160, 160, 160) if rl is None else ((0, 255, 0) if rl < 0.5 else (0, 0, 255)),
+            "CAR ANSWERS IN ?" if rl is None else "CAR ANSWERS IN %.2f s" % rl)
+        dot(78, (0, 255, 0) if self.car.allow else (0, 0, 255), "LINK OK" if self.car.allow else "NO FRESH PICTURE: CAR STOPPED")
+        if not self.video.is_file and age_ms > 1500:           # the video froze: say it so it cannot be missed
+            ov = D.copy()
+            cv2.rectangle(ov, (160, 250), (1120, 400), (0, 0, 150), -1)
+            cv2.addWeighted(ov, 0.85, D, 0.15, 0, D)
+            cv2.putText(D, "NO VIDEO FROM THE CAR for %d s" % int(age_ms / 1000), (200, 312), F, 1.5, (255, 255, 255), 3, cv2.LINE_AA)
+            cv2.putText(D, "The app is connecting again by itself. Car switched on? Laptop on the car's WiFi?", (200, 366), F, 0.62, (255, 255, 255), 1, cv2.LINE_AA)
+        elif not self.video.is_file and not self.video.one_thread and self.video.dec_threads:
+            cv2.putText(D, "OLD OpenCV: the picture arrives late (decoder threads %d). Run 'pip install -U opencv-python'." % int(self.video.dec_threads),
+                        (300, 262), F, 0.5, (0, 0, 255), 1, cv2.LINE_AA)
         if self.test_msg:
             panel(14, 176, 1024, 206, 0.65)             # the right column belongs to the battery panel and the pilot's map
             cv2.putText(D, self.test_msg[:112], (28, 198), F, 0.6 if len(self.test_msg) <= 84 else 0.47, (255, 255, 255), 1, cv2.LINE_AA)
@@ -1249,7 +1322,7 @@ class App:
         else:
             st_ = self.pinfo.get("state", "") if self.state in ("AUTO", "RECOVER") else ""
             if st_:
-                road = "PILOT %s   dashes in the row: %s" % ({"GO": "DRIVING", "LOST": "NO DASHED LINE - STANDING"}.get(st_, st_), self.pinfo.get("n_row", 0))
+                road = "PILOT %s   dashes in the row: %s" % ({"GO": "DRIVING", "HOLD": "KEEPS TURNING - looking for the line", "LOST": "NO DASHED LINE - STANDING"}.get(st_, st_), self.pinfo.get("n_row", 0))
                 rc = (0, 220, 255) if st_ == "GO" else (0, 0, 255)
             else:
                 road, rc = "eyes only - press G to race", (200, 200, 200)
@@ -1299,6 +1372,9 @@ class App:
             if frame is None:
                 blank = np.zeros((360, 640, 3), np.uint8)
                 cv2.putText(blank, "waiting for video... (laptop on the car's WiFi? car on?)", (20, 180), 0, 0.6, (255, 255, 255), 1)
+                if self.hud is not None:
+                    blank = self.hud.draw(np.zeros((720, 1280, 3), np.uint8), dict(mode="NO_VIDEO", age_ms=None, fps=0,
+                                          message="Waiting for the car's video", pill_override=("WAITING FOR THE CAR'S VIDEO", "car switched ON?   laptop on the car's WiFi?")))
                 if headless:
                     time.sleep(0.03)
                     if time.perf_counter() - t_start > 20:
@@ -1374,6 +1450,7 @@ class App:
             if self.auto is None and self.state not in ("AUTO", "RECOVER"):
                 self.car.raw = hand if (self.state == "MANUAL" and not self.test) else None   # exact bytes: pilot, tests, by hand
             self.car.set(w, s)
+            self.measure_response(small, now, t_arr, n)
             w_out, s_out = self.car.out
             self.speed.update(s_out)
             if self.state in ("AUTO", "RECOVER"):
@@ -1382,7 +1459,10 @@ class App:
                 self.speed.v = self._sp_v if (now - self._sp_ok) < 0.6 else 0.0
             self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
-            view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
+            if self.hud is not None and not self.old_view:
+                view = self.hud.draw(cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_LINEAR), self.hud_state(now, w_out, s_out, age, menu))
+            else:
+                view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
             if self.rec is not None and n != getattr(self, "_rec_n", -1):
                 self._rec_n = n
                 self.rec[1].write(cv2.resize(view, (1280, 720)))
@@ -1393,7 +1473,11 @@ class App:
                                int(self._auto_cmd[1]) if self.state in ("AUTO", "RECOVER") else "", f"{self.pinfo.get('v', 0):.1f}", f"{self.pinfo.get('yaw', 0):.2f}",
                                f"{self.pinfo.get('free', 0):.0f}", self.pinfo.get("n_solid", ""), self.pinfo.get("n_dash", ""), self.pinfo.get("n_row", ""),
                                self.pinfo.get("specks", ""), f"{self.pinfo.get('r_left', 0):.1f}", f"{self.pinfo.get('r_right', 0):.1f}",
-                               f"{self.pilot.cfg['cruise_byte']}", f"{self.pilot_ms:.1f}", int(bool(self.pinfo.get("no_power")))])
+                               f"{self.pilot.cfg['cruise_byte']}", f"{self.pilot_ms:.1f}", int(bool(self.pinfo.get("no_power"))),
+                               "" if self.resp["last"] is None else f"{self.resp['last']:.2f}",
+                               "" if self.video.dec_threads is None else f"{self.video.dec_threads:.0f}", f"{self.pilot.cfg.get('delay_s', 0):.2f}",
+                               "" if getattr(self.pilot, "hz_read", None) is None else f"{self.pilot.hz_read:.0f}",
+                               f"{getattr(self.pilot.eyes, 'out_horizon', 195.0):.0f}"])
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
@@ -1456,6 +1540,9 @@ class App:
                 self.test_msg = f"Throttle (race and by hand): {round((cb - 0x80) / 0x7F * 100)} % (byte 0x{cb:02X})   + more   - less"
                 print("[speed]", self.test_msg)
                 continue
+            if ch == "v":
+                self.old_view = not self.old_view
+                continue
             if ch == "t":
                 menu = True; self.test = None; self.test_msg = ""
                 if self.state == "MANUAL":
@@ -1465,9 +1552,14 @@ class App:
                 self.enter_hand(now)
             elif ch == "g":
                 self._hand_rec = False                   # a recording that is running simply goes on as the race film
-                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: it drives only while it sees the dashed line   (SPACE = stop,  + / - = throttle)   - REC on"
+                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: it follows the dashed line   (SPACE = stop,  + / - = throttle)   - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
+                if not self.video.is_file:                   # how late the car answers depends on the video reader in use
+                    self.pilot.cfg["delay_s"] = 0.36 if (self.video.one_thread and (self.video.dec_threads or 1) <= 1) else 0.80
+                if self.resp["last"] is not None and 0.15 < self.resp["last"] < 1.5:
+                    self.pilot.cfg["delay_s"] = float(np.clip(self.resp["last"] - 0.05, 0.2, 1.0))   # ... or better: what was just measured
+                print("[race] the driver counts on the car answering %.2f s late" % self.pilot.cfg["delay_s"])
                 if self.rec is None:
                     self.toggle_rec()          # every race is filmed: car camera + dashboard
                 print("[race] start")
@@ -1510,6 +1602,96 @@ class App:
                 print("[battery] charged now")
         self.close()
 
+    def hud_state(self, now, w_out, s_out, age, menu=False):
+        """What the dashboard shows (see hud.py): the state in one word, the next step, speed, steering, clock, health."""
+        racing = self.state in ("AUTO", "RECOVER")
+        ps = self.pinfo.get("state") if racing else None
+        live = not self.video.is_file
+        if live and (age > 1.5 or not self.car.allow and age > 0.6):
+            mode = "NO_VIDEO"
+        elif self.auto is not None or self.test:
+            mode = "DRIVING" if self.auto is not None else "STOPPED"
+        elif self.state == "MANUAL":
+            mode = "BY_HAND"
+        elif racing:
+            mode = {"GO": "DRIVING", "HOLD": "KEEPS_TURNING"}.get(ps, "NO_LINE")
+        elif self.state == "STOP":
+            mode = "STOPPED"
+        else:
+            mode = "READY"
+        chain = list(getattr(self.pilot.eyes, "chain", None) or [])
+        sp_known = racing or (now - self._sp_ok) < 0.6
+        st = dict(mode=mode, line_seen=len(chain) >= 2,
+                  clock_s=(max(0.0, 60.0 - (now - self.race_t0)) if self.race_t0 is not None else None),
+                  laps=self.laps, best_lap_s=(min(self.lap_times) if self.lap_times else None), putbacks=self.putbacks,
+                  speed_cm_s=(float(self.speed.v) if sp_known else None), throttle_pct=float(s_out),
+                  steer_deg=float(wheel_to_deg(w_out)), max_steer_deg=float(CFG["max_steer_deg"]),
+                  fps=(1.0 / np.mean(self.gaps[-30:]) if len(self.gaps) >= 5 else None),
+                  age_ms=(age * 1000.0 if age > 0.3 else None),       # only shown when the picture is stale: the true delay is "response_s"
+                  response_s=self.resp["last"], rec=self.rec is not None,
+                  on_s=(float(self.on_s) if (self.charged_at is not None and 0 <= time.time() - self.charged_at < 4 * 3600) else None),
+                  chain_cm=chain if (racing or mode in ("READY", "BY_HAND", "STOPPED")) else [],
+                  target_cm=(self.pinfo.get("target") if racing else None),
+                  cam=dict(f=self.pilot.cam.f, cx=self.pilot.cam.cx, horizon=float(getattr(self.pilot.eyes, "out_horizon", self.pilot.cam.horizon)),
+                           height_cm=self.pilot.cam.height_cm, w=640))
+        if st["target_cm"] is not None:
+            st["target_cm"] = (float(st["target_cm"][0]), float(st["target_cm"][1]))
+        msg = self.test_msg or ""
+        if self.auto is not None or self.test:
+            st["message"] = msg[:90] or "Test running - hands off the car"
+            st["pill_override"] = ("TEST RUNNING", "SPACE stops it")
+        elif mode in ("STOPPED",) and msg:
+            st["message"] = msg[:90]
+        elif mode == "READY" and msg:
+            st["message"] = msg[:90]
+        elif racing and ps == "GO" and not self.pinfo.get("rolling") and self.pinfo.get("pushes", 0) >= 3:
+            st["pill_override"] = ("IT DOES NOT ROLL", "charge the car, or press + a few times")
+        elif live and self.video.dec_threads and not self.video.one_thread and mode == "READY":
+            st["message"] = "Old OpenCV: the picture arrives late"
+        return st
+
+    def measure_response(self, small, now, t_arr, n):
+        """How late does the car answer? From the moment the throttle goes on (car standing, picture still) to the first
+        picture that moves. Measured at every start, by itself; the result is shown and written to the log."""
+        R = self.resp
+        try:
+            tb = int(self.car.raw[1]) if self.car.raw is not None else int(speed_to_byte(self.car.want[1]))
+            on = tb > 0x82 and self.car.allow
+            if n == R.get("n"):
+                if not on:
+                    R["armed"] = False
+                elif not R["armed"] and not R.get("was_on", False) and now - R["still_since"] > 0.8:
+                    R["armed"], R["t_cmd"] = True, now
+                R["was_on"] = on
+                return
+            R["n"] = n
+            g = cv2.resize(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (320, 180), interpolation=cv2.INTER_AREA).astype(np.float32)
+            moved = False
+            if R["prev"] is not None and R["prev"].shape == g.shape:
+                if "win" not in R:
+                    R["win"] = cv2.createHanningWindow((320, 180), cv2.CV_32F)
+                (dx, dy), _ = cv2.phaseCorrelate(R["prev"], g, R["win"])
+                moved = abs(dx) + abs(dy) > 0.20                     # at 320 px wide: clearly more than camera noise
+            R["prev"] = g
+            if moved and not R["armed"]:
+                R["still_since"] = now
+            if not on:
+                R["armed"] = False
+            elif not R["armed"] and not R.get("was_on", False) and now - R["still_since"] > 0.8:
+                R["armed"], R["t_cmd"] = True, now                   # throttle just went on, the picture was still
+            elif R["armed"]:
+                if moved:
+                    R["last"] = t_arr - R["t_cmd"]
+                    R["all"].append(R["last"])
+                    R["armed"] = False
+                    R["still_since"] = now
+                    print("[delay] the car answered %.2f s after the throttle went on (decoder threads: %s)" % (R["last"], self.video.dec_threads))
+                elif now - R["t_cmd"] > 3.0:
+                    R["armed"] = False
+            R["was_on"] = on
+        except Exception:
+            R["armed"] = False
+
     HAND_MSG = "BY HAND: hold W = forward, S = back, A / D = steer. Let go = it stops.   + / - = throttle   SPACE = stop"
 
     def hand_bytes(self, now):
@@ -1527,6 +1709,13 @@ class App:
         step = 300.0 * dt_                                   # full lock in about 0.17 s, and the same back to straight
         self.manual[0] = float(np.clip(self.manual[0] + np.clip(aim - self.manual[0], -step, step), 0.0, 100.0))
         cb = int(np.clip(self.pilot.cfg["cruise_byte"], 0x8C, 0xA8))
+        go = (fwd and not back) or (back and not fwd)
+        if not go:
+            self._hand_fwd_t = None
+        elif self._hand_fwd_t is None:
+            self._hand_fwd_t = now
+        if go and now - self._hand_fwd_t < float(self.pilot.cfg.get("push_s", 0.5)):
+            cb = max(cb, int(self.pilot.cfg.get("push_byte", cb)))   # from rest this car needs a short push (measured 20 Dec)
         tb = cb if (fwd and not back) else ((0x100 - cb) if (back and not fwd) else 0x80)
         self.manual[1] = round((tb - 0x80) / 0x7F * 100.0, 1)
         if tb != 0x80:
@@ -1551,6 +1740,7 @@ class App:
         self.state = "MANUAL"
         self.manual = [50.0, 0.0]
         self._hand_t = now
+        self._hand_fwd_t = None
         self._hand_drove = 0.0
         self.test_msg = self.HAND_MSG
 
