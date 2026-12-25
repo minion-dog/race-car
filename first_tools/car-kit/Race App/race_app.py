@@ -1,0 +1,791 @@
+"""Race app (laptop): drives the FPV car over WiFi and shows what it thinks.
+
+Screen: live video + the found centre line + the steering target, steering in DEGREES,
+throttle in %, estimated speed in cm/s, the state, frame age (delay) and loop time.
+
+States
+  IDLE     nothing is sent but STOP
+  MANUAL   you drive with the keyboard (W/S throttle, A/D steer, SPACE stop) - also records laps
+  AUTO     follows the centre line by itself (simple version; the full race driver plugs in here)
+  RECOVER  AUTO lost the line: slow down, keep the last steering fading out, look for the line
+  STOP     safety stop (video stopped / line lost too long / you pressed X)
+
+Safety (from the Gemini idea list, 17 Dec)
+  watchdog   no new video frame for 0.3 s -> throttle off at once (STOP); comes back by itself
+  launch     throttle ramps up over 0.4 s from a standstill (no wheel spin)
+  telemetry  every loop goes to a CSV: time, frame, wheel %, speed %, steering deg, state, delays
+
+Test mode (T): runs one check at a time and shows the result on screen; nothing else runs.
+  1 video      frame rate, frame age, biggest gap
+  2 steering   wheels sweep left -> centre -> right (car must be lifted or on a stand!)
+  3 throttle   0.5 s at the test throttle, then coast (needs 1 m of floor)
+  4 watchdog   pretends the video stopped: the car must stop by itself
+  5 line       shows the found centre line live, car does not move
+  6 streams    tries other video streams of the camera (a smaller one may have less delay)
+  7 cmd rate   switches commands between 20 and 50 per second (does the car react faster?)
+Keys: T test menu (1-5 inside), M manual, G go (auto), I idle, X stop, R record on/off, Q quit.
+Run without the car:  race_app.py --video some_fpv.mp4   (commands are only shown, not sent)
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import os
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS",
+                      "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0")
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+# ---- lane finder (racer/perception.py, inlined) ----
+"""Lane finder for the car's FPV picture.
+
+The road on the class mat is dark grey with a white dashed centre line and white edge lines.
+From the bottom of the picture upward we follow the dark road region the car stands on, take
+the middle of it in every row, and turn those image points into floor points (cm, x ahead,
+y left) with the flat-floor camera model. Works on a 640x360 copy of the frame.
+"""
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+
+@dataclass
+class Camera:
+    """Pinhole numbers at 640x360 (bnaya team measured f=305 px, horizon row 199, height 3 cm).
+    The real values are calibrated from the car; these are the starting guesses."""
+    w: int = 640
+    h: int = 360
+    f: float = 305.0
+    cx: float = 320.0
+    horizon: float = 199.0
+    height_cm: float = 3.0
+
+    def scaled(self, k: float) -> "Camera":
+        """The same camera at k times the size (k=0.5 -> 320x180)."""
+        return Camera(int(round(self.w * k)), int(round(self.h * k)), self.f * k, self.cx * k,
+                      self.horizon * k, self.height_cm)
+
+    def to_floor(self, u: np.ndarray, v: np.ndarray):
+        dv = np.maximum(v - self.horizon, 1e-3)
+        x = self.height_cm * self.f / dv            # ahead
+        y = -(u - self.cx) * x / self.f             # left
+        return x, y
+
+    def to_image(self, x, y):
+        v = self.horizon + self.height_cm * self.f / np.maximum(x, 1e-3)
+        u = self.cx - y * self.f / np.maximum(x, 1e-3)
+        return u, v
+
+
+@dataclass
+class LaneResult:
+    rows: np.ndarray          # image rows used (640x360 copy)
+    cols: np.ndarray          # centre column in each row
+    left: np.ndarray
+    right: np.ndarray
+    floor: np.ndarray         # (k, 2) centre points on the floor, cm, near -> far
+    half_width_cm: float
+    ok: bool
+    mask: np.ndarray | None = None
+
+
+class LaneFinder:
+    def __init__(self, cam: Camera | None = None, top_margin: int = 14, min_rows: int = 25):
+        self.cam = cam or Camera()
+        self.top_margin = top_margin
+        self.min_rows = min_rows
+        self.prev_center = None
+
+    def road_mask(self, small: np.ndarray) -> np.ndarray:
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        green = (h >= 35) & (h <= 95) & (s > 60) & (v > 45)
+        yellow = (h >= 10) & (h < 35) & (s > 80) & (v > 80)
+        red = ((h < 10) | (h > 165)) & (s > 90) & (v > 60)
+        white = (s < 60) & (v >= 150)
+        dark = (v < 125) & ~green & ~yellow & ~red   # the mat's asphalt is dark blue-grey
+        road = dark.astype(np.uint8)
+        road = cv2.morphologyEx(road, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)))
+        road[white & (cv2.dilate(road, np.ones((3, 3), np.uint8)) == 0)] = 0
+        road = cv2.morphologyEx(road, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        road[: int(self.cam.horizon) + self.top_margin] = 0
+        return road
+
+    def find(self, frame: np.ndarray) -> LaneResult:
+        cam = self.cam
+        small = cv2.resize(frame, (cam.w, cam.h), interpolation=cv2.INTER_AREA)
+        road = self.road_mask(small)
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(road, 8)
+        # the region under the car: most pixels in the bottom band near the previous centre
+        band = lab[cam.h - 30:]
+        guess = int(self.prev_center) if self.prev_center is not None else cam.w // 2
+        cols = slice(max(0, guess - 200), min(cam.w, guess + 200))
+        ids, counts = np.unique(band[:, cols][band[:, cols] > 0], return_counts=True)
+        if len(ids) == 0:
+            return LaneResult(np.array([]), np.array([]), np.array([]), np.array([]), np.zeros((0, 2)), float("nan"), False, road)
+        comp = lab == ids[np.argmax(counts)]
+        rows, cs, ls, rs = [], [], [], []
+        c = float(guess)
+        for r in range(cam.h - 1, int(cam.horizon) + self.top_margin, -2):
+            xs = np.flatnonzero(comp[r])
+            if len(xs) < 6:
+                if rows:
+                    break
+                continue
+            # the run that contains (or is closest to) the running centre
+            splits = np.flatnonzero(np.diff(xs) > 3)
+            starts = np.concatenate([[0], splits + 1])
+            ends = np.concatenate([splits, [len(xs) - 1]])
+            runs = [(xs[a], xs[b]) for a, b in zip(starts, ends)]
+            lo, hi = min(runs, key=lambda ab: 0 if ab[0] <= c <= ab[1] else min(abs(ab[0] - c), abs(ab[1] - c)))
+            if hi - lo < 4:
+                break
+            if rows and (abs((lo + hi) / 2 - c) > 40):
+                break
+            c = (lo + hi) / 2
+            rows.append(r); cs.append(c); ls.append(lo); rs.append(hi)
+        rows, cs, ls, rs = map(np.array, (rows, cs, ls, rs))
+        ok = len(rows) >= self.min_rows // 2
+        floor = np.zeros((0, 2))
+        hw = float("nan")
+        if ok:
+            # rows touching the picture's side are cut by the frame edge, not by the road
+            full = (ls > 1) & (rs < cam.w - 2)
+            x, y = cam.to_floor(cs, rows)
+            floor = np.stack([x, y], 1)
+            if full.any():
+                xl, yl = cam.to_floor(ls[full], rows[full])
+                xr, yr = cam.to_floor(rs[full], rows[full])
+                hw = float(np.median(np.abs(yl - yr)) / 2)
+            self.prev_center = cs[0]
+        return LaneResult(rows, cs, ls, rs, floor, hw, ok, road)
+
+
+def draw_overlay(frame: np.ndarray, res: LaneResult, wheel: float, speed: float, cam: Camera,
+                 note: str = "") -> np.ndarray:
+    out = frame.copy()
+    sx, sy = frame.shape[1] / cam.w, frame.shape[0] / cam.h
+    if res.ok and len(res.rows):
+        pts = np.stack([res.cols * sx, res.rows * sy], 1).astype(np.int32)
+        cv2.polylines(out, [pts], False, (0, 230, 255), max(3, int(6 * sx / 3)), cv2.LINE_AA)
+        for col in (res.left, res.right):
+            p2 = np.stack([col * sx, res.rows * sy], 1).astype(np.int32)
+            cv2.polylines(out, [p2], False, (255, 200, 0), max(1, int(2 * sx / 3)), cv2.LINE_AA)
+    H, W = out.shape[:2]
+    s = W / 1920
+    cv2.rectangle(out, (int(20 * s), int(20 * s)), (int(560 * s), int(190 * s)), (20, 20, 20), -1)
+    cv2.putText(out, f"WHEEL {wheel:5.1f}%", (int(40 * s), int(85 * s)), cv2.FONT_HERSHEY_SIMPLEX, 1.6 * s, (255, 255, 255), max(1, int(3 * s)), cv2.LINE_AA)
+    cv2.putText(out, f"SPEED {speed:5.1f}%", (int(40 * s), int(160 * s)), cv2.FONT_HERSHEY_SIMPLEX, 1.6 * s, (255, 255, 255), max(1, int(3 * s)), cv2.LINE_AA)
+    # steering gauge: 0% full left, 50% straight, 100% full right
+    gx, gy, gw = int(W / 2 - 300 * s), int(H - 70 * s), int(600 * s)
+    cv2.rectangle(out, (gx, gy), (gx + gw, gy + int(24 * s)), (40, 40, 40), -1)
+    cv2.line(out, (gx + gw // 2, gy - int(6 * s)), (gx + gw // 2, gy + int(30 * s)), (200, 200, 200), max(1, int(2 * s)))
+    px = gx + int(gw * wheel / 100)
+    cv2.circle(out, (px, gy + int(12 * s)), int(14 * s), (0, 230, 255), -1)
+    if note:
+        cv2.putText(out, note, (int(40 * s), int(240 * s)), cv2.FONT_HERSHEY_SIMPLEX, 1.1 * s, (0, 0, 255), max(1, int(2 * s)), cv2.LINE_AA)
+    return out
+
+
+class DashFinder:
+    """Follows the white dashed centre line: white blobs that are dash-sized on the floor,
+    chained from the one nearest the car, each next dash a few cm further on and in about the
+    same direction. Long white shapes (edge lines, curbs, the start line) are left out."""
+
+    def __init__(self, cam: Camera | None = None, gap=(1.5, 9.0), max_turn_deg=50.0, max_len_cm=7.0):
+        self.cam = cam or Camera()
+        self.gap = gap
+        self.max_turn = np.radians(max_turn_deg)
+        self.max_len = max_len_cm
+        self.prev = None            # previous chain (floor points), for picking the first dash
+
+    def blobs(self, small):
+        """All white blobs at once: each pixel goes to the floor, then per-blob sums give the
+        centre and spread (no Python loop over pixels)."""
+        cam = self.cam
+        k = cam.w / 640
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        white = ((hsv[..., 1] < 70) & (hsv[..., 2] > 150)).astype(np.uint8)
+        white[: int(cam.horizon + 6 * k)] = 0
+        n, lab, st, _ = cv2.connectedComponentsWithStats(white, 8)
+        if n <= 1:
+            return []
+        ys, xs = np.nonzero(lab)
+        L = lab[ys, xs]
+        fx, fy = cam.to_floor(xs.astype(float), ys.astype(float))
+        cnt = np.bincount(L, minlength=n).astype(float)
+        sx, sy = np.bincount(L, fx, n), np.bincount(L, fy, n)
+        sxx, syy, sxy = np.bincount(L, fx * fx, n), np.bincount(L, fy * fy, n), np.bincount(L, fx * fy, n)
+        c = np.maximum(cnt, 1)
+        mx, my = sx / c, sy / c
+        vxx, vyy, vxy = sxx / c - mx * mx, syy / c - my * my, sxy / c - mx * my
+        tr, det = vxx + vyy, vxx * vyy - vxy * vxy
+        disc = np.sqrt(np.maximum(tr * tr / 4 - det, 0))
+        l1, l2 = tr / 2 + disc, np.maximum(tr / 2 - disc, 0)
+        length, width = 4 * np.sqrt(np.maximum(l1, 0)), 4 * np.sqrt(l2)
+        minx = np.full(n, np.inf)
+        np.minimum.at(minx, L, fx)
+        keep = (cnt >= max(2, 6 * k * k)) & (length <= self.max_len) & (width <= 2.5) & (minx <= 70)
+        keep[0] = False
+        ang = 0.5 * np.arctan2(2 * vxy, vxx - vyy)
+        return [(np.array([mx[i], my[i]]), np.array([np.cos(ang[i]), np.sin(ang[i])]), length[i])
+                for i in np.flatnonzero(keep)]
+
+    def find(self, frame):
+        cam = self.cam
+        small = frame if frame.shape[1] == cam.w else cv2.resize(frame, (cam.w, cam.h), interpolation=cv2.INTER_AREA)
+        bl = self.blobs(small)
+        if not bl:
+            self.prev = None
+            return np.zeros((0, 2)), bl
+        C = np.array([b[0] for b in bl])
+        # first dash: near the car; near where the last chain passed, if there was one
+        if self.prev is not None and len(self.prev) >= 2:
+            ref = self.prev[0]
+            score = np.hypot(*(C - ref).T) + 0.2 * C[:, 0]
+        else:
+            score = C[:, 0] + 1.5 * np.abs(C[:, 1])
+        order = [int(np.argmin(score))]
+        if C[order[0], 0] > 30:
+            self.prev = None
+            return np.zeros((0, 2)), bl
+        direction = None
+        used = set(order)
+        while True:
+            cur = C[order[-1]]
+            best, bj = 1e9, None
+            for j in range(len(C)):
+                if j in used:
+                    continue
+                d = C[j] - cur
+                dist = np.hypot(*d)
+                if not (self.gap[0] <= dist <= self.gap[1]) or d[0] < -1.0:
+                    continue
+                ang = np.arctan2(d[1], d[0])
+                if direction is not None:
+                    turn = abs((ang - direction + np.pi) % (2 * np.pi) - np.pi)
+                    if turn > self.max_turn:
+                        continue
+                    cost = dist + 8 * turn
+                else:
+                    cost = dist + 4 * abs(ang)
+                if cost < best:
+                    best, bj = cost, j
+            if bj is None:
+                break
+            d = C[bj] - cur
+            ang = np.arctan2(d[1], d[0])
+            direction = ang if direction is None else direction + 0.7 * ((ang - direction + np.pi) % (2 * np.pi) - np.pi)
+            order.append(bj)
+            used.add(bj)
+        chain = C[order]
+        self.prev = chain if len(chain) >= 2 else None
+        return chain, bl
+
+# ---- end of lane finder ----
+
+HERE = Path(__file__).resolve().parent
+CFG = {
+    "car_ip": "172.16.11.1", "port": 23458, "rtsp": "rtsp://172.16.11.1/live/ch00_1",
+    "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
+    "throttle_max": 0xA0,                             # byte at 100 % (raise after Car Lab's speed test)
+    "max_steer_deg": 19.0, "v_max_cm_s": 83.0,
+    "auto_speed_pct": 35, "test_throttle_pct": 40,
+    "cmd_hz": 20, "watchdog_s": 0.3, "launch_s": 0.4, "recover_s": 1.5,
+}
+cfg_file = HERE / "car_config.json"
+if cfg_file.exists():
+    CFG.update(json.loads(cfg_file.read_text()))
+
+BASE = bytearray.fromhex("ca 47 d5 00 00 00 00 00 66 80 80 80 00 00 80 99")
+
+
+def packet(steer: int, thr: int) -> bytes:
+    p = BASE[:]
+    p[9], p[10] = steer & 0xFF, thr & 0xFF
+    p[14] = p[9] ^ p[10] ^ p[11]
+    return bytes(p)
+
+
+def wheel_to_byte(w: float) -> int:          # 0 = full left, 50 straight, 100 = full right
+    a, b = CFG["steer_left"], CFG["steer_right"]
+    return int(round(a + (b - a) * np.clip(w, 0, 100) / 100))
+
+
+def speed_to_byte(s: float) -> int:          # 0..100 % forward
+    return int(round(0x80 + (CFG["throttle_max"] - 0x80) * np.clip(s, 0, 100) / 100))
+
+
+def wheel_to_deg(w: float) -> float:         # + = left
+    return (50 - w) / 50 * CFG["max_steer_deg"]
+
+
+class CarLink:
+    """Sends the command at once when the app sets it, and repeats it cmd_hz times a second.
+    Safety lives HERE, in the sending thread, so a stalled window or loop can't bypass it:
+      - watchdog: no new video frame for watchdog_s  -> throttle off
+      - heartbeat: the app loop didn't set a command for watchdog_s -> throttle off
+      - launch ramp from standstill"""
+
+    def __init__(self, send: bool, frame_time=lambda: time.perf_counter()):
+        self.send = send
+        self.frame_time = frame_time          # arrival time of the newest video frame
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.want = (50.0, 0.0)
+        self.t_set = time.perf_counter()
+        self.out = (50.0, 0.0)
+        self.allow = True
+        self.moving_since = None
+        self.lock = threading.Lock()
+        self.run = True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _send_now(self):
+        with self.lock:
+            now = time.perf_counter()
+            w, s = self.want
+            self.allow = (now - self.frame_time() < CFG["watchdog_s"]) and (now - self.t_set < CFG["watchdog_s"])
+            if not self.allow:
+                s = 0.0
+            if s > 0:                        # launch ramp
+                self.moving_since = self.moving_since or now
+                s *= min(1.0, (now - self.moving_since) / max(CFG["launch_s"], 1e-3))
+            else:
+                self.moving_since = None
+            self.out = (w, s)
+            if self.send:
+                try:
+                    self.sock.sendto(packet(wheel_to_byte(w), speed_to_byte(s)), (CFG["car_ip"], CFG["port"]))
+                except OSError:
+                    pass
+
+    def _loop(self):
+        while self.run:
+            self._send_now()
+            time.sleep(1.0 / CFG["cmd_hz"])
+
+    def set(self, w, s):
+        self.want = (float(w), float(s))
+        self.t_set = time.perf_counter()
+        self._send_now()                      # don't wait for the next tick
+
+    def stop(self):
+        self.want = (50.0, 0.0)
+        if self.send:
+            for _ in range(5):
+                try:
+                    self.sock.sendto(packet(wheel_to_byte(50), 0x80), (CFG["car_ip"], CFG["port"]))
+                except OSError:
+                    pass
+                time.sleep(0.02)
+
+    def close(self):
+        self.stop()
+        self.run = False
+
+
+class Video:
+    """Newest frame + the time it arrived. A file plays at its own speed (for testing without the car)."""
+
+    def __init__(self, src: str, is_file: bool):
+        self.cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG)
+        self.is_file = is_file
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25.0
+        self.frame, self.t, self.n = None, 0.0, 0
+        self.paused = False                  # the watchdog test pretends the video stopped
+        self.writer = None                   # when set, EVERY frame that arrives is recorded (+ its time)
+        self.frame_log = None
+        self.lock = threading.Lock()
+        self.run = True
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while self.run:
+            ok, f = self.cap.read()
+            if not ok:
+                if self.is_file:
+                    self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                time.sleep(0.01)
+                continue
+            if not self.paused:
+                with self.lock:
+                    self.frame, self.t, self.n = f, time.perf_counter(), self.n + 1
+                if self.writer is not None:
+                    self.writer.write(cv2.resize(f, (1280, 720)))
+                    if self.frame_log is not None:
+                        self.frame_log.write(f"{self.n},{self.t:.4f}\n")
+            if self.is_file:
+                time.sleep(1 / self.fps)
+
+    def get(self):
+        with self.lock:
+            return self.frame, self.n, self.t
+
+    def close(self):
+        self.run = False
+        time.sleep(0.1)
+        self.cap.release()
+
+
+class SpeedEstimate:
+    """Speed from the commands and the car model (until visual speed is added): first-order lag."""
+
+    def __init__(self):
+        self.v = 0.0
+        self.last = time.perf_counter()
+
+    def update(self, speed_pct):
+        now = time.perf_counter()
+        dtt, self.last = now - self.last, now
+        target = CFG["v_max_cm_s"] * speed_pct / 100
+        tau = 0.30 if target > self.v else 0.60
+        self.v += (target - self.v) * min(1.0, dtt / tau)
+        return self.v
+
+
+def pure_pursuit(target, wheelbase=3.8):
+    x, y = target
+    L2 = x * x + y * y
+    if L2 < 1e-6:
+        return 50.0
+    steer = np.degrees(np.arctan(2 * y / L2 * wheelbase))
+    return float(np.clip(50 - 50 * steer / CFG["max_steer_deg"], 0, 100))
+
+
+def point_at(path, dist):
+    pts = np.vstack([[0.0, 0.0], path])
+    seg = np.hypot(*np.diff(pts, axis=0).T)
+    cum = np.cumsum(seg)
+    if cum[-1] < dist:
+        return path[-1]
+    j = int(np.searchsorted(cum, dist))
+    a = (dist - (cum[j - 1] if j else 0)) / max(seg[j], 1e-9)
+    return pts[j] + a * (pts[j + 1] - pts[j])
+
+
+class App:
+    def __init__(self, args):
+        self.send = args.video is None
+        self.video = Video(args.video or CFG["rtsp"], args.video is not None)
+        self.car = CarLink(self.send, frame_time=lambda: self.video.t if self.video.frame is not None else 0.0)
+        self.cam = Camera()
+        self.finder = DashFinder(self.cam)
+        self.speed = SpeedEstimate()
+        self.state = "IDLE"
+        self.manual = [50.0, 0.0]
+        self.test = None                     # (name, start time)
+        self.test_msg = ""
+        self.lost_since = None
+        self.last_good = (50.0, 0.0)
+        self.rec = None
+        self.out_dir = Path.home() / "Desktop" / ("Race_" + dt.datetime.now().strftime("%Y%m%d_%H%M%S"))
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.log = open(self.out_dir / "telemetry.csv", "w", newline="")
+        self.csv = csv.writer(self.log)
+        self.csv.writerow(["time", "frame", "wheel", "speed", "steer_deg", "throttle_pct", "speed_est_cm_s",
+                           "state", "frame_age_ms", "loop_ms", "line_found"])
+        self.t0 = time.perf_counter()
+        self.last_n = -1
+        self.gaps = []
+
+    # ---------------- control ----------------
+    def auto_command(self, pts):
+        if len(pts) >= 2 and pts[-1, 0] >= 8:
+            self.lost_since = None
+            if self.state == "RECOVER":
+                self.state = "AUTO"
+            look = 8 + 0.12 * self.speed.v
+            w = pure_pursuit(point_at(pts, look))
+            s = CFG["auto_speed_pct"]
+            self.last_good = (w, s)
+            return w, s
+        # line lost: RECOVER, then STOP
+        now = time.perf_counter()
+        self.lost_since = self.lost_since or now
+        if now - self.lost_since > CFG["recover_s"]:
+            self.state = "STOP"
+            return 50.0, 0.0
+        self.state = "RECOVER"
+        w0, _ = self.last_good
+        fade = 1 - (now - self.lost_since) / CFG["recover_s"]
+        return 50 + (w0 - 50) * fade, min(CFG["auto_speed_pct"], 20)
+
+    def test_command(self, now):
+        name, t0 = self.test
+        el = now - t0
+        if name == "steering":
+            seq = [(1.0, 0), (1.0, 50), (1.0, 100), (0.5, 50)]
+            acc = 0
+            for d, w in seq:
+                acc += d
+                if el < acc:
+                    self.test_msg = f"steering sweep: wheel {w:.0f}% = {wheel_to_deg(w):+.0f} deg (car lifted!)"
+                    return w, 0
+            self.test = None; self.test_msg = "steering done - did it go LEFT first? if not, swap steer_left/right"
+            return 50, 0
+        if name == "throttle":
+            if el < 0.5:
+                self.test_msg = f"throttle {CFG['test_throttle_pct']}% for 0.5 s"
+                return 50, CFG["test_throttle_pct"]
+            if el < 2.0:
+                self.test_msg = "coasting"
+                return 50, 0
+            self.test = None; self.test_msg = "throttle test done"
+            return 50, 0
+        if name == "watchdog":
+            if el < 0.6:
+                self.test_msg = "driving slowly..."
+                return 50, 20
+            if el < 2.0:
+                self.video.paused = True
+                self.test_msg = "video 'stopped' - the car must STOP by itself"
+                return 50, 20
+            self.video.paused = False
+            self.test = None
+            self.test_msg = "watchdog done - did the car stop while the video was frozen?"
+            return 50, 0
+        if name == "video":
+            if el < 5:
+                self.test_msg = "measuring video for 5 s..."
+                return 50, 0
+            g = np.array(self.gaps[-200:]) if self.gaps else np.array([0.0])
+            self.test = None
+            self.test_msg = f"video: {1/max(np.median(g),1e-3):.1f} fps, biggest gap {1000*g.max():.0f} ms"
+            return 50, 0
+        if name == "streams":
+            if not hasattr(self, "_probe"):
+                self._probe = {"done": False, "res": []}
+                def probe():
+                    base = CFG["rtsp"].rsplit("/", 1)[0]
+                    for tail in ("ch00_0", "ch01_0", "ch01_1", "ch00_2", "ch02_1"):
+                        c = cv2.VideoCapture(base + "/" + tail, cv2.CAP_FFMPEG)
+                        t0 = time.time(); n = 0; size = None
+                        while time.time() - t0 < 3:
+                            ok, f = c.read()
+                            if not ok:
+                                break
+                            n += 1; size = f.shape[1::-1]
+                        c.release()
+                        self._probe["res"].append(f"{tail}: " + (f"{size[0]}x{size[1]} {n/3:.0f}fps" if size else "none"))
+                    self._probe["done"] = True
+                threading.Thread(target=probe, daemon=True).start()
+            if not self._probe["done"]:
+                self.test_msg = "trying other streams (15 s)... " + "  ".join(self._probe["res"])
+                return 50, 0
+            self.test = None
+            self.test_msg = "streams: " + "  ".join(self._probe["res"]) + "  (main: ch00_1)"
+            del self._probe
+            return 50, 0
+        if name == "cmdrate":
+            CFG["cmd_hz"] = 50 if CFG["cmd_hz"] == 20 else 20
+            self.test = None
+            self.test_msg = f"commands now {CFG['cmd_hz']} per second - drive in M and feel the difference"
+            return 50, 0
+        if name == "line":
+            if el < 15:
+                self.test_msg = "showing the found centre line (yellow) for 15 s"
+                return 50, 0
+            self.test = None; self.test_msg = "line test done"
+            return 50, 0
+        return 50, 0
+
+    # ---------------- drawing ----------------
+    def draw(self, frame, pts, target, w, s, age_ms, loop_ms):
+        out = frame.copy()
+        H, W = out.shape[:2]
+        k = W / 640
+        if len(pts) >= 2:
+            u, v = self.cam.to_image(pts[:, 0], pts[:, 1])
+            cv2.polylines(out, [np.stack([u * k, v * k], 1).astype(np.int32)], False, (0, 230, 255), max(2, int(4 * k)), cv2.LINE_AA)
+        if target is not None:
+            u, v = self.cam.to_image(np.array([target[0]]), np.array([target[1]]))
+            cv2.circle(out, (int(u[0] * k), int(v[0] * k)), max(4, int(8 * k)), (0, 0, 255), -1, cv2.LINE_AA)
+        colors = {"IDLE": (160, 160, 160), "MANUAL": (255, 200, 0), "AUTO": (0, 200, 0), "RECOVER": (0, 165, 255),
+                  "STOP": (0, 0, 255), "TEST": (255, 0, 255)}
+        st = "TEST" if self.test else self.state
+        if not self.car.allow:
+            st = "STOP (watchdog)"
+        lines = [(f"{st}", colors.get(st.split()[0], (0, 0, 255))),
+                 (f"steer {wheel_to_deg(w):+5.1f} deg", (255, 255, 255)),
+                 (f"throttle {s:4.0f} %", (255, 255, 255)),
+                 (f"speed ~{self.speed.v:4.0f} cm/s", (255, 255, 255)),
+                 (f"frame age {age_ms:4.0f} ms  loop {loop_ms:3.0f} ms", (200, 200, 200))]
+        if self.rec is not None:
+            lines.append(("REC", (0, 0, 255)))
+        cv2.rectangle(out, (0, 0), (int(330 * k), int((16 + 26 * len(lines)) * k)), (25, 25, 25), -1)
+        for i, (txt, col) in enumerate(lines):
+            cv2.putText(out, txt, (int(10 * k), int((30 + 26 * i) * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.65 * k, col, max(1, int(2 * k)), cv2.LINE_AA)
+        if self.test_msg:
+            cv2.rectangle(out, (0, H - int(40 * k)), (W, H), (40, 0, 40), -1)
+            cv2.putText(out, self.test_msg, (int(10 * k), H - int(12 * k)), cv2.FONT_HERSHEY_SIMPLEX, 0.6 * k, (255, 255, 255), max(1, int(2 * k)), cv2.LINE_AA)
+        cv2.putText(out, "T test  M manual  G go(auto)  I idle  X stop  R rec  Q quit", (int(10 * k), H - int(52 * k)),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5 * k, (230, 230, 230), 1, cv2.LINE_AA)
+        return out
+
+    # ---------------- main loop ----------------
+    def run(self, script=None):
+        """script: list of (seconds, key) to press without a window (self-test)."""
+        headless = script is not None
+        if not headless:
+            cv2.namedWindow("Race", cv2.WINDOW_NORMAL)
+            cv2.resizeWindow("Race", 1280, 720)
+        menu = False
+        t_start = time.perf_counter()
+        script = list(script or [])
+        while True:
+            t_loop = time.perf_counter()
+            frame, n, t_arr = self.video.get()
+            now = time.perf_counter()
+            if frame is None:
+                blank = np.zeros((360, 640, 3), np.uint8)
+                cv2.putText(blank, "waiting for video... (laptop on the car's WiFi? car on?)", (20, 180), 0, 0.6, (255, 255, 255), 1)
+                if headless:
+                    time.sleep(0.03)
+                    if time.perf_counter() - t_start > 20:
+                        break
+                    continue
+                cv2.imshow("Race", blank)
+                if (cv2.waitKey(30) & 0xFF) in (ord("q"), 27):
+                    break
+                continue
+            if n == self.last_n and not menu:
+                # no new frame yet: keep the heartbeat going, handle keys, don't re-process the old picture
+                self.car.set(*self.car.want)
+                key = 255
+                if headless:
+                    time.sleep(0.003)
+                    if script and time.perf_counter() - t_start >= script[0][0]:
+                        key = ord(script.pop(0)[1])
+                else:
+                    key = cv2.waitKey(2) & 0xFF
+                if key == 255:
+                    continue
+                self._pending_key = key
+            else:
+                self._pending_key = None
+            if n != self.last_n:
+                if self.last_n >= 0:
+                    self.gaps.append(now - getattr(self, "_t_prev", now))
+                self._t_prev = now
+                self.last_n = n
+            age = now - t_arr
+            small = cv2.resize(frame, (640, 360), interpolation=cv2.INTER_AREA)
+            pts, _ = self.finder.find(small)
+            target = None
+            if self.test:
+                w, s = self.test_command(now)
+            elif self.state == "MANUAL":
+                w, s = self.manual
+            elif self.state in ("AUTO", "RECOVER"):
+                w, s = self.auto_command(pts)
+                if len(pts) >= 2:
+                    target = point_at(pts, 8 + 0.12 * self.speed.v)
+            else:
+                w, s = 50.0, 0.0
+            self.car.set(w, s)
+            w_out, s_out = self.car.out
+            self.speed.update(s_out)
+            loop_ms = (time.perf_counter() - t_loop) * 1000
+            view = self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms)
+            if self.rec is not None and n != getattr(self, "_rec_n", -1):
+                self._rec_n = n
+                self.rec[1].write(cv2.resize(view, (1280, 720)))
+            self.csv.writerow([f"{now - self.t0:.3f}", n, f"{w_out:.1f}", f"{s_out:.1f}", f"{wheel_to_deg(w_out):.1f}",
+                               f"{s_out:.0f}", f"{self.speed.v:.1f}", "TEST" if self.test else self.state,
+                               f"{age*1000:.0f}", f"{loop_ms:.1f}", int(len(pts) >= 2)])
+            if menu:
+                cv2.rectangle(view, (40, 60), (640, 345), (40, 0, 40), -1)
+                for i, t in enumerate(["TEST MODE - press a number:", "1 video   2 steering (lift the car!)",
+                                       "3 throttle (1 m floor)   4 watchdog", "5 line (car still)  6 streams",
+                                       "7 command rate 20/50 Hz   Esc back"]):
+                    cv2.putText(view, t, (60, 110 + 45 * i), 0, 0.75, (255, 255, 255), 2)
+            if not headless:
+                cv2.imshow("Race", view)
+            if getattr(self, "_pending_key", None) is not None:
+                key = self._pending_key
+            elif headless:
+                self.last_view = view
+                key = 255
+                if script and time.perf_counter() - t_start >= script[0][0]:
+                    key = ord(script.pop(0)[1])
+                    cv2.imwrite(str(self.out_dir / f"shot_{int((time.perf_counter()-t_start)*10):04d}.jpg"), view)
+            else:
+                key = cv2.waitKey(1) & 0xFF
+            if key == 255:
+                continue
+            ch = chr(key).lower() if key < 128 else ""
+            if menu:
+                tests = {"1": "video", "2": "steering", "3": "throttle", "4": "watchdog", "5": "line", "6": "streams", "7": "cmdrate"}
+                if ch in tests:
+                    self.state = "IDLE"; self.test = (tests[ch], now); self.gaps.clear()
+                menu = False
+                continue
+            if ch == "q" or key == 27:
+                break
+            if ch == "t":
+                menu = True; self.test = None; self.test_msg = ""
+            elif ch == "m":
+                self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "MANUAL: W/S throttle, A/D steer, SPACE stop"
+            elif ch == "g":
+                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "AUTO: following the centre line"
+            elif ch == "i":
+                self.test = None; self.state = "IDLE"; self.test_msg = ""
+            elif ch == "x":
+                self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED (press I, M or A)"
+            elif ch == "r":
+                self.toggle_rec()
+            elif self.state == "MANUAL":
+                if ch == "w": self.manual[1] = min(100, self.manual[1] + 10)
+                elif ch == "s": self.manual[1] = max(0, self.manual[1] - 10)
+                elif ch == "a": self.manual[0] = max(0, self.manual[0] - 10)
+                elif ch == "d": self.manual[0] = min(100, self.manual[0] + 10)
+                elif ch == " ": self.manual = [50.0, 0.0]
+        self.close()
+
+    def toggle_rec(self):
+        if self.rec is None:
+            stamp = dt.datetime.now().strftime("%H%M%S")
+            four = cv2.VideoWriter_fourcc(*"mp4v")
+            self.rec = (cv2.VideoWriter(str(self.out_dir / f"original_{stamp}.mp4"), four, 20, (1280, 720)),
+                        cv2.VideoWriter(str(self.out_dir / f"overlay_{stamp}.mp4"), four, 20, (1280, 720)),
+                        open(self.out_dir / f"original_{stamp}_frames.csv", "w"))
+            self.rec[2].write("frame,arrival_time\n")
+            self.video.frame_log, self.video.writer = self.rec[2], self.rec[0]
+        else:
+            self.video.writer = None; self.video.frame_log = None
+            time.sleep(0.05)
+            self.rec[0].release(); self.rec[1].release(); self.rec[2].close(); self.rec = None
+
+    def close(self):
+        self.car.close()
+        if self.rec is not None:
+            self.toggle_rec()
+        self.video.close()
+        self.log.close()
+        cv2.destroyAllWindows()
+        print("Saved to", self.out_dir)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--video", help="play an FPV video file instead of the car (nothing is sent)")
+    ap.add_argument("--selftest", action="store_true", help="no window: press keys by script and save screenshots")
+    a = ap.parse_args()
+    app = App(a)
+    try:
+        app.run([(2, "g"), (6, "m"), (6.5, "w"), (7, "w"), (7.5, "d"), (9, "t"), (9.5, "1"), (16, "t"), (16.5, "4"), (19.5, "i"), (20, "q")]
+                if a.selftest else None)
+    except Exception as e:
+        app.car.close()
+        print("ERROR:", repr(e))
+        input("Enter to close")
