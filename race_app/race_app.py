@@ -318,8 +318,8 @@ CFG = {
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
     "throttle_max": 0xFF,                             # byte at 100 % (0xA0 crawled on the real track, 20 Dec)
     "max_steer_deg": 19.0, "v_max_cm_s": 83.0,
-    "auto_speed_pct": 20, "test_throttle_pct": 40,
-    "cmd_hz": 20, "watchdog_s": 0.3, "launch_s": 0.4, "recover_s": 1.5,
+    "auto_speed_pct": 25, "test_throttle_pct": 40,
+    "cmd_hz": 20, "watchdog_s": 0.3, "launch_s": 0.4, "recover_s": 0.6,
     "look_bend": 15.0, "look_min": 9.0,
     "steer_mode": "pursuit", "stanley_k": 1.0, "stanley_near": 8.0,          # target closer in bends (tested on the board #1 photo)
 }
@@ -441,6 +441,7 @@ class Video:
         self.paused = False                  # the watchdog test pretends the video stopped
         self.writer = None                   # when set, EVERY frame that arrives is recorded (+ its time)
         self.frame_log = None
+        self.jpg_dir = None                  # when set, every frame is ALSO saved as a JPEG (survives a crash)
         self.lock = threading.Lock()
         self.run = True
         threading.Thread(target=self._loop, daemon=True).start()
@@ -466,6 +467,12 @@ class Video:
             if not self.paused:
                 with self.lock:
                     self.frame, self.t, self.n = f, time.perf_counter(), self.n + 1
+                jd = self.jpg_dir
+                if jd is not None:
+                    try:
+                        cv2.imwrite(str(jd / f"{self.n:06d}.jpg"), cv2.resize(f, (640, 360)), [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    except Exception:
+                        pass
                 if self.writer is not None:
                     self.writer.write(cv2.resize(f, (1280, 720)))
                     if self.frame_log is not None:
@@ -619,6 +626,16 @@ def analyse_auto(folder: Path, video_file: Path, frames_csv: Path, cmds: list) -
     return "\n".join(out)
 
 
+def show_in_explorer(path):
+    """Open a File Explorer window with the file selected (Windows), so nobody has to search for it."""
+    try:
+        if sys.platform.startswith("win"):
+            import subprocess
+            subprocess.Popen(["explorer", "/select,", str(path)])
+    except Exception:
+        pass
+
+
 class App:
     def __init__(self, args):
         self.send = args.video is None
@@ -634,7 +651,10 @@ class App:
         self.lost_since = None
         self.last_good = (50.0, 0.0)
         self.rec = None
-        self.out_dir = Path.home() / "Desktop" / ("Race_" + dt.datetime.now().strftime("%Y%m%d_%H%M%S"))
+        # saved NEXT TO THE APP (the Desktop can be redirected to OneDrive: files there were not found, 20 Dec)
+        self.out_dir = HERE / "Races" / ("Race_" + dt.datetime.now().strftime("%Y%m%d_%H%M%S"))
+        self.zip_thread = None
+        self._flush_t = 0.0
         self.out_dir.mkdir(parents=True, exist_ok=True)
         self.log = open(self.out_dir / "telemetry.csv", "w", newline="")
         self.csv = csv.writer(self.log)
@@ -1062,6 +1082,8 @@ class App:
             self.csv.writerow([f"{now - self.t0:.3f}", n, f"{w_out:.1f}", f"{s_out:.1f}", f"{wheel_to_deg(w_out):.1f}",
                                f"{s_out:.0f}", f"{self.speed.v:.1f}", "TEST" if self.test else self.state,
                                f"{age*1000:.0f}", f"{loop_ms:.1f}", int(len(pts) >= 2), self.laps, self.putbacks])
+            if now - self._flush_t > 1.0:
+                self.log.flush(); self._flush_t = now
             if menu:
                 cv2.rectangle(view, (40, 60), (640, 345), (40, 0, 40), -1)
                 for i, t in enumerate(["TEST MODE - press a number:", "1 video   2 steering (lift the car!)",
@@ -1112,7 +1134,7 @@ class App:
             elif ch == "m":
                 self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "MANUAL: W/S throttle, A/D steer, SPACE stop"
             elif ch == "g":
-                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, driving by itself (X = stop)"
+                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, driving by itself (X = stop)  - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 if self.rec is None:
                     self.toggle_rec()          # every race is filmed: car camera + dashboard
@@ -1209,11 +1231,14 @@ class App:
             try:
                 self.log.flush()
                 z = shutil.make_archive(str(self.out_dir), "zip", str(self.out_dir))
-                self.test_msg = f"{msg}  |  videos saved: send {Path(z).name} (Desktop) to Claude"
+                self.test_msg = f"{msg}  |  SAVED: Races\\{Path(z).name} (next to the app) - send it to Claude"
                 print("[race] saved", z)
+                show_in_explorer(z)
             except Exception as e:
-                self.test_msg = f"{msg}  |  saved in {self.out_dir.name} (zip failed: {e})"
-        threading.Thread(target=work, daemon=True).start()
+                self.test_msg = f"{msg}  |  saved in {self.out_dir} (zip failed: {e})"
+                print("[race] zip failed:", e)
+        self.zip_thread = threading.Thread(target=work, daemon=True)
+        self.zip_thread.start()
 
     def toggle_rec(self):
         if self.rec is None:
@@ -1224,9 +1249,15 @@ class App:
                         cv2.VideoWriter(str(self.out_dir / f"overlay_{stamp}.mp4"), four, 20, (1280, 720)),
                         open(self.out_dir / f"original_{stamp}_frames.csv", "w"))
             self.rec[2].write("frame,arrival_time\n")
+            jd = self.out_dir / f"frames_{stamp}"
+            jd.mkdir(parents=True, exist_ok=True)
+            self.video.jpg_dir = jd
+            if not (self.rec[0].isOpened() and self.rec[1].isOpened()):
+                print("[rec] WARNING: the video writer did not open - only the JPEG frames are saved")
+            print(f"[rec] recording -> {self.out_dir}")
             self.video.frame_log, self.video.writer = self.rec[2], self.rec[0]
         else:
-            self.video.writer = None; self.video.frame_log = None
+            self.video.writer = None; self.video.frame_log = None; self.video.jpg_dir = None
             time.sleep(0.05)
             self.rec[0].release(); self.rec[1].release(); self.rec[2].close(); self.rec = None
 
@@ -1235,9 +1266,17 @@ class App:
         if self.rec is not None:
             self.toggle_rec()
         self.video.close()
+        if self.zip_thread is not None:
+            self.zip_thread.join(timeout=120)
         self.log.close()
         cv2.destroyAllWindows()
-        print("Saved to", self.out_dir)
+        try:                                     # always leave ONE zip with everything (videos, frames, telemetry)
+            import shutil
+            z = shutil.make_archive(str(self.out_dir), "zip", str(self.out_dir))
+            print("Saved:", z)
+            show_in_explorer(z)
+        except Exception as e:
+            print("Saved to", self.out_dir, "(zip failed:", e, ")")
 
 
 class _Tee:

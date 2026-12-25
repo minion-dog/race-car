@@ -12,8 +12,9 @@ echo.
 echo  The laptop must be on the car's WiFi and the car switched ON.
 echo  A window called Race opens. Car on the floor with 1.5 m clear ahead,
 echo  click the window, press A: AUTOMATIC CAR TEST. Hands off until it says done.
-echo  Everything is zipped to the Desktop as Race_DATE_TIME.zip - send that to Claude.
-echo  Other keys: T tests, M manual, G go, I idle, X stop, R record, Q quit
+echo  Every race (G) is filmed. Files go to the Races folder NEXT TO THIS APP,
+echo  zipped as Race_DATE_TIME.zip - a folder window opens on it. Send that zip to Claude.
+echo  Keys: G race, + / - speed, X stop, A test, C circles, M manual, Q quit
 echo.
 %PY% race_app.py
 echo.
