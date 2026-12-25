@@ -74,8 +74,8 @@ python tools/planted_bugs.py
 
 ## ב.1 הרשימה והתוצאות:
 
-- 63 בדיקות. הרצנו 57 על Race Car 5: **55 עברו, 2 נכשלו**.
-- 6 הבדיקות של `test_whole_program.py` לא רצו על הגרסה הזאת, כי חלון של הרכב היה פתוח במחשב. ב-Race Car 2 הבדיקות של החלון (אז 5) עברו.
+- כל 63 הבדיקות רצו על Race Car 5 ב-GitHub: **61 עברו, 2 נכשלו**. [הדוח](test-reports/2026-12-25-race-car-5-github.md), [הריצה](https://github.com/minion-dog/race-car/actions/runs/51764314186).
+- במחשב שלנו הרצנו 57 בלי 6 בדיקות החלון, כי חלון של הרכב היה פתוח. התוצאות של ה-57 היו אותו דבר.
 - הכל סימולציה או חישוב. אף שורה כאן היא לא תוצאה של הרכב.
 
 </div>
@@ -176,12 +176,12 @@ python tools/planted_bugs.py
 
 | Test | What it checks | Result |
 |---|---|---|
-| `TC-E2E-1` | stands until G, drives, SPACE stops it at once, G drives again, Q closes everything. The recording says what the car heard. | not run on this version |
-| `TC-E2E-2` | a warm-up lap that does not come to an end is over by itself, without a key (R5, R7). At most 120 seconds; in this test 4, to save time. | not run on this version |
-| `TC-E2E-3` | the pictures stop in the middle of a drive: the throttle goes off, although nobody presses a key (R7). | not run on this version |
-| `TC-E2E-4` | somebody closes the window with its X in the middle of a drive: the car stops and the program ends (R7). | not run on this version |
-| `TC-E2E-5` | a second program is started while the first one drives: the first one stops and closes itself (R8). | not run on this version |
-| `TC-E2E-6` | after the warm-up lap the race begins by itself and ends by itself: 60 seconds, in this test 4. At the next G the car still knows the road, after the key N it learns again (R3, R5). | not run on this version |
+| `TC-E2E-1` | stands until G, drives, SPACE stops it at once, G drives again, Q closes everything. The recording says what the car heard. | passed |
+| `TC-E2E-2` | a warm-up lap that does not come to an end is over by itself, without a key (R5, R7). At most 120 seconds; in this test 4, to save time. | passed |
+| `TC-E2E-3` | the pictures stop in the middle of a drive: the throttle goes off, although nobody presses a key (R7). | passed |
+| `TC-E2E-4` | somebody closes the window with its X in the middle of a drive: the car stops and the program ends (R7). | passed |
+| `TC-E2E-5` | a second program is started while the first one drives: the first one stops and closes itself (R8). | passed |
+| `TC-E2E-6` | after the warm-up lap the race begins by itself and ends by itself: 60 seconds, in this test 4. At the next G the car still knows the road, after the key N it learns again (R3, R5). | passed |
 
 <div dir="rtl">
 

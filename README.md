@@ -53,7 +53,7 @@ Best result of the real car so far: **about 9.4 laps in 60 seconds** on the long
 
 ## בדיקות:
 
-לחיצה כפולה על `Run Tests.bat`. לא צריך רכב, ושום דבר לא נשלח לרכב. יש 63 בדיקות אוטומטיות. בגרסה הזאת הרצנו 57: 55 עברו ו-2 נכשלו. הפירוט: [`docs/TESTING.md`](docs/TESTING.md).
+לחיצה כפולה על `Run Tests.bat`. לא צריך רכב, ושום דבר לא נשלח לרכב. יש 63 בדיקות אוטומטיות. [ב-GitHub](https://github.com/minion-dog/race-car/actions/runs/51764314186) כולן רצו: 61 עברו ו-2 נכשלו. הפירוט: [`docs/TESTING.md`](docs/TESTING.md).
 
 ## מה עוד לא טוב:
 
