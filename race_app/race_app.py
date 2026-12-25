@@ -318,7 +318,7 @@ CFG = {
     "steer_left": 0x40, "steer_right": 0xC0,          # swap these if the car steers the wrong way
     "throttle_max": 0xFF,                             # byte at 100 % (0xA0 crawled on the real track, 20 Dec)
     "max_steer_deg": 19.0, "v_max_cm_s": 83.0,
-    "auto_speed_pct": 30, "test_throttle_pct": 40,
+    "auto_speed_pct": 20, "test_throttle_pct": 40,
     "cmd_hz": 20, "watchdog_s": 0.3, "launch_s": 0.4, "recover_s": 1.5,
     "look_bend": 15.0, "look_min": 9.0,
     "steer_mode": "pursuit", "stanley_k": 1.0, "stanley_near": 8.0,          # target closer in bends (tested on the board #1 photo)
@@ -1091,6 +1091,9 @@ class App:
                 continue
             if ch == "q" or key == 27:
                 break
+            if ch in ("a", "c") and self.race_t0 is not None:
+                self.test_msg = "A/C tests are off during a race - press X first"
+                continue
             if ch == "a" and self.auto is None and self.state != "MANUAL":
                 self.start_auto(now)
                 continue
@@ -1147,9 +1150,10 @@ class App:
         """A = AUTOMATIC CAR TEST: every move runs by itself, everything is recorded and measured.
         C = TURNING-CIRCLE TEST: full lock one way, then the other, slowly, so you can measure both circles."""
         self.test = None; self.state = "IDLE"
-        if self.rec is None:
+        own = self.rec is None
+        if own:
             self.toggle_rec()
-        self.auto = {"t0": now, "k": -1, "cmds": [], "stamp": self.rec_stamp, "steps": steps or AUTO_STEPS}
+        self.auto = {"own_rec": own, "t0": now, "k": -1, "cmds": [], "stamp": self.rec_stamp, "steps": steps or AUTO_STEPS}
         self.test_msg = "AUTOMATIC TEST running - hands off the car"
 
     def auto_step(self, now):
@@ -1175,7 +1179,7 @@ class App:
             fh.write("time,step,steering_byte,throttle_byte\n")
             for t, what, sb, tb in cmds:
                 fh.write(f"{t:.4f},{what},{sb},{tb}\n")
-        if self.rec is not None:
+        if self.rec is not None and a.get("own_rec", True):
             self.toggle_rec()
         self.test_msg = "AUTO TEST done - measuring the video..."
         def work():
