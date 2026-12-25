@@ -1,7 +1,7 @@
 @echo off
-title Race App v6.1
+title Race App v6.2
 cd /d "%~dp0"
-echo Race App v6.1 is starting...
+echo Race App v6.2 is starting...
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"
 if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
@@ -11,9 +11,10 @@ if not defined PY goto nopython
 echo.
 echo  The laptop must be on the car's WiFi and the car switched ON (battery charged!).
 echo  A window called Race opens. Click it.
-echo    G = race: the car drives by itself, everything is filmed.   X = stop.
-echo    + / - = faster / slower.   P = you put the car back by hand.   L = lap.
-echo    C = turning-circle test (floor, 1 m free).   A = car test.   M = manual.   Q = quit.
+echo    B = press it right after you CHARGED the car (a charge lasts about 15 minutes).
+echo    W A S D = drive by hand (S below zero = reverse).   SPACE = stop, always.
+echo    G = race: the car drives by itself, everything is filmed.
+echo    + / - = faster / slower.   P = you put the car back by hand.   L = lap.   Q = quit.
 echo  Files go to the Races folder NEXT TO THIS APP as Race_DATE_TIME.zip
 echo  (a folder window opens on it). Send that zip to Claude.
 echo.

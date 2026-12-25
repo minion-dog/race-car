@@ -38,6 +38,7 @@ import csv
 import datetime as dt
 import json
 import os
+import select
 import socket
 import sys
 import threading
@@ -368,6 +369,8 @@ class CarLink:
         self.send = send
         self.frame_time = frame_time          # arrival time of the newest video frame
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.replies = []                     # (time, sender, hex) of what the car sends back, if anything (battery?)
+        self.n_replies = 0
         self.want = (50.0, 0.0)
         self.raw = None                       # (steer byte, throttle byte): the automatic test sends exact bytes
         self.t_set = time.perf_counter()
@@ -408,9 +411,24 @@ class CarLink:
                 except OSError:
                     pass
 
+    def _listen(self):
+        """Does the car send anything back (battery? status?). Only looks when a packet is already waiting, so sending
+        is never held up. Whatever comes is kept for car_replies.csv."""
+        for _ in range(20):
+            try:
+                if not select.select([self.sock], [], [], 0)[0]:
+                    return
+                data, addr = self.sock.recvfrom(4096)
+            except Exception:
+                return
+            self.n_replies += 1
+            if len(self.replies) < 3000:
+                self.replies.append((time.perf_counter(), "%s:%s" % addr[:2], data[:96].hex()))
+
     def _loop(self):
         while self.run:
             self._send_now()
+            self._listen()
             time.sleep(1.0 / CFG["cmd_hz"])
 
     def set(self, w, s):
@@ -663,6 +681,11 @@ class App:
         self._pilot_err = 0
         self.speed = SpeedEstimate()
         self.state = "IDLE"
+        self.charged_at = None                   # when the user said "I just charged the car" (key B), kept in charged_at.txt
+        try:
+            self.charged_at = float((HERE / "charged_at.txt").read_text().strip())
+        except Exception:
+            pass
         self.manual = [50.0, 0.0]
         self.test = None                     # (name, start time)
         self.test_msg = ""
@@ -774,10 +797,40 @@ class App:
             if p.map is not None:
                 mp = PILOT.draw_map(p.map, scale=2, plan=plan, pose=info.get("pose"))
                 mp = cv2.resize(mp, (238, int(mp.shape[0] * 238 / mp.shape[1])), interpolation=cv2.INTER_NEAREST)
-                x1, y1 = 1280 - 12 - mp.shape[1], 182
+                x1, y1 = 1280 - 12 - mp.shape[1], 196
                 D[y1:y1 + mp.shape[0], x1:x1 + mp.shape[1]] = mp
                 cv2.rectangle(D, (x1 - 1, y1 - 1), (x1 + mp.shape[1], y1 + mp.shape[0]), (230, 230, 230), 1)
                 cv2.putText(D, "what the pilot sees (from above)", (x1, y1 - 6), F, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
+            # ---- CAR POWER (battery): measured from how the car answers the throttle, plus the minutes since the charge ----
+            pw = getattr(p, "power", None)
+            if racing and info.get("no_power"):
+                pw = 0.0
+            x0, y0, x1, y1 = 1030, 94, 1268, 174
+            ov = D.copy()
+            cv2.rectangle(ov, (x0, y0), (x1, y1), (15, 12, 10), -1)
+            cv2.addWeighted(ov, 0.65, D, 0.35, 0, D)
+            cv2.putText(D, "CAR POWER (battery)", (x0 + 10, y0 + 16), F, 0.45, (230, 230, 230), 1, cv2.LINE_AA)
+            bx, by, bw, bh = x0 + 10, y0 + 23, 160, 15
+            cv2.rectangle(D, (bx, by), (bx + bw, by + bh), (150, 150, 150), 1)
+            cv2.rectangle(D, (bx + bw + 1, by + 5), (bx + bw + 4, by + bh - 5), (150, 150, 150), -1)
+            if pw is None:
+                cv2.putText(D, "?", (bx + bw + 16, by + 13), F, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
+                note, nc = "shows once the car drives", (180, 180, 180)
+            else:
+                frac = float(np.clip(pw, 0.0, 1.0))
+                nc = (60, 255, 120) if frac >= 0.6 else ((0, 200, 255) if frac >= 0.3 else (0, 0, 255))
+                if frac > 0.02:
+                    cv2.rectangle(D, (bx + 2, by + 2), (bx + 2 + int((bw - 4) * frac), by + bh - 2), nc, -1)
+                cv2.putText(D, "%d%%" % round(100 * frac), (bx + bw + 10, by + 13), F, 0.5, nc, 1, cv2.LINE_AA)
+                note = "OK (measured)" if frac >= 0.6 else ("LOW - charge soon" if frac >= 0.3 else "EMPTY - CHARGE THE CAR")
+            cv2.putText(D, note, (x0 + 10, y0 + 54), F, 0.43, nc, 1, cv2.LINE_AA)
+            mins = (time.time() - self.charged_at) / 60.0 if self.charged_at else None
+            if mins is None or mins < 0 or mins > 240:
+                ctxt, cc = "B = I just charged the car", (180, 180, 180)
+            else:
+                ctxt = "charged %d:%02d ago  (B = now)" % (int(mins), int(mins * 60) % 60)
+                cc = (0, 0, 255) if mins > 12 else ((0, 200, 255) if mins > 8 else (230, 230, 230))
+            cv2.putText(D, ctxt, (x0 + 10, y0 + 71), F, 0.4, cc, 1, cv2.LINE_AA)
             if racing and info:
                 txt = "real speed %4.1f cm/s (want %2.0f)   throttle 0x%02X   free road %2.0f cm   turning circle L %2.0f R %2.0f cm   pilot %2.0f ms" % (
                     info.get("v", 0), p.cfg["cruise_cm_s"], int(self._auto_cmd[1]), info.get("free", 0),
@@ -1012,8 +1065,8 @@ class App:
         dot(56, (0, 255, 0) if age_ms < 150 else (0, 200, 255) if age_ms < 300 else (0, 0, 255), f"DELAY {age_ms:4.0f} ms")
         dot(78, (0, 255, 0) if self.car.allow else (0, 0, 255), "LINK OK" if self.car.allow else "WATCHDOG STOP")
         if self.test_msg:
-            panel(14, 176, 1266, 206, 0.65)
-            cv2.putText(D, self.test_msg[:120], (28, 198), F, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
+            panel(14, 176, 1024, 206, 0.65)             # the right column belongs to the battery panel and the pilot's map
+            cv2.putText(D, self.test_msg[:112], (28, 198), F, 0.6 if len(self.test_msg) <= 84 else 0.47, (255, 255, 255), 1, cv2.LINE_AA)
 
         # --- bottom left: steering wheel + angle arc ---
         cx, cy, R = 150, 600, 92
@@ -1101,8 +1154,8 @@ class App:
                   ("yellow = centre dashes", (0, 220, 255)), ("pink = road edges", (255, 80, 255))]
         for i, (t_, c_) in enumerate(legend):
             cv2.putText(D, t_, (18, 232 + 20 * i), F, 0.45, c_, 1, cv2.LINE_AA)
-        cv2.putText(D, "G race  +/- speed  M manual  A test  C circle  T tests  R rec  L lap  P put-back  X STOP  Q quit",
-                    (300, 712), F, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
+        cv2.putText(D, "G race   SPACE stop   W A S D drive by hand   +/- speed   L lap   P put-back   B charged   T tests   R rec   Q quit",
+                    (250, 712), F, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
         return D
 
     # ---------------- main loop ----------------
@@ -1181,8 +1234,12 @@ class App:
                 w, s = self.pilot_command(small, n, t_arr)
             else:
                 w, s = 50.0, 0.0
+            rev = None
+            if self.state == "MANUAL" and self.auto is None and not self.test and s < 0:
+                rev = (wheel_to_byte(w), max(0, 0x80 - int(round(0x80 * min(100.0, -s) / 100.0))))   # reverse: bytes under 0x80
+                s = 0.0
             if self.auto is None and self.state not in ("AUTO", "RECOVER"):
-                self.car.raw = None                      # exact bytes are only for the pilot and the automatic tests
+                self.car.raw = rev                       # exact bytes are only for the pilot, the automatic tests and reverse by hand
             self.car.set(w, s)
             w_out, s_out = self.car.out
             self.speed.update(s_out)
@@ -1205,10 +1262,10 @@ class App:
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
-                cv2.rectangle(view, (40, 60), (640, 345), (40, 0, 40), -1)
+                cv2.rectangle(view, (40, 60), (640, 420), (40, 0, 40), -1)
                 for i, t in enumerate(["TEST MODE - press a number:", "1 video   2 steering (lift the car!)",
                                        "3 throttle (1 m floor)   4 watchdog", "5 line (car still)  6 streams",
-                                       "7 command rate 20/50 Hz   Esc back"]):
+                                       "7 command rate 20/50 Hz", "8 car test (1 m floor)  9 turning circles", "Esc back"]):
                     cv2.putText(view, t, (60, 110 + 45 * i), 0, 0.75, (255, 255, 255), 2)
             if not headless:
                 cv2.imshow("Race", view)
@@ -1229,15 +1286,30 @@ class App:
                 tests = {"1": "video", "2": "steering", "3": "throttle", "4": "watchdog", "5": "line", "6": "streams", "7": "cmdrate"}
                 if ch in tests:
                     self.state = "IDLE"; self.test = (tests[ch], now); self.gaps.clear()
+                elif ch in ("8", "9") and self.auto is None and self.race_t0 is None:
+                    self.start_auto(now, None if ch == "8" else CIRCLE_STEPS)
                 menu = False
                 continue
             if ch == "q" or key == 27:
                 break
-            if ch in ("a", "c") and self.race_t0 is not None:
-                self.test_msg = "A/C tests are off during a race - press X first"
+            if ch == " " and self.state != "MANUAL":
+                ch = "x"                                     # SPACE always stops the car
+            if ch in ("w", "a", "s", "d"):                  # W A S D always drive by hand - except while the car drives itself
+                if self.state in ("AUTO", "RECOVER") or self.auto is not None:
+                    self.test_msg = "the car is driving by itself - SPACE or X stops it"
+                    continue
+                if self.state != "MANUAL":
+                    self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]
+                if ch == "w": self.manual[1] = min(100, self.manual[1] + 10)
+                elif ch == "s": self.manual[1] = max(-100, self.manual[1] - 10)
+                elif ch == "a": self.manual[0] = max(0, self.manual[0] - 10)
+                elif ch == "d": self.manual[0] = min(100, self.manual[0] + 10)
+                gas = self.manual[1]
+                self.test_msg = "BY HAND: " + ("forward %d %%" % gas if gas > 0 else ("REVERSE %d %%" % -gas if gas < 0 else "standing")) + \
+                                "   W faster  S slower/reverse  A left  D right  SPACE stop"
                 continue
-            if ch == "a" and self.auto is None and self.state != "MANUAL":
-                self.start_auto(now)
+            if ch == "c" and self.race_t0 is not None:
+                self.test_msg = "the circle test is off during a race - press X first"
                 continue
             if ch == "c" and self.auto is None and self.state != "MANUAL":
                 self.start_auto(now, CIRCLE_STEPS)
@@ -1252,9 +1324,9 @@ class App:
             if ch == "t":
                 menu = True; self.test = None; self.test_msg = ""
             elif ch == "m":
-                self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "MANUAL: W/S throttle, A/D steer, SPACE stop"
+                self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "BY HAND: W faster  S slower/reverse  A left  D right  SPACE stop"
             elif ch == "g":
-                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, driving by itself (X = stop)  - REC on"
+                self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: 1 minute, the car drives by itself   (SPACE = stop)   - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
                 if self.rec is None:
@@ -1276,19 +1348,24 @@ class App:
                 self.car.raw = None
                 if self.auto is not None:
                     self.auto = None
-                self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED (press I, M or A)"
+                self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED   (G = race,  W A S D = drive by hand)"
                 if self.race_t0 is not None:
                     print(f"[race] stopped by hand at {now - self.race_t0:.1f} s: laps {self.laps}, put-backs {self.putbacks}")
                     self.race_t0 = None
                     self.end_race_files()
             elif ch == "r":
                 self.toggle_rec()
-            elif self.state == "MANUAL":
-                if ch == "w": self.manual[1] = min(100, self.manual[1] + 10)
-                elif ch == "s": self.manual[1] = max(0, self.manual[1] - 10)
-                elif ch == "a": self.manual[0] = max(0, self.manual[0] - 10)
-                elif ch == "d": self.manual[0] = min(100, self.manual[0] + 10)
-                elif ch == " ": self.manual = [50.0, 0.0]
+            elif ch == "b":                                  # "I just charged the car": the battery clock starts now
+                self.charged_at = time.time()
+                try:
+                    (HERE / "charged_at.txt").write_text(str(self.charged_at))
+                except Exception:
+                    pass
+                self.test_msg = "Battery clock: charged NOW. A charge lasts about 15 minutes of car-ON time."
+                print("[battery] charged now")
+            elif self.state == "MANUAL" and ch == " ":
+                self.manual = [50.0, 0.0]
+                self.test_msg = "BY HAND: standing   W faster  S slower/reverse  A left  D right  SPACE stop"
         self.close()
 
     def start_auto(self, now, steps=None):
@@ -1393,6 +1470,14 @@ class App:
             self.zip_thread.join(timeout=120)
         self.log.close()
         cv2.destroyAllWindows()
+        try:                                     # whatever the car sent back (battery? status?) goes into the zip too
+            with open(self.out_dir / "car_replies.csv", "w") as fh:
+                fh.write("time,from,hex\n")
+                for t_, a_, h_ in self.car.replies:
+                    fh.write(f"{t_ - self.t0:.3f},{a_},{h_}\n")
+            print(f"[car] packets received from the car: {self.car.n_replies}")
+        except Exception as e:
+            print("[car] could not save car_replies.csv:", e)
         try:                                     # always leave ONE zip with everything (videos, frames, telemetry)
             import shutil
             z = shutil.make_archive(str(self.out_dir), "zip", str(self.out_dir))

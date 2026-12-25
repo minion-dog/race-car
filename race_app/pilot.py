@@ -607,7 +607,7 @@ DEFAULTS = {
     # OUR car, 20 Dec 18:10, fresh battery: 0xA0 and 0xFF both drive well (the crawl at 16:00 was the empty battery).
     # The pilot holds a measured SPEED, so the byte is found by itself; these are only the limits.
     "thr_lo": 0x88, "thr_hi": 0xC0, "thr_start": 0x91,
-    "kick": 0xA0, "kick_more": 8, "kick_max": 0xD0, "kick_s": 1.6,   # start from rest: 0xA0 got OUR car going at 18:10 (v5), about 1 s after the command
+    "kick": 0xA0, "kick_more": 8, "kick_max": 0xC0, "kick_s": 1.6, "ramp_per_s": 12.0,   # start from rest: 0xA0 got OUR car going at 18:10 (v5), about 1 s after the command
     "turn_gas": 6.0,              # extra bytes at full lock (REAL: the car loses 20-45 % of its speed when it turns)
     "hold_s": 2.0,                # how long to keep the last plan when nothing is seen
     "wheelbase_cm": 4.0, "half_w_cm": 1.5,      # ruler (Gashaw team)
@@ -640,6 +640,9 @@ class Pilot:
         self.still_t = 0.0
         self.v_slow = 0.0
         self.rolling = False; self.kicks = 0; self.kick_t = None; self.rest_until = -1.0; self.fast_n = 0; self.slow_t = 0.0
+        self.roll_t = None
+        self.power = None                      # 0..1: measured speed / the speed a healthy car has at the same throttle
+        self.thr_lp = None
         self.chg = 0.0
         self.prev_q = None
         self.blind_since = None
@@ -662,6 +665,7 @@ class Pilot:
         self.thr = float(self.cfg["thr_start"])
         self.t_start = None; self.blind_since = None; self.last_plan = None; self.still_t = 0.0; self.v_slow = 0.0
         self.rolling = False; self.kicks = 0; self.kick_t = None; self.rest_until = -1.0; self.fast_n = 0; self.slow_t = 0.0
+        self.roll_t = None; self.thr_lp = None
         self.feel.prev_gray = None; self.feel.v = 0.0; self.feel.yaw = 0.0
         self.state = "GO"
         self.mem = np.zeros((0, 3))
@@ -859,23 +863,28 @@ class Pilot:
         self.u_prev = u
 
         # ---- throttle ----
-        # REAL (20 Dec): this car needs a clear KICK to get going, and about 1 s before it rolls at all. Twice (16:00,
-        # 19:01) it only crept at 1 cm/s for a whole run while the throttle was raised slowly - empty battery, or a
-        # motor that never got going. So: from rest give a kick; no start -> let go fully, then a harder kick; after
-        # three kicks say that the car has no power. Once it rolls, hold the wanted speed (measured).
+        # REAL (20 Dec, the car's own camera): at 18:10 full manual throttle moved the car after 1 s; at 19:28 the SAME
+        # command left it standing for 5 s and then it crawled at 5 cm/s. So how strongly the car answers a throttle byte
+        # changes a lot with its battery (100 mAh, about 15 min). The start must therefore fit both a fresh car (a fixed
+        # kick of 0xA0 throws a fresh car to 36 cm/s before the picture shows it - twin, 20 Dec) and a tired one:
+        # from rest the throttle RISES from the remembered cruise level until the car rolls, then goes back to that level.
+        # It started but could not keep rolling -> the cruise level was too low, remember a higher one.
+        # At the top for kick_s and still standing -> the car has no power (say so), let go, try again.
         bright = float(np.mean(q)) + 1e-3
         pic_moves = 100.0 * self.chg / bright > 1.3            # REAL: standing 0.2-0.45 %, creeping 0.9 %, driving 1.8 %
         self.v_slow += ((v_meas if v_fresh else (10.0 if pic_moves else 0.0)) - self.v_slow) * min(1.0, dt / 0.6)
         self.fast_n = self.fast_n + 1 if (v_fresh and v_meas > 5.0) else 0
         if not self.rolling and (self.fast_n >= 2 or self.v_slow > 4.5):
             self.rolling = True
-            self.thr = float(c["thr_start"])
+            self.roll_t = t
             self.kicks = 0
         elif self.rolling and self.v_slow < 2.0:
             self.slow_t += dt
             if self.slow_t > 1.0:
                 self.rolling = False
                 self.kick_t = None
+                if self.roll_t is not None and t - self.roll_t < 4.0:
+                    self.thr = float(min(self.thr + 4.0, c["thr_hi"]))
         else:
             self.slow_t = 0.0
         if self.state == "LOST":
@@ -883,15 +892,16 @@ class Pilot:
             self.kick_t = None
         elif not self.rolling:
             if t < self.rest_until:
-                thr_byte = 0x80                                   # let go completely before the next kick
+                thr_byte = 0x80                                   # let go completely before the next try
             else:
                 if self.kick_t is None:
                     self.kick_t = t
-                thr_byte = int(min(c["kick"] + c["kick_more"] * self.kicks, c["kick_max"]))
-                if t - self.kick_t > c["kick_s"]:                 # it did not start
+                ramp = self.thr + c["ramp_per_s"] * (t - self.kick_t)
+                thr_byte = int(min(ramp, c["kick_max"]))
+                if ramp > c["kick_max"] + c["ramp_per_s"] * c["kick_s"]:      # at the top for kick_s: it did not start
                     self.kicks += 1
                     self.kick_t = None
-                    self.rest_until = t + 0.4
+                    self.rest_until = t + (0.5 if self.kicks < 3 else 2.0)
         else:
             v_t = c["cruise_cm_s"] * (1 - c["turn_slow"] * max(abs(u), abs(u2)) ** 2)
             if self.state == "HOLD":
@@ -902,7 +912,16 @@ class Pilot:
             self.thr = float(np.clip(self.thr, c["thr_lo"], c["thr_hi"]))
             boost = c["turn_gas"] * abs(u) + (float(np.clip(0.2 * err, -3.0, 3.0)) if v_fresh else 0.0)
             thr_byte = int(round(np.clip(self.thr + boost, c["thr_lo"], c["thr_hi"])))
-        no_power = (not self.rolling) and self.kicks >= 3
+        no_power = (not self.rolling) and self.kicks >= 1
+        # ---- the car's POWER, measured from the drive itself (a battery gauge: this car does not report its battery) ----
+        # REAL (classmates, same model, healthy car): rolls from 0x8E, 16.3 cm/s at 0x93, 32.8 cm/s at 0x9B.
+        # power = measured speed / the speed a healthy car has at the throttle it was given (throttle of ~0.4 s ago).
+        self.thr_lp = float(thr_byte) if self.thr_lp is None else self.thr_lp + (thr_byte - self.thr_lp) * min(1.0, dt / 0.4)
+        if no_power:
+            self.power = 0.0
+        elif self.rolling and v_fresh and self.thr_lp > 0x90 and abs(u) < 0.5 and self.roll_t is not None and t - self.roll_t > 1.0:
+            pw = float(np.clip(v_meas / (6.0 + 2.06 * (self.thr_lp - 0x8E)), 0.0, 1.3))
+            self.power = pw if self.power is None else self.power + (pw - self.power) * min(1.0, dt / 2.5)
         # ---- steering byte: jump over the dead zone ----
         dz = c["dead_zone"]
         uo = 0.0 if abs(u) < 0.03 else float(np.sign(u) * (dz + (1 - dz) * abs(u)))
@@ -910,7 +929,7 @@ class Pilot:
         self.info = dict(state=self.state, v=v, v_fresh=v_fresh, yaw=yaw, u=u, u2=u2, thr=thr_byte, plan=plan, score=score,
                          free=s_free, pose=(x0, y0, th0), r_left=1 / self.k_left, r_right=1 / self.k_right,
                          n_solid=m.n_solid, n_dash=len(m.dashes), n_row=m.n_row, specks=self.eyes.n_specks, moving=moving, chg=self.chg,
-                         no_power=no_power, kicks=self.kicks, rolling=self.rolling)
+                         no_power=no_power, kicks=self.kicks, rolling=self.rolling, power=self.power)
         return wheel, thr_byte, self.info
 
     def _outside(self, m: Map, x0, y0):
