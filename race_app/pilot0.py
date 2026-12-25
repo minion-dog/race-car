@@ -10,8 +10,8 @@ So this pilot has only three rules, and none of them needs the car's speed:
   1. It looks for ONE thing: the dashed centre line (a row of at least 3 short black marks on a bright board).
      Tile joints, wall edges and solid lines are long, so they can never be a dash.
   2. It moves only while it sees that row. Not seen for lost_s seconds -> throttle 0x80 (stop). It never drives blind.
-  3. The throttle is one fixed, slow byte that the user sets with + and -. After a stop it gives one short push
-     (a fixed time, not "until it moves") and goes back to that byte.
+  3. The throttle is one fixed, slow byte that the user sets with + and -. No push at the start (the push of the
+     first version made the car 3 times too fast). If the car does not start, a few bytes are added, one at a time.
 Steering: aim at the point of the dashed row look_cm ahead (pure pursuit), so the car straddles the dashes.
 
 NOT tested on the real car yet. Tested on his real recordings only (see tests/test_pilot0_real.py).
@@ -43,10 +43,14 @@ class Cam:
 
 
 DEFAULTS = {
-    "cruise_byte": 0x96,      # the one slow throttle byte (+ / - change it). REAL 21:43: 0x93-0x9C kept the car rolling
-    "push_more": 14,          # after a real stop: this much more ...
-    "push_s": 0.5,            # ... for this long, then back to cruise_byte. A fixed time: it cannot run away
-    "push_max": 0xAC,         # the push never goes above this. REAL 21:43: the car started to roll at about 0xA1-0xA5
+    # REAL (v7 run, 20 Dec 23:16, fresh battery, speed measured from how fast the dashes come closer):
+    #   push 0xA4 for 0.5 s + cruise 0x96 -> the car stood 0.75 s, then 36 cm/s, then 25 cm/s at 0x96. Far too fast:
+    #   the corner came 0.7 s after it was first seen and the car ran off the board.
+    #   25 cm/s at 0x96 fits the other team's table for a healthy car: speed = 6 + 2.06 * (byte - 0x8E).
+    "cruise_byte": 0x91,      # the slow throttle byte, about 12 cm/s on a fresh battery (+ / - change it)
+    "nudge_max": 6,           # if the car does not start: one byte more every nudge_s, at most this many
+    "nudge_s": 0.4,
+    "stand_s": 1.2,           # "does not start" = the dashes have not moved for this long while it should drive
     "start_frames": 2,        # the row must be seen in this many pictures in a row before the car starts
     "lost_s": 0.25,           # the dashed row not seen for this long -> stop
     "look_cm": 13.0,          # aim at the dashed row this far ahead of the camera
@@ -103,7 +107,7 @@ class Eyes:
             long_, short = max(s1, s2), min(s1, s2)
             cx_, cy_ = float(G[:, 0].mean()), float(G[:, 1].mean())
             cut = y + h >= H - 1                                                # the nearest dash may be cut by the bottom edge
-            # REAL marks (his recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
+            # REAL marks (our recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
             # Pink board: 2-4 cm long, 0.3-0.8 wide, 0.13-0.27. Floor joints and shadows are faint (0.4 and more).
             ink = float(roi[y:y + h, x:x + w][sub > 0].mean()) / max(float(closed[y:y + h, x:x + w][sub > 0].mean()), 1.0)
             ok = ((0.55 if not cut else 0.4) <= long_ <= 4.8 and 0.28 <= short <= 1.9 and long_ <= 11.0 * short
@@ -187,6 +191,14 @@ class Pilot:
         self.moving = False
         self.n_seen = 0            # pictures in a row with the dashed row
         self.s = 0.0               # steering, +1 = full left
+        self.prev = None           # (time, dash row) of the last picture, to measure the speed
+        self.v = None              # measured speed cm/s (None = not measurable in this picture)
+        self.v_show = 0.0
+        self.stand_t = 0.0         # how long the dashes have not moved while it should drive
+        self.t_nudge = -1e9
+        self.moved = False
+        if not hasattr(self, "nudge"):
+            self.nudge = 0         # extra throttle bytes this car needs to start (kept for the whole session)
         self.info = {}
 
     def step(self, small, t):
@@ -217,6 +229,20 @@ class Pilot:
             else:
                 s = 0.0
             self.s = c["smooth"] * self.s + (1.0 - c["smooth"]) * s
+        # ---- the speed, measured from the dashes themselves: how much closer did each one come since the last picture ----
+        self.v = None
+        if chain and self.prev is not None and self.prev[1] and 0.0 < t - self.prev[0] < 0.25:
+            A, B = np.array(self.prev[1]), np.array(chain)
+            d = []
+            for a in A:
+                j = int(np.argmin(np.hypot(B[:, 0] - a[0], B[:, 1] - a[1])))
+                if np.hypot(B[j, 0] - a[0], B[j, 1] - a[1]) < 2.5:
+                    d.append(np.hypot(a[0], a[1]) - np.hypot(B[j, 0], B[j, 1]))
+            if len(d) >= 2:
+                self.v = float(np.median(d) / (t - self.prev[0]))
+                self.v_show += (max(self.v, 0.0) - self.v_show) * 0.4
+        dt = min(max(t - self.prev[0], 0.0), 0.25) if self.prev is not None else 0.0
+        self.prev = (t, list(chain))
         seen = (t - self.t_seen) <= c["lost_s"]
         if not seen:
             if self.moving:
@@ -224,22 +250,34 @@ class Pilot:
                 self.t_stop = t
             thr = 0x80
             self.s = 0.0
+            self.stand_t = 0.0
+            self.moved = False
+            self.v_show = 0.0
             state = "LOST"
         else:
             if not self.moving:
                 self.moving = True
-                self.t_go = t if t - self.t_stop > 0.6 else -1e9     # a push only after a real stop, not after a flicker
+                self.t_go = t
+            # No push. If the dashes do not move for stand_s, the throttle goes up ONE byte at a time, a few bytes at most,
+            # and only while the row is in view and the car has not moved yet. Once it moves, nothing is added any more.
+            if self.v is not None:
+                if self.v > 4.0:
+                    self.moved = True
+                    self.stand_t = 0.0
+                elif self.v < 1.5:
+                    self.stand_t += dt
+            if (not self.moved and self.stand_t > c["stand_s"] and self.nudge < c["nudge_max"]
+                    and t - self.t_nudge > c["nudge_s"]):
+                self.nudge += 1
+                self.t_nudge = t
             cruise = int(np.clip(c["cruise_byte"], 0x80, 0xA8))
-            if t - self.t_go < c["push_s"]:
-                thr = int(max(min(cruise + c["push_more"], c["push_max"]), cruise))
-            else:
-                thr = cruise
+            thr = int(min(cruise + self.nudge, 0xA8))
             state = "GO"
         wheel = float(np.clip(50.0 - 50.0 * self.s, 0.0, 100.0))
         plan = None
         if chain:
             plan = np.array(list(chain) + ([tuple(target)] if target is not None else []), float)
-        self.info = dict(state=state, u=self.s, v=0.0, yaw=0.0, free=(chain[-1][0] if chain else 0.0),
+        self.info = dict(state=state, u=self.s, v=self.v_show, v_now=self.v, nudge=self.nudge, standing=self.stand_t, yaw=0.0, free=(chain[-1][0] if chain else 0.0),
                          n_solid=0, n_dash=self.eyes.n_marks, n_row=len(chain), specks=self.eyes.n_other,
                          r_left=0.0, r_right=0.0, plan=plan, target=target, no_power=False, rolling=state == "GO")
         return wheel, thr, self.info

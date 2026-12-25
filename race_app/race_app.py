@@ -838,9 +838,11 @@ class App:
                 cc = (0, 0, 255) if mins > 12 else ((0, 200, 255) if mins > 8 else (230, 230, 230))
             cv2.putText(D, ctxt, (x0 + 10, y0 + 71), F, 0.4, cc, 1, cv2.LINE_AA)
             if racing and info:
-                txt = "throttle now %d %%   (set: %d %%, change with + and -)   dashes in the row: %d   row seen up to %2.0f cm   pilot %2.0f ms" % (
-                    round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
-                    info.get("n_row", 0), info.get("free", 0), self.pilot_ms)
+                txt = "speed %2.0f cm/s (from the dashes)   throttle %d %%  (set %d %%, + and - change it)   dashes in the row: %d   pilot %2.0f ms" % (
+                    info.get("v", 0) or 0, round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
+                    info.get("n_row", 0), self.pilot_ms)
+                if info.get("state") == "GO" and info.get("standing", 0) > 2.5 and info.get("nudge", 0) >= p.cfg["nudge_max"]:
+                    txt = "IT SEES THE LINE BUT DOES NOT MOVE: press + a few times, or charge the car.   throttle %d %%" % round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100)
                 ov = D.copy()
                 cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
                 cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
@@ -1250,7 +1252,7 @@ class App:
             w_out, s_out = self.car.out
             self.speed.update(s_out)
             if self.state in ("AUTO", "RECOVER"):
-                pass                                                # this pilot does not measure speed: the dial shows the estimate from the throttle
+                self.speed.v = float(self.pinfo.get("v", 0.0) or 0.0)   # the dial shows the speed measured from the dashes
             self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
             view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
