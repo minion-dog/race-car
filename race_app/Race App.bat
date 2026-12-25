@@ -1,7 +1,7 @@
 @echo off
-title Race App v15
+title Race App v16
 cd /d "%~dp0"
-echo Race App v15 is starting...
+echo Race App v16 is starting...
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"
 if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
@@ -21,7 +21,7 @@ echo        Put it on the road with the dashed line under it. Everything is film
 echo    + / - = more / less throttle.   P = you put the car back by hand.   L = lap.   Q = quit.
 echo    T = tests the car runs by itself. T then 9 = four turning circles.   V = detailed debug view.
 echo    E = extra left steering on / off. Try it if the car runs wide in left bends.
-echo    H = camera height test: car on the floor, laptop front edge 30 cm in front of the camera, press H.
+echo    H = camera height test: car on the floor, laptop front edge 15 cm in front of the camera (the ruler), press H.
 echo  Files go to the Races folder NEXT TO THIS APP as Race_DATE_TIME.zip
 echo  (a folder window opens on it). Send that zip to Claude.
 echo.

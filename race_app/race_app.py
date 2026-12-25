@@ -924,7 +924,7 @@ def show_in_explorer(path):
         pass
 
 
-H_TEST_CM = 30.0        # key H: the laptop's front edge (or any straight edge on the floor) this far in front of the CAMERA
+H_TEST_CM = 15.0        # key H: the laptop's front edge this far in front of the CAMERA (his ruler is 15 cm: camera at its end)
 
 
 def edge_row(small):
@@ -1716,9 +1716,9 @@ class App:
                             self._h_row, self._h_show = edge, now + 8.0
                             self.test_msg = "CAMERA ROW = %.0f (was %s). The green line must sit on the edge. Saved - kept next time." % (hz, "195")
                         else:
-                            self.test_msg = "H: found an edge at row %.0f, that gives row %.0f - not believable. Check 30 cm and try again." % (edge, hz)
+                            self.test_msg = "H: found an edge at row %.0f, that gives row %.0f - not believable. Camera exactly at the end of the 15 cm ruler, ruler touching the laptop edge - try again." % (edge, hz)
                     else:
-                        self.test_msg = "H: no steady edge found (%d readings). Laptop edge 30 cm in front of the camera, nothing else in view - try again." % len(rows_)
+                        self.test_msg = "H: no steady edge found (%d readings). Laptop edge 15 cm (the ruler) in front of the camera - try again." % len(rows_)
                     print("[camera H]", self.test_msg)
             pts = self._nopts
             if self.state not in ("AUTO", "RECOVER") and n != self._eyes_n:
@@ -1911,12 +1911,12 @@ class App:
                     self.end_race_files()
             elif ch == "r":
                 self.toggle_rec()
-            elif ch == "h":                                  # camera height test: edge at 30 cm
+            elif ch == "h":                                  # camera height test: edge at 15 cm
                 if self.state in ("AUTO", "RECOVER"):
                     self.test_msg = "H works only while the car stands - press X first"
                 else:
                     self._h_meas = {"t0": now, "rows": [], "n": -1}
-                    self.test_msg = "H: measuring 2 s - car still, laptop front edge 30 cm in front of the camera..."
+                    self.test_msg = "H: measuring 2 s - car still, laptop front edge 15 cm (the ruler) in front of the camera..."
             elif ch == "b":                                  # "I just charged the car": the battery clock starts now
                 self.charged_at = time.time()
                 self.on_s, self._on_saved = 0.0, 0.0
@@ -2267,7 +2267,7 @@ if __name__ == "__main__":
     _log = open(HERE / "race_app_log.txt", "a", encoding="utf-8")
     _log.write(f"\n===== {dt.datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
     sys.stdout, sys.stderr = _Tee(sys.stdout, _log), _Tee(sys.stderr, _log)
-    print("Race App v15 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
+    print("Race App v16 starting... (a window called 'Race' opens; it says 'waiting for video' until the car's video arrives)")
     try:
         import platform
         print("[versions] python %s, opencv %s, numpy %s, cpu cores %s, %s" % (platform.python_version(), cv2.__version__, np.__version__, os.cpu_count(), platform.platform()))
