@@ -1,4 +1,4 @@
-"""Race Car 3: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the fastest line begins by itself.
+"""Race Car 4: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
 1-5 = speed, G = go, SPACE = stop, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
@@ -32,15 +32,15 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1" 
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 3", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 4", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 HERE = Path(__file__).resolve().parent
-GREEN, RED, WHITE, YELLOW = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255)
+GREEN, RED, WHITE, YELLOW, BLUE = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255), (255, 190, 40)
 WIDE, HIGH, BAR, ZOOM = 1440, 720, 108, 1.7           # the window: black bar with all the text, under it the whole camera picture, beside that the map
-WORDS = {"LEARN": ("learning the road", GREEN), "FIND": ("knows the road, looks where it is", GREEN), "RACE": ("fastest line", GREEN),
+WORDS = {"LEARN": ("learning the road", GREEN), "FIND": ("knows the road, looks where it is", GREEN), "RACE": ("fastest path", GREEN),
          "HOLD": ("line gone, driving from memory", YELLOW), "NO LINE": ("I do not see the line", RED)}
 KEYS = "1-5 = speed   G = go   SPACE = stop   N = another board   T = turning test (1 x 1 m free)   Q = quit"
-INFO = ("v", "along", "beside", "angle", "quality", "goal", "lost", "laps", "gear", "map_dashes", "state", "gain_left", "gain_right", "power")      # from the driver, one column each
+INFO = ("v", "along", "beside", "angle", "quality", "goal", "lost", "laps", "gear", "map_dashes", "state", "gain_left", "gain_right", "power", "sure", "plan_s")      # from the driver, one column each
 
 
 def only_one():
@@ -215,6 +215,13 @@ def laptop():
     return "", WHITE
 
 
+def outlines(walls):
+    """The solid lines in the picture as shapes, for the window"""
+    if walls is None:
+        return []
+    return [cv2.approxPolyDP(q, 1.5, True)[:, 0].astype(np.int16) for q in cv2.findContours(walls, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0] if len(q) > 8]
+
+
 def thin(P):
     """200 points are enough for the small map."""
     return None if P is None or len(P) < 2 else np.asarray(P, np.float32)[::len(P) // 200 + 1, :2]
@@ -331,8 +338,8 @@ def drive(orders, out, ring_name, source, is_file, car):
         t_look, n_look, took = t, last, time.perf_counter() - t
         steer_now()
         m = brain.seen_map() or {}
-        road = thin(m.get("mid")), thin(m.get("line")), m.get("car"), bool(m.get("closed"))
-        return driving, [q[:2] for q in brain.marks], float(brain.laps), facts(), road, took * 1e3
+        road = thin(m.get("mid")), m.get("line"), m.get("car"), bool(m.get("closed")), [q for q in map(thin, m.get("edges") or ()) if q is not None]
+        return driving, ([q[:2] for q in brain.marks], outlines(brain.walls)), float(brain.laps), facts(), road, took * 1e3
 
     keep = when_black_window_closes(halts)  # noqa: F841
     threading.Thread(target=hands, daemon=True).start()
@@ -417,19 +424,25 @@ def write(out, y, size, thick, *parts):
 
 
 def draw_road(out, road):
-    """What the car has learned so far: the middle of the road yellow, the planned line green, the car a dot with a nose. Always scaled to fit."""
+    """What the car has learned so far: the middle of the road yellow, its edges blue, the car a dot with a nose. The planned path is green where it is fast, orange where it is slow. Always scaled to fit."""
     out[:] = 35
-    mid, line, car, closed = road or (None, None, None, False)
-    P = [q for q in (mid, line, None if car is None else np.array([car[:2]], np.float32)) if q is not None]
-    if not P or not all(np.isfinite(q).all() for q in (mid, line, car) if q is not None):
+    mid, line, car, closed, edges = road or (None, None, None, False, [])
+    P = [q for q in (mid, None if line is None else line[:, :2], None if car is None else np.array([car[:2]], np.float32), *edges) if q is not None]
+    if not P or not all(np.isfinite(q).all() for q in P):
         return
     P, h, w = np.concatenate(P), out.shape[0], out.shape[1]
     low, high = P.min(0), P.max(0)
     k = min((w - 50) / max(high[0] - low[0], 60.0), (h - 50) / max(high[1] - low[1], 60.0))
     x0, y0 = w / 2 - k * (low[0] + high[0]) / 2, h / 2 + k * (low[1] + high[1]) / 2
-    for Q, color, thick in ((mid, YELLOW, 2), (line, GREEN, 3)):
-        if Q is not None:
-            cv2.polylines(out, [np.stack([x0 + k * Q[:, 0], y0 - k * Q[:, 1]], 1).round().astype(np.int32)], closed, color, thick, cv2.LINE_AA)
+    dots = lambda Q: np.stack([x0 + k * Q[:, 0], y0 - k * Q[:, 1]], 1).round().astype(np.int32)
+    for Q in edges:
+        cv2.polylines(out, [dots(Q)], closed, BLUE, 2, cv2.LINE_AA)
+    if mid is not None:
+        cv2.polylines(out, [dots(mid)], closed, YELLOW, 1 if line is not None else 2, cv2.LINE_AA)
+    if line is not None:
+        Q, fast = dots(line).tolist(), (line[:, 2] - line[:, 2].min()) / max(float(np.ptp(line[:, 2])), 5.0)
+        for a, b, f in zip(Q, Q[1:] + Q[:1], fast.tolist()):
+            cv2.line(out, a, b, tuple(int(q0 + (q1 - q0) * f) for q0, q1 in zip((0, 130, 255), GREEN)), 4, cv2.LINE_AA)
     if car is not None:
         x, y = int(x0 + k * car[0]), int(y0 - k * car[1])
         cv2.circle(out, (x, y), 8, WHITE, -1, cv2.LINE_AA)
@@ -439,7 +452,10 @@ def draw_road(out, road):
 def draw(img, head, color, second, third="", marks=(), road=None):
     out = np.zeros((HIGH, WIDE, 3), np.uint8)
     pic = cv2.resize(img, (int(640 * ZOOM), int(360 * ZOOM)))
-    for q in marks:
+    dashes, edges = marks or ((), ())
+    if edges:                                              # the edges of the road blue, the dashes yellow
+        cv2.polylines(pic, [np.round(q * ZOOM).astype(np.int32) for q in edges], True, BLUE, 3, cv2.LINE_AA)
+    for q in dashes:
         cv2.circle(pic, (int(q[0] * ZOOM), int(q[1] * ZOOM)), 8, (0, 255, 255), 2, cv2.LINE_AA)
     out[BAR:, :pic.shape[1]] = pic
     draw_road(out[BAR:, pic.shape[1]:], road)
@@ -530,8 +546,8 @@ def main():
                     continue
                 img = shots[n % RING].copy()
                 seen.img, seen.t = img, t
-                racing, marks, way, info, road, took = x or (False, [], 0.0, {}, None, 0.0)
-                if len(marks) >= 3:
+                racing, marks, way, info, road, took = x or (False, ([], []), 0.0, {}, None, 0.0)
+                if len(marks[0]) >= 3:
                     t_dashes = t
                 if start is None:
                     ok = t - t_dashes < 0.3
@@ -551,11 +567,12 @@ def main():
                 what, color = WORDS.get(word, (word, YELLOW))
                 shown = draw(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
-                             (speed, ("%2.0f cm/s now%s   steering %d   throttle %d %%   SPACE = stop   Q = quit" % (info.get("v") or 0.0, last_lap, steer, round((gas - 128) / 1.27)), WHITE)),
+                             (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),
+                              ("%2.0f cm/s now%s   steering %d   throttle %d %%   SPACE = stop   Q = quit" % (info.get("v") or 0.0, last_lap, steer, round((gas - 128) / 1.27)), WHITE)),
                              "ERROR " + problem if problem else "", marks, road)
                 if t >= start:
                     info.setdefault("laps", laps)
-                    rec.add(img, shown, ["%.4f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks), errors,
+                    rec.add(img, shown, ["%.4f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks[0]), errors,
                                          *([""] * 3 if road[2] is None else ["%.2f" % road[2][0], "%.2f" % road[2][1], "%.3f" % road[2][2]]),
                                          *[neat(info.get(k)) for k in INFO], "%.1f" % took, " ".join("%s=%s" % (k, neat(v)) for k, v in info.items() if k not in INFO)])
         if closing is not None and (closing < 0 or now - closing > 1.5 or not worker.is_alive()):

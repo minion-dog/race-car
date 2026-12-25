@@ -1,0 +1,221 @@
+"""The fastest path round the road that the car has learned, and the steering that keeps the car on it.
+
+The path is one smooth closed line through the lane. Its lap time is really calculated: how fast every bend can be driven, how slowly the car speeds up and
+that it gets slower gently, without braking. The line is moved to where the lap time gets lower, so a longer way wins when it is faster. It stays away from
+the solid lines and needs no tighter bend than this car can drive.
+
+    r = Line(x, y, th, left, right, limits, top, grip)      the middle of the road about every 2 cm (closed), distance to the solid lines, tightest bend left and right
+    for _ in r.work(): pass                                 a bit at a time (2 ms each)
+    r.time, r.X, r.Y, r.bend, r.v, r.mid                    seconds for a lap; at every step: the place, bend, speed (mid: cm that the middle of the car is left of the middle of the road)
+    r.steer(i, x, y, th, now)                               the bend to drive for a car that is there (i = about at this step); it looks about 35 cm ahead"""
+import math
+
+import numpy as np
+
+BODY, MIDDLE = 1.65, 1.9                                      # half the width of the car, from its rear axle to its middle (cm)
+STRONG, UP, GENTLY = 76.0, 0.45, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
+SPARE, NEAR = 1.2, 2.3                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
+KNOT = 7.0                                                    # the path has a handle every so many cm of road
+SHARE = 0.9                                                   # so much of the tightest bend is planned, the rest is for corrections
+# prices in seconds, for every cm of road
+EDGE, EDGE_NEAR = 0.04, 0.6                                   # too near to the solid line (for cm2)
+TIGHT, TIGHTEST = 500.0, 5000.0                               # more than the share, more than the car can (for 1/cm2)
+TURNING, ROUGH = 5.0, 2.0                                     # turning the wheels; a bend, in the first rough path
+# steering
+AHEAD, BLOCK = 16, 2                                          # looks so many steps ahead, a new bend every BLOCK steps
+FIRM, CALM = 8.0, 1200.0                                      # after how many cm it is back on the path, about; price of changing the bend
+
+
+def turn_back(q):
+    return (q + math.pi) % (2 * math.pi) - math.pi
+
+
+def over(q, left, right):
+    """How far q is above left or below -right"""
+    return np.maximum(q - left, 0) - np.maximum(-q - right, 0)
+
+
+class Line:
+    def __init__(self, x, y, th, left, right, limits, top, grip, strong=STRONG, up=UP, gently=GENTLY, spare=SPARE, near=NEAR, share=SHARE, knot=KNOT, firm=FIRM, calm=CALM, rounds=40, **_):
+        self.x, self.y, self.th = (np.asarray(q, float) for q in (x, y, th))
+        self.nx, self.ny, self.m = -np.sin(self.th), np.cos(self.th), len(self.x)
+        self.left, self.right = (np.broadcast_to(np.asarray(q, float), self.x.shape) for q in (left, right))
+        (self.kl, self.kr), self.share, self.spare, self.closest = limits, share, spare, near
+        self.top, self.grip, self.strong, self.up, self.gently = top, grip, max(strong, top + 1), up, gently
+        self.rounds, self.firm, self.calm, self.hard, self.rough = rounds, firm, calm, 1.0, False
+        self.space = float(np.hypot(np.roll(self.x, -1) - self.x, np.roll(self.y, -1) - self.y).mean())
+        self.basis(knot)
+        self.z = np.zeros(self.h)
+
+    # ---- the path
+    def basis(self, knot):
+        """The path is a cubic B-spline with one handle every few cm; only the handles move, straight to the left or right"""
+        m, h = self.m, max(int(round(self.m * self.space / knot)), 8)
+        u = np.arange(m) * h / m
+        i, f = np.floor(u).astype(int), u - np.floor(u)
+        B, B1, B2 = np.zeros((m, h)), np.zeros((m, h)), np.zeros((m, h))
+        for j, (p, q, r) in enumerate((((1 - f) ** 3 / 6, -(1 - f) ** 2 / 2, 1 - f), ((3 * f ** 3 - 6 * f ** 2 + 4) / 6, (3 * f ** 2 - 4 * f) / 2, 3 * f - 2),
+                                       ((-3 * f ** 3 + 3 * f ** 2 + 3 * f + 1) / 6, (-3 * f ** 2 + 2 * f + 1) / 2, 1 - 3 * f), (f ** 3 / 6, f ** 2 / 2, f))):
+            for M, z in ((B, p), (B1, q), (B2, r)):
+                M[np.arange(m), (i + j - 1) % h] = z
+        fit = np.linalg.solve(B.T @ B + 1e-3 * np.eye(h), B.T)
+        g = (np.arange(h) * m / h).astype(int) % m
+        self.qx, self.qy, self.Nx, self.Ny = fit @ self.x, fit @ self.y, self.nx[g], self.ny[g]
+        self.B, self.B1, self.B2, self.du, self.h = B, B1, B2, h / m, h
+
+    def shape(self, z, slopes=False):
+        """z = how far every handle is moved to the left -> bend, cm of path, place of the middle of the car beside the middle of the road; slopes: how they change with z"""
+        qx, qy = self.qx + z * self.Nx, self.qy + z * self.Ny
+        X, Y, x1, y1, x2, y2 = self.B @ qx, self.B @ qy, self.B1 @ qx, self.B1 @ qy, self.B2 @ qx, self.B2 @ qy
+        s2 = x1 * x1 + y1 * y1
+        s = np.sqrt(s2)
+        k = (x1 * y2 - y1 * x2) / (s2 * s)
+        head = np.arctan2(y1, x1)
+        a = turn_back(head - self.th)
+        n = (X - self.x) * self.nx + (Y - self.y) * self.ny
+        if not slopes:
+            self.last = X, Y, head, n
+            return k, s * self.du, n + MIDDLE * np.sin(a)
+        Bx, By, Cx, Cy = self.B1 * self.Nx, self.B1 * self.Ny, self.B2 * self.Nx, self.B2 * self.Ny
+        along = (x1[:, None] * Bx + y1[:, None] * By) / s2[:, None]
+        Jk = (Bx * y2[:, None] + x1[:, None] * Cy - By * x2[:, None] - y1[:, None] * Cx) / (s2 * s)[:, None] - 3 * k[:, None] * along
+        Ja = (x1[:, None] * By - y1[:, None] * Bx) / s2[:, None]
+        Jn = self.B * (self.nx[:, None] * self.Nx + self.ny[:, None] * self.Ny)
+        return Jk, along * (s * self.du)[:, None], Jn + MIDDLE * np.cos(a)[:, None] * Ja
+
+    def pace(self, k, d):
+        """The fastest speeds on this path, the time of a lap, and how much time a tighter bend costs at every step"""
+        m, g, top = self.m, self.grip, self.top
+        if self.rough:
+            return np.full(m, top), float((d * (1 / top + ROUGH * k * k)).sum()), 2 * ROUGH * k * d
+        q = np.maximum(np.abs(k), g / top ** 2)
+        cap = g / q                                                                  # speed squared that the bend allows
+        E, src, w, D = cap.tolist(), list(range(m)), [1.0] * m, d.tolist()
+        i0, slow = int(cap.argmin()), 2 * self.gently
+        for j in range(1, 2 * m):                                                    # getting slower in time: backwards round the lap, from the slowest place
+            i = (i0 - j) % m
+            p = (i + 1) % m
+            e = E[p] + slow * D[i]
+            if e < E[i]:
+                E[i], src[i], w[i] = e, src[p], w[p]
+        for j in range(1, 2 * m):                                                    # speeding up as hard as it can
+            i = (i0 + j) % m
+            p = (i - 1) % m
+            v = math.sqrt(E[p])
+            e = E[p] + 2 * (self.strong - v) / self.up * D[p]
+            if e < E[i]:
+                E[i], src[i], w[i] = e, src[p], w[p] * max(1 - D[p] / (self.up * v), 0.0)
+        E = np.array(E)
+        v = np.sqrt(E)
+        cost = np.zeros(m)
+        np.add.at(cost, np.array(src), 0.5 * d / (E * v) * np.array(w))              # every step belongs to the bend that holds it back
+        return v, float((2 * d / (v + np.roll(v, -1))).sum()), np.where(np.abs(k) > g / top ** 2, cost * g / q ** 2, 0.0) * np.sign(k)
+
+    def price(self, z):
+        k, d, mid = self.shape(z)
+        v, time, dk = self.pace(k, d)
+        want = BODY + self.spare
+        wide = (EDGE, over(mid, np.maximum(self.left - want, 0.3), np.maximum(self.right - want, 0.3))), (EDGE_NEAR, over(mid, self.left - self.closest, self.right - self.closest))
+        bent = (TIGHT * self.hard, over(k, self.share * self.kl, self.share * self.kr)), (TIGHTEST * self.hard, over(k, self.kl, self.kr))
+        jump = np.roll(k, -1) - k
+        total = time + sum(w * float((d * q ** 2).sum()) for w, q in wide + bent) + TURNING * float((jump ** 2).sum())
+        return total, (k, d, mid, v, time, dk, wide, bent, jump)
+
+    def improve(self):
+        z = self.z
+        best, facts = self.price(z)
+        hold, eye, still = 0.1, np.eye(self.h), 0
+        for _ in range(self.rounds):
+            k, d, mid, v, time, dk, wide, bent, jump = facts
+            Jk, Jd, Jm = self.shape(z, True)
+            Jj = np.roll(Jk, -1, 0) - Jk
+            grad = Jk.T @ (dk + 2 * d * sum(w * q for w, q in bent)) + Jd.T @ (1 / v) + Jm.T @ (2 * d * sum(w * q for w, q in wide)) + 2 * TURNING * Jj.T @ jump
+            wk = np.abs(dk) / np.maximum(np.abs(k), 0.01) + 2 * d * sum(w * (q != 0) for w, q in bent) + 0.05
+            H = (Jk.T * wk) @ Jk + (Jm.T * (2 * d * sum(w * (q != 0) for w, q in wide))) @ Jm + 2 * TURNING * Jj.T @ Jj
+            for _ in range(8):
+                step = np.linalg.solve(H + hold * eye, -grad)
+                step *= min(1.0, 2.0 / max(np.abs(step).max(), 1e-9))
+                new, f = self.price(z + step)
+                if new < best:
+                    break
+                hold *= 8
+            yield
+            if new >= best:
+                break
+            still = still + 1 if best - new < 2e-4 * best else 0
+            z, best, facts, hold = z + step, new, f, max(hold / 5, 1e-4)
+            if still > 3:
+                break
+        self.z, self.facts, self.total = z, facts, best
+
+    def work(self):
+        self.turns = 0
+        for self.hard, self.rough in ((0.02, True), (0.02, False), (0.15, False), (1.0, False)):     # first roughly a short way with wide bends, then the time; at last the bends that are too tight are opened up
+            for _ in self.improve():
+                self.turns += 1
+                yield
+        self.bend, self.d, self.mid, self.v, self.time = self.facts[:5]
+        self.shape(self.z)
+        self.X, self.Y, self.H, self.side = self.last
+        self.prepare()
+
+    # ---- driving it
+    def prepare(self):
+        """What a change of the bend now does to the place beside the path later: tables for every step, so that steer() is quick"""
+        m, c = self.m, AHEAD // BLOCK
+        S = np.zeros((m, 2, 2 + c))                                                  # (place, direction) as a sum of: place now, direction now, change of the bend in every block
+        S[:, 0, 0] = S[:, 1, 1] = 1.0
+        out = []
+        for j in range(AHEAD):
+            i = (np.arange(m) + j) % m
+            h, k2 = self.d[i][:, None], (self.bend[i] ** 2)[:, None]
+            u = -k2 * S[:, 0]
+            u[:, 2 + j // BLOCK] += 1.0
+            S = np.stack([S[:, 0] + h * S[:, 1] + 0.5 * h * h * u, S[:, 1] + h * u], 1)
+            out.append(S)
+        T = np.stack(out, 1)                                                         # [start][step][place, direction][...]
+        self.T, self.extra = T[:, :, 0] + MIDDLE * T[:, :, 1], 0.0                   # the middle of the car
+        G, F = self.T[:, :, 2:], self.T[:, :, :2]
+        D = np.eye(c) - np.eye(c, k=-1)                                              # changes from block to block
+        self.M = np.einsum("aij,aik->ajk", G, G) + (self.firm ** 4 * BLOCK * np.eye(c) + self.calm * D.T @ D)[None]
+        self.Q = np.einsum("aij,aik->ajk", G, F)
+        j = (np.arange(m)[:, None] + np.arange(AHEAD).reshape(c, BLOCK).mean(1).round().astype(int)[None]) % m
+        self.plan = self.bend[j]                                                     # the planned bend in every block
+
+    def near(self, i, x, y):
+        """The nearest place on the path around step i: step (with a fraction), cm left of the path"""
+        j = (int(i) + np.arange(-9, 10)) % self.m
+        ax, ay = self.X[j], self.Y[j]
+        bx, by = self.X[(j + 1) % self.m] - ax, self.Y[(j + 1) % self.m] - ay
+        L = np.hypot(bx, by)
+        z = np.clip(((x - ax) * bx + (y - ay) * by) / L ** 2, 0, 1)
+        q = (x - ax - z * bx) ** 2 + (y - ay - z * by) ** 2
+        h = int(q.argmin())
+        return float(j[h] + z[h]), float(((y - ay[h]) * bx[h] - (x - ax[h]) * by[h]) / L[h])
+
+    def off(self, i, x, y, th):
+        """step on the path, cm left of it, direction against it"""
+        q, side = self.near(i, x, y)
+        i, f = int(q) % self.m, q - int(q)
+        return q, side, turn_back(th - self.H[i] - f * turn_back(self.H[(i + 1) % self.m] - self.H[i]))
+
+    def steer(self, i, x, y, th, now=None):
+        q, side, a = self.off(i, x, y, th)
+        i = int(round(q)) % self.m
+        plan, c = self.plan[i], AHEAD // BLOCK
+        g = -self.Q[i] @ np.array([max(-4.0, min(4.0, side)), max(-0.6, min(0.6, a))])
+        if now is not None:                                                          # the plan's own changes of the bend are free, only what comes on top of them has to be calm
+            g[0] += self.calm * self.extra
+        low, high, M = -self.kr - plan, self.kl - plan, self.M[i]
+        u, free = np.zeros(c), np.ones(c, bool)
+        for _ in range(4):                                                           # what the car cannot turn is cut off, the rest is worked out again
+            u[free] = np.linalg.solve(M[np.ix_(free, free)], g[free] - M[np.ix_(free, ~free)] @ u[~free])
+            bad = free & ((u > high) | (u < low))
+            if not bad.any():
+                break
+            u[bad] = np.clip(u, low, high)[bad]
+            free &= ~bad
+            if not free.any():
+                break
+        self.extra = float(np.clip(u[0], low[0], high[0]))
+        return float(plan[0] + self.extra)

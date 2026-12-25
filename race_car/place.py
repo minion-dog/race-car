@@ -1,0 +1,408 @@
+"""Where is the car on the road it has learned?  It only knows the ring that lane.py made from the car's own pictures; no board is stored.  25 Dec 2026.
+
+On a straight all dashes look the same, so one belief can slip by a whole dash and never notice. Here many guesses live at once ("the car could be here,
+pointing there, this fast"). They move with the commands and with the turning read from the walls. Every picture says which guesses fit: the dashes and solid
+lines it shows must lie on those of the ring. In every picture some guesses also hop one, two or three dashes on or back, with a small weight: so the
+neighbours are always looked at, and the first bend that comes into view decides.
+
+    ring = Ring(q, S, left, right)              q = places of the dashes (complex, cm) in driving order, S = lap (cm); left, right = distance to the solid lines at equal steps, nan = not seen there
+    p = Place(ring, start)                      start = (x, y, direction, speed, strength left, strength right, trim, how sure along the road in cm), or None: somewhere on this road
+    p.command(t, steer_byte, gas_byte)          every command that is sent
+    p.see(t, dashes, lines, turn)               every picture: dashes [(u, v, scale, length, ink)], lines [(u, v)], turn = rad since the last picture (+ = left) or None
+    p.X, p.at, p.off, p.sure, p.lost, p.quality
+    p.front, p.back                             so many cm further on / back the car could also be (0 = no other group of guesses with more than 8 %)"""
+import math
+from collections import deque
+
+import cv2
+import numpy as np
+
+import lane as ln                                                                   # numbers of this car (used only when running, so lane.py may import this file)
+
+G, EDGE = 0.25, 24.0                                                                # pictures of the road: cm a cell, margin
+FINE = 0.05                                                                         # they hold the distance to the next dash / line in steps of so many cm
+R_AT = np.array([6.0, 9.0, 12.0, 15.0, 18.0, 21.0, 24.0, 28.0, 32.0, 37.0])         # classes of distance from the camera
+OUTLIER = np.array([0.05, 0.05, 0.05, 0.06, 0.08, 0.12, 0.17, 0.25, 0.35, 0.45, 0.50])       # so many of them are nothing (measured on real films): far away nearly half
+HOLE, ONLINE, OUTSIDE = 253, 254, 255                                               # special cells: a dash in a hole of the ring; a "dash" that is a piece of a solid line; where the ring has never looked
+LITTLE = {HOLE: 0.25, ONLINE: 0.35, OUTSIDE: 0.45}                                  # they say little: this share of the worst note
+N, N_HOP, N_ALL = 700, 250, 3600                                                    # guesses that stay, that hop, and that start all over the road
+HOP = 0.005                                                                         # chance of a hop in one picture
+NOD, NOD_S = 0.0, 0.25                                                              # the car nods when it speeds up or slows down (rad, for so long): then everything far away looks nearer or further than it is
+V_NOISE, V_CHANGE = 9.0, 0.5                                                        # what is not known about the speed (cm/s per root second): little while it stays the same, more while it changes
+BETA = 0.35                                                                         # which group is right: pictures one after the other make the same mistakes, so each one counts only so much
+KNEE = 1.5                                                                          # ... but a picture that speaks clearly (a bend in view) counts fully beyond this
+POWER_D, POWER_L, FULL = 0.45, 0.16, 6.0                                            # one dash / one point of a line counts so much (neighbours are not independent); at most so many whole ones a picture
+
+
+class Ring:
+    def __init__(self, q, S, left, right):
+        self.q = q = np.asarray(q, complex)
+        p = np.r_[q[-1], q]                                                          # cm 0 is the last dash
+        self.size = np.r_[0.0, np.cumsum(np.abs(np.diff(p)))]
+        self.S, self.gap, self.n = float(self.size[-1]), float(np.median(np.abs(np.diff(p)))), len(q)
+        self.m = int(round(self.S / 0.5))
+        self.step = self.S / self.m
+        g = np.arange(self.m) * self.step
+        self.mid = self.point(g)
+        h = self.point(g + 0.6 * self.gap) - self.point(g - 0.6 * self.gap)
+        self.head = h / np.abs(h)
+        self.x0, self.y0 = self.mid.real.min() - EDGE, self.mid.imag.min() - EDGE
+        self.w, self.h = int((np.ptp(self.mid.real) + 2 * EDGE) / G) + 1, int((np.ptp(self.mid.imag) + 2 * EDGE) / G) + 1
+        c = self._cells(self.mid)
+        z = np.full((self.h, self.w), 255, np.uint8)
+        z[c[:, 1], c[:, 0]] = 0
+        _, lab = cv2.distanceTransformWithLabels(z, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+        back = np.zeros(lab.max() + 1, np.int32)
+        back[lab[c[:, 1], c[:, 0]]] = np.arange(self.m)
+        self.near = back[lab].ravel()                                               # nearest point of the middle line for every cell
+        s, self.holes = [], []                                                       # a hop: to the same place beside another dash; dashes that were missed in the first lap are counted too
+        for a, b in zip(self.size[:-1], self.size[1:]):
+            k = max(1, int(round((b - a) / self.gap))) if b - a > 1.55 * self.gap else 1
+            s += [a + (b - a) * (j + 1) / k for j in range(k)]
+            if k > 1:
+                self.holes.append((a, b))
+        s = np.array(s)
+        self.cm = np.r_[s[-5:] - self.S, s, s[:4] + self.S]
+        self.num = np.arange(len(self.cm), dtype=float)
+        self.maps = np.zeros((3, self.h * self.w), np.uint8)
+        self.maps[0] = self._far(q, False)
+        self.maps[2] = self._far(self.mid, True)
+        dim = np.zeros((self.h, self.w), np.uint8)
+        for a, b in self.holes:                                                      # there are dashes in a hole too, but nobody knows where: neither good nor bad
+            c = self._cells(self.point(np.arange(a + 0.55 * self.gap, b - 0.55 * self.gap + 0.3, 0.5))).astype(np.int32)
+            cv2.polylines(dim, [c.reshape(-1, 1, 2)], False, 1, int(6.0 / G))
+        self.hole = (dim.ravel() > 0) & (self.maps[0] * FINE > 0.35 * self.gap)
+        self.lines(left, right)
+
+    def lines(self, left, right):
+        """The solid lines (again): distance from the middle at equal steps along the lap, nan = not seen there"""
+        g, z, dim = np.arange(self.m) / self.m, np.full((self.h, self.w), 255, np.uint8), np.zeros((self.h, self.w), np.uint8)
+        for d, sign in ((left, 1j), (right, -1j)):
+            d = np.asarray(d, float)
+            c = np.arange(len(d)) / len(d)
+            ok = np.isfinite(d)
+            if ok.sum() < 2:
+                continue
+            v = np.interp(g, np.r_[c[ok][-1] - 1, c[ok], c[ok][0] + 1], np.r_[d[ok][-1], d[ok], d[ok][0]])
+            k = ok[np.minimum((g * len(d)).round().astype(int), len(d) - 1) % len(d)]
+            k = k | (np.convolve(np.r_[k[-10:], k, k[:10]], np.ones(21), "valid") > 9)              # small holes are filled
+            P = self._cells(self.mid + sign * self.head * v)
+            for i in range(self.m):
+                a, b = P[i], P[(i + 1) % self.m]
+                if k[i]:
+                    cv2.line(z, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), 0, 1)
+            A, B = self._cells(self.mid + sign * self.head * (v - 1.5)), self._cells(self.mid + sign * self.head * (v + 5.0))
+            for i in np.nonzero(~k)[0]:
+                cv2.line(dim, (int(A[i, 0]), int(A[i, 1])), (int(B[i, 0]), int(B[i, 1])), 1, 5)
+        far = np.minimum(cv2.distanceTransform(z, cv2.DIST_L2, 5).ravel() * G / FINE, 250)
+        road = self.maps[2] * FINE                                                   # distance from the middle line
+        self.maps[1] = np.where((dim.ravel() > 0) & (far * FINE > 1.0) | (road > 5.2) & (far * FINE > 3.0), OUTSIDE, far)       # a line may be there, nobody has looked; on the road itself there is none
+        on = (far * FINE < 1.0) & (road > 3.5)
+        d = self.maps[0]
+        d[self.hole & (d < HOLE)] = HOLE
+        d[(road > 5.0) & (d * FINE > 2.0)] = OUTSIDE
+        d[on & (d * FINE > 1.5)] = ONLINE
+        self.maps[2][on] = ONLINE
+
+    def add(self, z):
+        """A dash that was missed in the first lap, seen now"""
+        a, b, k = int((z.real - self.x0) / G + 0.5), int((z.imag - self.y0) / G + 0.5), int(0.55 * self.gap / G)
+        a0, a1, b0, b1 = max(a - k, 0), min(a + k + 1, self.w), max(b - k, 0), min(b + k + 1, self.h)
+        m = self.maps[0].reshape(self.h, self.w)[b0:b1, a0:a1]
+        d = np.hypot(np.arange(b0, b1)[:, None] - b, np.arange(a0, a1)[None] - a) * G
+        m[:] = np.where(d < 0.55 * self.gap, np.minimum(m, np.minimum(d / FINE, 250).astype(np.uint8)), m)
+
+    def _cells(self, z):
+        return np.stack([np.clip(np.round((z.real - self.x0) / G), 0, self.w - 1), np.clip(np.round((z.imag - self.y0) / G), 0, self.h - 1)], 1).astype(int)
+
+    def _far(self, z, closed):
+        m, c = np.full((self.h, self.w), 255, np.uint8), self._cells(z)
+        if closed:
+            cv2.polylines(m, [c.astype(np.int32).reshape(-1, 1, 2)], True, 0, 1)
+        m[c[:, 1], c[:, 0]] = 0
+        return np.minimum(cv2.distanceTransform(m, cv2.DIST_L2, 5) * G / FINE, 250).astype(np.uint8).ravel()
+
+    def point(self, s):
+        s, p = np.asarray(s) % self.S, np.r_[self.q[-1], self.q]
+        return np.interp(s, self.size, p.real) + 1j * np.interp(s, self.size, p.imag)
+
+    def lane(self, z):
+        """place (complex) -> cm along the ring, cm left of the middle, number of the fine point"""
+        a = np.clip((z.real - self.x0) / G + 0.5, 0, self.w - 1).astype(np.int64)
+        b = np.clip((z.imag - self.y0) / G + 0.5, 0, self.h - 1).astype(np.int64)
+        i = self.near[b * self.w + a]
+        e = (z - self.mid[i]) * np.conj(self.head[i])
+        return (i * self.step + np.clip(e.real, -2.0, 2.0)) % self.S, e.imag, i
+
+    def hop(self, z, th, k):
+        """The same place beside the road, k dashes further on (k = array of whole numbers)"""
+        s, d, i = self.lane(z)
+        s2 = np.interp(np.interp(s, self.cm, self.num) + k, self.num, self.cm) % self.S
+        j = (np.round(s2 / self.step).astype(int)) % self.m
+        t = self.head[j] / self.head[i]
+        return self.point(s2) + 1j * self.head[j] * d, th + np.angle(t)
+
+
+def spread(r):
+    """how exactly a point on the floor r cm away is seen (cm), about"""
+    return 0.32 + 0.010 * r + 0.0011 * r * r
+
+
+LUT = {}
+
+
+def table():
+    if not LUT:
+        d = np.arange(256) * FINE
+        r = np.r_[3.0, (R_AT[:-1] + R_AT[1:]) / 2, 39.0]
+        o = OUTLIER[:, None]
+        T = np.log((1 - o) * np.exp(-0.5 * (d[None] / spread(r)[:, None]) ** 2) + o)
+        for i, q in LITTLE.items():
+            T[:, i] = q * np.log(OUTLIER)
+        T = np.stack([T, T, T])                                                      # dash, line, middle line: [kind][distance class][cm]
+        LUT["fit"] = T.astype(np.float32)
+        v, u = np.mgrid[0:360, 0:640]
+        LUT["floor"] = [q.astype(np.float32) for q in ln.floor(u, v)]
+    return LUT["fit"], LUT["floor"]
+
+
+class Place:
+    def __init__(self, ring, start=None, t=None, cmd=None, seed=1, n=None, hop=None):
+        self.ring, self.n, self.rate, self.t, self.r = ring, n or N, hop or HOP, t, np.random.default_rng(seed)
+        self.fit, (self.FX, self.FY) = table()
+        self.cmd = deque([(-1e9, 0x80, 0x80)], 400) if cmd is None else cmd          # the queue of lane.car may be shared
+        self.X = np.array([0, 0, 0, 0, 0, 1, 1, 0], float)
+        self.C = np.diag([1e-5, 0.08 ** 2, 0.08 ** 2, 0.002 ** 2])                   # bend now, strengths, trim: the same for all guesses, one small Kalman filter
+        self.power, self.roll, self.delay = 1.0, 0.0, ln.DELAY
+        self.at, self.off, self.sure, self.lost, self.quality, self.share, self.wide, self.way = 0.0, 0.0, 0.0, start is None, 0.7, 0.0, 9.0, 0.0
+        self.bad, self.good, self.new, self.added, self.front, self.back, self.gone = 0.0, 0.0, [], 0, 0.0, 0.0, 0.0
+        r = self.r
+        if start is None:
+            self.z, self.th, self.v = self._anywhere(N_ALL)
+            self.found = False
+        else:
+            x, y, th, v, a, b, c, sure = start
+            self.X[:] = x, y, th, v, 0.0, a, b, c
+            k = self.n + N_HOP
+            self.z = x + 1j * y + np.exp(1j * th) * r.normal(0, sure, k) + 1j * np.exp(1j * th) * r.normal(0, 0.5, k)
+            self.th, self.v = th + r.normal(0, 0.05, k), np.maximum(v + r.normal(0, 3.0, k), 0.0)
+            self.found = True
+            s, d, _ = ring.lane(np.array([x + 1j * y]))
+            self.at, self.off = float(s[0]), float(d[0])
+        self.W, self.nod = np.zeros(len(self.z)), r.normal(0, NOD, len(self.z))
+
+    def _anywhere(self, k, v=None):
+        r, R = self.r, self.ring
+        i = ((np.arange(k) + r.random(k)) * R.m / k).astype(int) % R.m
+        z = R.mid[i] + 1j * R.head[i] * r.uniform(-4.5, 4.5, k)
+        return z, np.angle(R.head[i]) + r.normal(0, 0.25, k), r.uniform(0, 60, k) if v is None else np.maximum(r.normal(v, 6.0, k), 0)
+
+    def command(self, t, steer, gas):
+        self.cmd.append((t, steer, gas))
+
+    def _plan(self, a, b):
+        """The bend (1/cm) and throttle that work between a and b, in pieces of about 20 ms"""
+        k = max(1, int(math.ceil((b - a) / 0.02 - 1e-6)))
+        dt, out, j = (b - a) / k, [], len(self.cmd) - 1
+        for q in range(k - 1, -1, -1):
+            t = a + (q + 0.5) * dt - self.delay
+            while j > 0 and self.cmd[j][0] > t:
+                j -= 1
+            out.append((dt, float(np.interp((self.cmd[j][1] - 64) / 1.28, ln.WHEEL, ln.BEND)), self.cmd[j][2]))
+        return out[::-1]
+
+    def _goal(self, bend, gas):
+        full = min(abs(bend) / (0.0555 if bend > 0 else 0.0715), 1.2)
+        return 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, ln.GAS, ln.SPEED)) * max(1 - (1 - float(np.interp(gas, ln.KEEP_GAS, ln.KEEP_V))) * full * full, 0.12)
+
+    def move(self, t, turn):
+        dt, X, r, k = t - self.t, self.X, self.r, len(self.z)
+        way, bent, way0 = np.zeros(k), 0.0, 0.0
+        v0 = X[3]
+        for d, bend, gas in self._plan(self.t, t):
+            a = min(d / ln.LAG, 1.0)
+            g = 1 if bend > 0 else 2
+            F = np.eye(4)
+            F[0, 0], F[0, g], F[0, 3] = 1 - a, a * bend, a
+            X[4] += (bend * X[4 + g] + X[7] - X[4]) * a
+            self.C = F @ self.C @ F.T + np.diag([0.01, 0.025, 0.025, 0.002]) ** 2 * d
+            goal = self._goal(bend, gas)
+            way += self.v * d
+            way0 += v0 * d
+            bent += X[4] * v0 * d
+            slow = ln.DOWN_S if gas > 0x88 else ln.FREE_S
+            e = np.exp(-d / np.where(self.v < goal, ln.UP_S, slow))
+            self.v = goal + (self.v - goal) * e
+            v0 = goal + (v0 - goal) * math.exp(-d / (ln.UP_S if goal > v0 else slow))
+        q = math.sqrt(min(dt, 0.5))
+        still = 0.15 if X[3] < 2.0 else 1.0
+        if turn is None:
+            da = X[4] * way + r.normal(0, 0.12 * q * still + 0.12 * abs(bent), k)
+        else:
+            da = turn + r.normal(0, 0.012 + 0.07 * abs(turn), k) * (0.3 + 0.7 * still)
+        self.z = self.z + way * np.exp(1j * (self.th + 0.5 * da)) + (r.normal(0, 0.6 * q * still, k) + 1j * r.normal(0, 0.6 * q * still, k))
+        self.th = self.th + da
+        self.v = np.clip(self.v + r.normal(0, (V_NOISE + V_CHANGE * abs(goal - v0)) * q, k), 0.0, 90.0)
+        e = math.exp(-dt / NOD_S)
+        self.nod = self.nod * e + r.normal(0, NOD * math.sqrt(1 - e * e), k)
+        self.t, self.gone, self.v_old = t, way0, v0
+        if turn is not None and way0 > 0.25:                                         # what the walls say about the bend now: strengths of the steering and trim
+            s = (ln.TURN_ERR[0] + ln.TURN_ERR[1] * abs(turn)) / way0 + 0.004
+            H = self.C[0] / (self.C[0, 0] + s * s)
+            X[4:8] += H * (turn / way0 - X[4])
+            self.C = self.C - np.outer(H, self.C[0])
+            X[5:7], X[7] = np.clip(X[5:7], 0.6, 1.5), min(max(X[7], -0.012), 0.012)
+
+    def points(self, dashes, lines):
+        """what is seen: cm ahead of the camera, cm left, class of distance, kind, weight, how much further it is (share) if the car nods by 1 rad"""
+        out, H = [], ln.LENS[6]
+        D = np.asarray(dashes, float).reshape(-1, 5) if len(dashes) else np.zeros((0, 5))
+        cut = D[:, 4] >= 1.0
+        for kind, P, most, p in ((0, D[~cut], 14, POWER_D), (2, D[cut], 4, POWER_D / 2), (1, np.asarray(lines, float).reshape(-1, 2) if len(lines) else D[:0], 24, POWER_L)):
+            if not len(P):
+                continue
+            u, v = np.clip(P[:, 0] + 0.5, 0, 639).astype(int), np.clip(P[:, 1] + 0.5, 0, 359).astype(int)
+            x, y = self.FX[v, u], self.FY[v, u]
+            r = np.hypot(x, y)
+            ok = np.nonzero(r < 38.0)[0]
+            ok = ok[np.argsort(r[ok])]
+            if len(ok) > most:
+                ok = ok[:most] if kind == 0 else ok[np.linspace(0, len(ok) - 1, most).astype(int)]
+            r, x, y = r[ok], x[ok], y[ok]
+            out.append(np.stack([x, y, np.searchsorted(R_AT, r), np.full(len(ok), kind), np.full(len(ok), p), x / H * (1 + H * H / (r * r))], 1))
+        Q = np.concatenate(out) if out else np.zeros((0, 6))
+        if len(Q) and Q[:, 4].sum() > FULL:
+            Q[:, 4] *= FULL / Q[:, 4].sum()
+        return Q
+
+    def score(self, z, th, Q, nod=None):
+        """log of how well the seen points lie on the ring: [guess][point]"""
+        R, h = self.ring, np.exp(1j * th)
+        c = (z + ln.AHEAD * h - (R.x0 + 1j * R.y0)) / G + (0.5 + 0.5j)
+        h = h / G
+        X, Y = Q[:, 0].astype(np.float32), Q[:, 1].astype(np.float32)
+        hx, hy = h.real.astype(np.float32)[:, None], h.imag.astype(np.float32)[:, None]
+        a, b = hx * X - hy * Y, hy * X + hx * Y
+        if nod is not None:
+            f = 1 + np.asarray(nod, np.float32)[:, None] * Q[:, 5].astype(np.float32)
+            a, b = a * f, b * f
+        a, b = (a + c.real.astype(np.float32)[:, None]).astype(np.int32), (b + c.imag.astype(np.float32)[:, None]).astype(np.int32)
+        np.clip(a, 0, R.w - 1, a)
+        np.clip(b, 0, R.h - 1, b)
+        k = Q[:, 3].astype(np.int32)
+        b = b * R.w + a + k * (R.w * R.h)
+        d = R.maps.ravel().take(b)
+        return self.fit.ravel().take(d + ((k * self.fit.shape[1] + Q[:, 2].astype(np.int32)) * 256))
+
+    def see(self, t, dashes, lines=(), turn=None):
+        Q = self.points(dashes, lines)
+        dt = 0.0 if self.t is None else t - self.t
+        self.t = t if self.t is None else self.t
+        self.gone = 0.0
+        if dt > 0:
+            self.move(t, turn)
+        if len(Q) >= 3:
+            fresh = 0.15 + 0.85 * min(1.0, self.gone / 0.4)                          # a standing car shows the same picture again: little news
+            fit = self.score(self.z, self.th, Q, self.nod) @ (Q[:, 4] * fresh).astype(np.float32)
+        else:
+            fit = np.zeros(len(self.z))
+        s, d, i = self.ring.lane(self.z)
+        if self.found:                                                               # inside a group of guesses the picture counts fully, between the groups less
+            R = self.ring
+            u, u0 = np.interp(s, R.cm, R.num), float(np.interp((self.at + self.gone) % R.S, R.cm, R.num))
+            g = np.round(u - u0).astype(int)
+            g -= g.min()
+            a = np.exp(self.W - self.W.max())
+            f = fit - fit.max()
+            both, alone = np.bincount(g, a * np.exp(f)), np.bincount(g, a)
+            L = np.log(np.maximum(both, 1e-30) / np.maximum(alone, 1e-30))
+            L -= L[alone > 1e-4 * alone.max()].max()
+            fit = f + (np.minimum(BETA * L, L + (1 - BETA) * KNEE) - L)[g]
+        self.W = self.W + fit
+        a = ln.wrap(self.th - np.angle(self.ring.head[i]))
+        self.W -= 0.3 * np.maximum(np.abs(d) - 7.0, 0.0) + 1.0 * np.maximum(np.abs(a) - 0.9, 0.0)
+        self.W -= self.W.max()
+        w = np.exp(self.W)
+        w /= w.sum()
+        self._answer(dt, w, s, d, Q)
+        if self.ring.holes and self.sure > 0.9 and self.wide < 1.0:
+            self._fill(Q)
+        self._next(w)
+        return self
+
+    def _fill(self, Q):
+        """Dashes seen in a hole of the ring: at the same place in four pictures, then the ring gets them"""
+        R, X = self.ring, self.X
+        q = Q[(Q[:, 3] == 0) & (Q[:, 2] < 4)]
+        z = X[0] + 1j * X[1] + np.exp(1j * X[2]) * (ln.AHEAD + (q[:, 0] + 1j * q[:, 1]) * (1 + self.nods * q[:, 5]))
+        c = R._cells(z)
+        for p in z[R.maps[0][c[:, 1] * R.w + c[:, 0]] == HOLE]:
+            j = min(range(len(self.new)), key=lambda i: abs(self.new[i][0] - p), default=None)
+            if j is None or abs(self.new[j][0] - p) > 0.35 * R.gap:
+                self.new.append([p, 1])
+            else:
+                n = self.new[j][1] + 1
+                self.new[j] = [self.new[j][0] + (p - self.new[j][0]) / n, n]
+                if n == 4:
+                    R.add(self.new[j][0])
+                    self.added += 1
+
+    def _answer(self, dt, w, s, d, Q):
+        """The strongest group of guesses (all within half a dash distance along the road), never the mean of two"""
+        R = self.ring
+        b = max(int(R.S / (R.gap / 5)), 40)
+        h = np.bincount(np.minimum((s / R.S * b).astype(int), b - 1), w, b)
+        h = sum(np.roll(h, q) for q in (-2, -1, 0, 1, 2))
+        j = int(h.argmax())
+        if self.found:                                                               # two groups equally good: stay with the one it had
+            o = int(((self.at + self.gone) % R.S) / R.S * b)
+            o = (o + np.arange(-2, 3)) % b
+            o = int(o[h[o].argmax()])
+            j = o if h[j] < 1.4 * h[o] else j
+        c = (j + 0.5) / b * R.S
+        e = ln.wrap((s - c) * (2 * math.pi / R.S)) * (R.S / (2 * math.pi))
+        k = np.abs(e) < 0.55 * R.gap
+        share = float(w[k].sum())
+        n = np.round(e / R.gap).astype(int)                                          # the other groups near by
+        o = [int(i) for i in range(-4, 5) if i and w[n == i].sum() > 0.08]
+        self.front, self.back = max(o + [0]) * R.gap, -min(o + [0]) * R.gap
+        q = w[k] / max(share, 1e-12)
+        z, th0 = complex(q @ self.z[k]), float(self.th[k][0])
+        th = th0 + float(q @ ln.wrap(self.th[k] - th0))
+        v, self.nods = float(q @ self.v[k]), float(q @ self.nod[k])
+        X = self.X
+        th = X[2] + ln.wrap(th - X[2])
+        X[:4] = z.real, z.imag, th, v
+        at, off, _ = R.lane(np.array([z]))
+        self.at, self.off, self.share = float(at[0]), float(off[0]), share
+        self.wide = math.sqrt(float(q @ np.abs(self.z[k] - z) ** 2))
+        if dt > 0:
+            self.way += self.gone
+            gas = self._plan(self.t - 0.02, self.t)[0][2]
+            self.roll = self.roll + dt if gas > 0x88 else 0.0
+            if self.roll > 0.8 and v > 6.0:
+                self.power = min(1.6, max(0.6, self.power * (1 + 0.12 * max(-3.0, min(3.0, v - self.v_old)) / max(v, 12.0))))
+        near = Q[:, 2] < 5 if len(Q) else np.zeros(0, bool)
+        self.near = bool(near.sum() >= 4)
+        if self.near:
+            f = float((self.score(np.array([z]), np.array([th]), Q, [self.nods])[0][near] > -1.36).mean())
+            self.quality += (f - self.quality) * min(1.0, dt / 0.2)
+        self.sure = share * min(1.0, max(self.quality - 0.25, 0.0) / 0.4) * min(1.0, 2.5 / max(self.wide, 1e-3))
+        if not self.found:
+            self.good = self.good + dt if share > 0.9 and self.quality > 0.6 else 0.0
+            self.found = self.good > 0.2
+            self.lost = not self.found
+        else:
+            self.bad = min(self.bad + dt, 0.6) if self.quality < 0.42 else max(self.bad - 2 * dt, 0.0)
+            self.lost = self.bad > 0.3 if not self.lost else self.bad > 0.05
+
+    def _next(self, w):
+        """Copy the good guesses, drop the bad ones; some copies hop to the neighbour dashes with a small weight"""
+        n = self.n if self.found else max(self.n, 1500)
+        k = n + N_HOP
+        c = np.cumsum(w)
+        i = np.minimum(np.searchsorted(c, (np.arange(n) + self.r.random()) / n * c[-1]), len(w) - 1)
+        j = np.minimum(np.searchsorted(c, (np.arange(N_HOP) + self.r.random()) / N_HOP * c[-1]), len(w) - 1)
+        z, th = self.ring.hop(self.z[j], self.th[j], self.r.permutation(np.resize([-1, 1, -1, 1, -2, 2, -1, 1, -3, 3], N_HOP)))
+        self.z, self.th, self.v, self.nod = np.r_[self.z[i], z], np.r_[self.th[i], th], np.r_[self.v[i], self.v[j]], np.r_[self.nod[i], self.nod[j]]
+        self.W = np.r_[np.zeros(n), np.full(N_HOP, math.log(self.rate * n / N_HOP))]
