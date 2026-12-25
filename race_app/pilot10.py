@@ -40,7 +40,7 @@ class Cam:
 
 
 DEFAULTS = {
-    # ---- every number says where it comes from: OURS = measured on our car from his recordings,
+    # ---- every number says where it comes from: OURS = measured on our car from our recordings,
     # ---- OTHER TEAM = measured by a classmate team on the same car model, GUESS = not measured ----
     "cruise_byte": 0x96,      # OURS (23:15 run, 20 Dec): 0x96 rolls at about 22.5 cm/s on a fresh battery. + / - change it
     "boost_max": 4,           # OTHER TEAM (Gashaw-ambaw): at full lock the front wheels scrub and 0x93-0x96 only crawls;
@@ -89,6 +89,14 @@ DEFAULTS = {
     "hold_by_road": True,     # line lost: keep turning the way the ROAD was bending, not the way the wheel happened to be
                               #   (driver 9 used the wheel: after steering back to the dashes it could hold the wrong way)
     "hold_bend_rad": 0.30,
+    # ---- v11 (21 Dec evening): the car sets its own throttle. REAL (21 Dec, 20:46 run): at 0x96 the car crawled 1-8 cm/s
+    # ---- (on 20 Dec the same byte gave 23 cm/s). Rule: no keys during a race. So: measure the speed from the dashes and
+    # ---- raise the cruise byte until the car really rolls; lower it if it is too fast.
+    "speed_target_cm_s": 20.0,
+    "speed_band_cm_s": 4.0,   # inside target +- band: leave the byte alone
+    "speed_step_s": 0.35,     # at most one byte step this often
+    "cruise_min": 0x96,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
+    "cruise_max": 0xA8,
 }
 
 
@@ -144,7 +152,7 @@ class Eyes:
             long_, short = max(s1, s2), min(s1, s2)
             cx_, cy_ = float(G[:, 0].mean()), float(G[:, 1].mean())
             cut = y + h >= H - 1                                                # the nearest dash may be cut by the bottom edge
-            # REAL marks (his recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
+            # REAL marks (our recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
             # Pink board: 2-4 cm long, 0.3-0.8 wide, 0.13-0.27. Floor joints and shadows are faint (0.4 and more).
             ink = float(roi[y:y + h, x:x + w][sub > 0].mean()) / max(float(closed[y:y + h, x:x + w][sub > 0].mean()), 1.0)
             ok = ((0.55 if not cut else 0.4) <= long_ <= 4.8 and 0.28 <= short <= 1.9 and long_ <= 11.0 * short
@@ -283,6 +291,8 @@ class Pilot:
         self.eyes.out_bias = float(self.cfg["horizon_bias"]) if self.cfg["horizon_auto"] else 0.0
         self.map = None
         self.power = None
+        self.cruise_now = int(self.cfg["cruise_byte"])          # the throttle the car found it needs (kept over put-backs)
+        self.t_adapt = -1e9
         self.reset()
 
     def reset(self):
@@ -462,7 +472,15 @@ class Pilot:
             state = "LOST" if self.driving or self.t_hold is not None else "STAND"
 
         # ---- throttle ----
-        cruise = int(np.clip(c["cruise_byte"], 0x80, 0xA8))
+        if state == "GO" and abs(self.s) < 0.3 and (self.rolling or t - self.t_go > 1.0) and not self.pushing and self.v is not None and t - self.t_adapt >= c["speed_step_s"]:
+            if self.v_show < c["speed_target_cm_s"] - c["speed_band_cm_s"]:
+                self.cruise_now += 1; self.t_adapt = t
+            elif self.v_show > c["speed_target_cm_s"] + 2 * c["speed_band_cm_s"]:
+                self.cruise_now -= 3; self.t_adapt = t                  # much too fast: come down quickly
+            elif self.v_show > c["speed_target_cm_s"] + c["speed_band_cm_s"]:
+                self.cruise_now -= 1; self.t_adapt = t
+            self.cruise_now = int(np.clip(self.cruise_now, c["cruise_min"], c["cruise_max"]))
+        cruise = int(np.clip(self.cruise_now, 0x80, 0xA8))
         if state in ("GO", "HOLD"):
             if not self.driving:                                   # throttle goes on from a stop: push
                 self.driving, self.rolling = True, False
@@ -506,6 +524,6 @@ class Pilot:
         self.info = dict(state=shown, mode=state, u=self.s, v=self.v_show, v_now=self.v, nudge=0, pushes=self.pushes, pushing=self.pushing,
                          standing=self.stand_t, yaw=0.0, free=(chain[-1][0] if chain else 0.0),
                          n_solid=0, n_dash=self.eyes.n_marks, n_row=len(chain), specks=self.eyes.n_other,
-                         r_left=0.0, r_right=0.0, plan=plan, target=target, no_power=False, rolling=self.rolling,
+                         r_left=0.0, r_right=0.0, plan=plan, target=target, no_power=False, rolling=self.rolling, cruise=self.cruise_now,
                          horizon=self.eyes.out_horizon, horizon_read=self.hz_read)
         return wheel, thr, self.info
