@@ -16,7 +16,7 @@ The old commits and tags were not changed. These are the corrections:
 | `race-app-18` "saved on 24 Dec 18:20" | That is only when the copy was unpacked again. Version 18 was made on 22 Dec at 00:12 and drove on 22 Dec at 00:22 |
 | `line-car-1` "saved on 24 Dec 21:49" | Line Car already drove on 24 Dec at 20:22 and 20:36. The copy in git is a later one, with other numbers in the steering table |
 | `car-test` comes after `line-car-1` | Car Test is older. Its first package is from 24 Dec, 19:42 |
-| README: every saved version is there | Five were missing: 7.1, 9, 10, 12 and 19. They have tags now, see part 2 |
+| README: every saved version is there | Five were missing: 7.1, 9, 10, 12 and 19. See the end of part 2 |
 | `AI_USAGE.md` begins on 24 Dec | The AI was used from 16 Dec on: simulator, all versions of Race App, analysis of the recordings, research |
 
 We compared the packages that were sent for versions 7, 8, 10.1, 10.2, 11, 13-18 and 21 with their tags: the Python code is the same, except for a first name that was replaced.
@@ -50,7 +50,12 @@ We compared the packages that were sent for versions 7, 8, 10.1, 10.2, 11, 13-18
 | Line Car 2, 3 and Race Car 1-5 | 25 Dec | See the README and `AI_USAGE.md` | See the table in the README |
 | After Race Car 5 | 25 Dec | Changes on the laptop, not in git yet | About 9.6 laps on the easiest board, as reported by us. The recording was not checked for this page |
 
-New tags for the missing versions: `race-app-7.1`, `race-app-9`, `race-app-10`, `race-app-12`, `race-app-19`. Each one stands beside the main line, on top of the version before it, so nothing old had to move. Installer files were left out and a first name was replaced, as in the other versions.
+The five missing versions are ready as commits with the tags `race-app-7.1`, `race-app-9`, `race-app-10`, `race-app-12` and `race-app-19`. Each stands beside the main line, on top of the version before it, so nothing old moves. Installer files were left out and a first name was replaced, as in the other versions. The other chat could not push tags, so they are in the file `race-app-missing-versions.bundle`, which is not in git. With that file in the project folder:
+
+```
+git fetch race-app-missing-versions.bundle "refs/tags/*:refs/tags/*"
+git push origin race-app-7.1 race-app-9 race-app-10 race-app-12 race-app-19
+```
 
 ## 3. What we decided, and why
 
