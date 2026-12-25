@@ -1,0 +1,127 @@
+"""The car as a small program: it steers, speeds up and answers as late as the real one did in seven drives that were measured (25 Dec 2026).
+
+    state = new(x, y, heading)                      cm, radians, + = left; the point is the middle of the rear axle
+    state = step(state, steer_byte, gas_byte, dt)   what is true dt seconds after this command
+
+A state is a dict: x, y, th = place and direction, v = speed (cm/s, less than 0 = backwards), k = the bend that its wheels ask for now
+(1/cm, + = left), t = time (s), line = the commands that are still on their way. The dead times contain the delay of the video: so the
+place in a state is what the newest picture shows. On a straight the car is quick, in its tightest bends only about half of the speed is
+left. The real car is a bit stronger or weaker from second to second, and its front wheels never come back to exactly the same place: that
+is wander and play, the only two things here that need random numbers.
+
+Never measured: the speed backwards. Here it is the same as forwards."""
+
+import math
+
+import numpy as np
+
+# =====================================================================
+# CONSTANTS (measured)
+# =====================================================================
+
+DEAD_STEER, WHEELS = 0.135, 0.02    # s: the wheels begin to move, and then how long they need
+DEAD_GAS, UP, DOWN, FREE = 0.15, 0.37, 0.23, 0.13                   # s: speeding up is slow, slowing down is quicker; FREE = throttle let go, that slows down most
+BRAKE = 0.10                        # s: throttle against the direction in which the car rolls. It brakes
+WHEEL = (-50, 0, 12, 31, 50, 67, 83, 100, 125, 149)                 # steering from 0 = left to 100 = right; -50 and 149 are the bytes 0x00 and 0xFF
+BEND = (0.0600, 0.0545, 0.0484, 0.0137, -0.0009, -0.0227, -0.0485, -0.0744, -0.0866, -0.0868)    # the bend that belongs to it (1/cm)
+GAS = (0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4)
+SPEED = (0.0, 2.0, 11.0, 16.7, 22.6, 28.9, 34.2, 40.2, 44.9, 48.6, 52.2, 59.1, 68.0, 76.0, 84.9, 96.3)       # cm/s, before the bend takes its share
+KEEP_BEND = (-0.0868, -0.0744, -0.0485, -0.0227, 0.0, 0.0137, 0.0480, 0.0545, 0.0600)
+KEEP = (0.47, 0.62, 0.71, 0.82, 0.94, 0.85, 0.75, 0.70, 0.54)       # share of the speed that is left in each of these bends
+KEEP_LEAST = 0.12                   # and at least this much is left
+STALL = 0x8A                        # a standing car does not start below this
+GRIP = 400.0                        # what the tyres hold sideways (cm/s2): faster than that the car drives a wider bend
+WANDER_S = 0.5                      # so long the car stays a bit stronger or weaker (s)
+TIGHT = 0.07                        # in a bend like this (1/cm) and in tighter ones the strength changes twice as much as on a straight: the tyres rub
+
+# =====================================================================
+# PUBLIC
+# =====================================================================
+
+
+def new(x: float = 0.0, y: float = 0.0, th: float = 0.0, v: float = 0.0, power: float = 1.0, bend: float = 1.0,
+        dead: float = DEAD_STEER, wheels: float = WHEELS, grip: float = GRIP, dead_gas: float = DEAD_GAS, down: float = DOWN,
+        wander: float = 0.0, play: float = 0.0, rng: np.random.Generator | None = None, rub: float = 1.0) -> dict:
+    """Returns the state of a car that was just put down.
+
+    power: battery and floor, between 0.84 and 1.02 in the drives that were measured. bend: how strongly it turns against the table BEND.
+    dead, wheels, grip, dead_gas, down: this car's own DEAD_STEER, WHEELS, GRIP, DEAD_GAS and DOWN.
+    rub: how much of the speed that KEEP takes away in a bend this car really loses (1 = just as much).
+    wander: share by which it is stronger or weaker from second to second. play: how much the bend is off after every new steering command (1/cm).
+    rng: the random numbers for wander and play. Without them the car does the same every time.
+    """
+    return dict(x=x, y=y, th=th, v=v, k=0.0, t=0.0, power=power, bend=bend, dead=dead, wheels=wheels, grip=grip, dead_gas=dead_gas, down=down,
+                wander=wander, play=play, rng=rng, rub=rub, more=0.0, trim=0.0, last=0x80, line=[(-9.0, 0x80, 0x80)])
+
+
+def step(state: dict, steer_byte: int, gas_byte: int, dt: float) -> dict:
+    """Returns the state dt seconds later, when this command is sent now."""
+    s, line = dict(state), state["line"]
+    s["line"] = [q for i, q in enumerate(line) if i + 1 >= len(line) or line[i + 1][0] > s["t"] - 0.4] + [(s["t"], steer_byte, gas_byte)]
+    n = max(1, int(round(dt / 0.01)))
+    h = dt / n
+    for _ in range(n):
+        t = s["t"]
+        steer = arrived(s["line"], t - s["dead"], 1)
+        gas = arrived(s["line"], t - s["dead_gas"], 2)
+        moods(s, steer, h)
+        wheel = interp((steer - 64) / 1.28, WHEEL, BEND)
+        s["k"] += (wheel * s["bend"] + s["trim"] - s["k"]) * min(h / s["wheels"], 1.0)
+        most = s["grip"] / max(abs(s["v"]), 5.0) ** 2               # the tightest bend that the tyres hold at this speed
+        bend = max(-most, min(most, s["k"]))
+        top = top_speed(gas, wheel, s["rub"]) * s["power"] * max(1 + s["wander"] * s["more"] * (1 + min(abs(wheel) / TIGHT, 1.0) ** 2), 0.3)
+        s["v"] = next_speed(s, gas, top, h)
+        s["th"] += bend * s["v"] * h
+        s["x"] += math.cos(s["th"]) * s["v"] * h
+        s["y"] += math.sin(s["th"]) * s["v"] * h
+        s["t"] = t + h
+    return s
+
+
+def top_speed(gas: int, bend: float, rub: float = 1.0) -> float:
+    """Returns the speed that the car reaches in the end with this throttle while its wheels stand for this bend of the table (cm/s, less than 0 = backwards). rub: see new."""
+    strength = max(gas, 0x100 - gas)                                # 0x80 is the middle: 0x5C backwards is as strong as 0xA4 forwards
+    if strength <= GAS[0]:
+        return 0.0
+    speed = interp(strength, GAS, SPEED) * max(1 - (1 - interp(bend, KEEP_BEND, KEEP)) * rub, KEEP_LEAST)
+    return speed if gas > 0x80 else -speed
+
+
+# =====================================================================
+# HELPERS
+# =====================================================================
+
+
+def next_speed(s: dict, gas: int, top: float, h: float) -> float:
+    """Returns the speed h seconds later, when the throttle would bring the car to the speed `top` in the end."""
+    v = s["v"]
+    if abs(v) < 1.0 and max(gas, 0x100 - gas) < STALL:              # it stands, and this is too weak to start
+        top = 0.0
+    if v * top < 0:                                                 # the throttle works against the direction in which it rolls: first it must stand
+        return v - v * h / BRAKE if abs(v) > 2.0 else 0.0
+    slow = UP if abs(top) > abs(v) else s["down"] if abs(gas - 0x80) > 8 else FREE
+    return v + (top - v) * h / slow
+
+
+def moods(s: dict, steer: int, h: float) -> None:
+    """What the car does differently every time, h seconds on: "more" = how much stronger than usual it is now, "trim" = how much its wheels are off."""
+    if s["rng"] is None:
+        return
+    s["more"] += -s["more"] * h / WANDER_S + math.sqrt(2 * h / WANDER_S) * float(s["rng"].normal())
+    if abs(steer - s["last"]) >= 4:
+        s["trim"], s["last"] = float(s["rng"].normal(0, 1)) * s["play"], steer
+
+
+def arrived(line: list[tuple], sent: float, which: int) -> int:
+    """Returns the steering byte (which = 1) or the throttle byte (2) that works now: that of the last command sent before the moment `sent`."""
+    return next((q[which] for q in reversed(line) if q[0] <= sent + 1e-9), 0x80)
+
+
+def interp(q: float, X: tuple, Y: tuple) -> float:
+    """Reads a value between two entries of a table. Outside of it the first or the last value counts."""
+    if q <= X[0]:
+        return Y[0]
+    for a, b, c, d in zip(X, X[1:], Y, Y[1:]):
+        if q <= b:
+            return c + (d - c) * (q - a) / (b - a)
+    return Y[-1]
