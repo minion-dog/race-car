@@ -1,5 +1,5 @@
-"""Race Car 4: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
-1-5 = speed, G = go, SPACE = stop, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
+"""Race Car 5: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
+G = go, SPACE = stop, A = automatic speed (one gear faster after every clean lap), 1-6 = fixed speed, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
 import csv
@@ -32,14 +32,14 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1" 
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 4", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 5", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 HERE = Path(__file__).resolve().parent
 GREEN, RED, WHITE, YELLOW, BLUE = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255), (255, 190, 40)
 WIDE, HIGH, BAR, ZOOM = 1440, 720, 108, 1.7           # the window: black bar with all the text, under it the whole camera picture, beside that the map
 WORDS = {"LEARN": ("learning the road", GREEN), "FIND": ("knows the road, looks where it is", GREEN), "RACE": ("fastest path", GREEN),
-         "HOLD": ("line gone, driving from memory", YELLOW), "NO LINE": ("I do not see the line", RED)}
-KEYS = "1-5 = speed   G = go   SPACE = stop   N = another board   T = turning test (1 x 1 m free)   Q = quit"
+         "HOLD": ("line gone, driving from memory", YELLOW), "BACK": ("turn too tight, backing up", YELLOW), "NO LINE": ("I do not see the line", RED)}
+KEYS = "G = go   SPACE = stop   A = automatic speed   1-6 = fixed speed   N = another board   T = turning test   Q = quit"
 INFO = ("v", "along", "beside", "angle", "quality", "goal", "lost", "laps", "gear", "map_dashes", "state", "gain_left", "gain_right", "power", "sure", "plan_s")      # from the driver, one column each
 
 
@@ -236,7 +236,7 @@ def drive(orders, out, ring_name, source, is_file, car):
     ring = shared_memory.SharedMemory(name=ring_name)
     shots = np.ndarray((RING, 360, 640, 3), np.uint8, ring.buf)
     camera, sock = Camera(source, is_file), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    brain, lock, todo, log = RaceDriver(gear=3), threading.Lock(), queue.SimpleQueue(), deque()
+    brain, lock, todo, log = RaceDriver(auto=True), threading.Lock(), queue.SimpleQueue(), deque()
     go, driving, last, t_look, n_look, t_send, errors, cmd, error = False, False, 0, 0.0, 0, 0.0, 0, (0x80, 0x80, "STOP"), None
 
     def send(steer, gas):
@@ -314,7 +314,9 @@ def drive(orders, out, ring_name, source, is_file, car):
     def obey(o):
         nonlocal go, driving, error
         if o[0] == "gear":
-            brain.set_gear(o[1])
+            brain.automatic(not o[1])                          # 0 = it finds the fastest one by itself
+            if o[1]:
+                brain.set_gear(o[1])
         elif o[0] == "new":
             brain.forget()
         elif o[0] == "go":
@@ -493,7 +495,7 @@ def main():
     doctor = Doctor(seen)
     black, leave = np.zeros((360, 640, 3), np.uint8), threading.Event()
     keep = when_black_window_closes(lambda: (leave.set(), time.sleep(4.8)))  # noqa: F841
-    rec, start, race, note, lap_t, laps, laps0, problem, closing, done, gear, t_dashes, known = None, None, None, "", [], 0.0, 0.0, None, None, False, 3, -9.0, False
+    rec, start, race, note, lap_t, laps, laps0, problem, closing, done, gear, t_dashes, known = None, None, None, "", [], 0.0, 0.0, None, None, False, 0, -9.0, False      # gear 0 = automatic
     clock = lambda now: RACE_S - (now - race) if race else WARM_S - (now - start)                                         # seconds left of the race, or of the warm-up
     cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
     while True:
@@ -514,18 +516,21 @@ def main():
         if start is None:                                                             # the numbers: the same keys on a Hebrew keyboard
             test = key in (ord("t"), ord("T"), 0xE0, 0xD0)
             if (test or key in (ord("g"), ord("G"), 13, 0xF2, 0xE2)) and seen.img is not None:
-                rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "gear %d: %s" % (gear, GEARS[gear - 1]), laptop()[0]))
+                rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "gear %d: %s" % (gear, GEARS[gear - 1]) if gear else "automatic gear", laptop()[0]))
                 orders.send(("go", test))
                 rec.t0, start, race, note, lap_t, laps, laps0, problem, closing, done = now, now, None, "", [], 0.0, 0.0, None, None, False
             elif ord("1") <= key < ord("1") + len(GEARS):
                 gear = key - ord("0")
                 orders.send(("gear", gear))
+            elif key in (ord("a"), ord("A"), 0xF9, 0xE9):
+                gear = 0
+                orders.send(("gear", 0))
             elif key in (ord("n"), ord("N"), 0xEE, 0xDE):                             # the lecturer puts down another board
                 orders.send(("new",))
                 note = "The old road is forgotten"
             elif key == ord(" "):                                                     # stop always works
                 orders.send(("stop",))
-        shown, speed = None, ("SPEED %d: %s" % (gear, GEARS[gear - 1]["name"]), YELLOW)
+        shown, speed = None, ("SPEED %d: %s" % (gear, GEARS[gear - 1]["name"]) if gear else "SPEED automatic: faster after every clean lap", YELLOW)
         for _ in range(40):
             try:
                 q = notes.get_nowait()
@@ -565,6 +570,8 @@ def main():
                 last_lap = "   last lap %.1f s   best %.1f s" % (lap_t[-1] - lap_t[-2], min(b - a for a, b in zip(lap_t, lap_t[1:]))) if len(lap_t) > 1 else ""
                 done = word == "TEST DONE"
                 what, color = WORDS.get(word, (word, YELLOW))
+                if not gear and info.get("gear"):
+                    speed = "SPEED %d of %d, automatic" % (info["gear"], len(GEARS)), YELLOW
                 shown = draw(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
                              (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),

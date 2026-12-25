@@ -17,15 +17,19 @@ import numpy as np
 
 # this car: steering table (1/cm, + = left), time from command to effect; the lens and where it sits on the car
 WHEEL = np.array([-50, 0, 12, 31, 50, 67, 83, 100, 149], float)                    # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
-BEND = np.array([0.0640, 0.0555, 0.0410, 0.0155, -0.0026, -0.0222, -0.0468, -0.0715, -0.0810])        # measured on seven real drives, the same from 15 to 37 cm/s
-STRENGTH = 1.05, 1.10                                                               # the car turns a bit more sharply than the table, left and right (measured on 25 Dec); it goes on learning this while it drives
+BEND = np.array([0.0600, 0.0545, 0.0480, 0.0137, -0.0009, -0.0227, -0.0485, -0.0744, -0.0868])        # measured on seven real drives with the speed read from the floor, the same from 10 to 60 cm/s
+STRENGTH = 1.03, 1.03                                                               # from drive to drive the car turns up to 10 % more sharply than the table, left and right; it goes on learning this while it drives
 DELAY, LAG = 0.13, 0.04
-GAS_LATER, UP_S, DOWN_S, FREE_S = 0.05, 0.45, 0.22, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower (s)
-GAS, SPEED = np.array([0x88, 0x89, 0x8F, 0x92, 0x95, 0x98, 0x9C, 0xA4, 0xB4], float), np.array([0, 2.0, 15.5, 21.0, 25.0, 31.0, 44.0, 56.0, 76.0])       # cm/s, straight ahead: measured on the real drives of 25 Dec, 05:50
-KEEP_GAS, KEEP_V = np.array([0x8F, 0x92, 0x95, 0x98], float), np.array([0.45, 0.70, 0.85, 0.90])     # share of the speed that is left at full steering: with little throttle a tight bend nearly stops the car
+BRAKE_S = 0.10                                                                      # throttle against the way it rolls: it brakes (s; not measured yet, nobody ever drove this car backwards in a film)
+GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.23, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower (s)
+GAS = np.array([0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4], float)
+SPEED = np.array([0, 2.0, 9.6, 14.6, 19.7, 25.2, 29.8, 35.0, 39.1, 42.3, 45.4, 51.4, 59.1, 66.1, 73.8, 83.8])                                                       # cm/s, straight ahead: measured from the floor on seven real drives of 25 Dec; from drive to drive 10 % more or less
+KEEP_BEND = np.array([-0.0868, -0.0744, -0.0485, -0.0227, 0.0, 0.0137, 0.0480, 0.0545, 0.0600])
+KEEP_V = np.array([0.50, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.57])                                                                                             # share of the speed that is left in a bend: at full steering the car loses half of it
 LENS = [290.0, 0.50, 322.0, 180.0, 0.0210, -0.0170, 3.75]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm)
 AHEAD = 3.0                                                                         # the lens is this far ahead of the rear axle (cm)
-NOISE = np.array([0.8, 0.8, 0.10, 24.0, 0.01, 0.025, 0.025, 0.002]) ** 2              # what the movement model does not know, per second
+NOISE = np.array([0.8, 0.8, 0.10, 0.0, 0.01, 0.025, 0.025, 0.002]) ** 2               # what the movement model does not know, per second
+SPEED_NOISE, FLOOR_ERR = 30.0, 0.32                                                    # what the commands do not say about the speed (cm/s per root second); how exactly the way is read from the floor (cm)
 TURN_ERR = (0.008, 0.06)                                                            # the turning read from the walls: rad a picture, and share of it
 PITCH_ERR = 0.006                                                                   # the car nods: one error for all distances in a picture (rad)
 KEEP = 0.85
@@ -79,7 +83,8 @@ class Car:
         self.reset()
 
     def reset(self):
-        self.t, self.power, self.roll = None, 1.0, 0.0                               # power = how fast the car is just now compared with the table (battery, floor)
+        self.t, self.power, self.rub, self.roll = None, 1.0, 1.0, 0.0                # power = how fast the car is just now compared with the table (battery, floor); rub = how much a bend costs, compared with the table
+        self.way, self.gone, self.unsure = 0.0, 0.0, np.diag([0.09, 100.0])          # cm read from the floor and not yet believed; cm driven in the last picture; how unsure way and speed are
         self.X = np.array([0, 0, 0, 0, 0, *STRENGTH, 0], float)
         self.P = np.diag([1e-6, 1e-6, 1e-6, 1.0, 1e-5, 0.08 ** 2, 0.08 ** 2, 0.002 ** 2])
 
@@ -99,31 +104,67 @@ class Car:
 
     def push(self, v, bend, gas, dt):
         """The speed after dt, and how much of the old one is still in it"""
-        full = min(abs(bend) / (0.0555 if bend > 0 else 0.0715), 1.2)
-        goal = 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, GAS, SPEED)) * max(1 - (1 - float(np.interp(gas, KEEP_GAS, KEEP_V))) * full * full, 0.12)
-        e = math.exp(-dt / (UP_S if goal > v else DOWN_S if gas > 0x88 else FREE_S))
+        push = gas if gas >= 0x80 else 0x100 - gas                                   # under 0x80 it drives backwards
+        goal = 0.0 if push <= 0x88 else self.power * float(np.interp(push, GAS, SPEED)) * self.left(bend) * (1 if gas >= 0x80 else -1)
+        if v * goal < 0:
+            e = math.exp(-dt / BRAKE_S) if abs(v) > 2.0 else 0.0
+            return v * e, e
+        e = math.exp(-dt / (UP_S if abs(goal) > abs(v) else DOWN_S if push > 0x88 else FREE_S))
         return goal + (v - goal) * e, e
 
-    def learn_power(self, dv):
-        """The pictures say the car is dv faster than it should be with these commands"""
-        gas = self.plan(self.t - 0.02, self.t)[0][2]
-        self.roll = self.roll + 0.034 if gas > 0x88 else 0.0
-        if self.roll > 0.8 and self.X[3] > 6.0:
-            self.power = min(1.35, max(0.7, self.power * (1 + 0.05 * max(-3.0, min(3.0, dv)) / max(self.X[3], 12.0))))
+    def left(self, bend):
+        """Share of the speed that is left in this bend (1/cm)"""
+        return max(1 - (1 - float(np.interp(bend, KEEP_BEND, KEEP_V))) * self.rub, 0.25)
 
-    def move(self, t, turn=None):
-        """On to time t. turn = how far the walls say the car turned since the last picture (rad), or None"""
+    def drive(self, v, t, way):
+        """How far the car drove since the last picture and how fast it is now: what the commands make of the speed v, put right by the way that was read from the floor (cm, or None)"""
+        went, P = 0.0, self.unsure
+        for dt, bend, gas in self.plan(self.t, t):
+            new, e = self.push(v, bend, gas, dt)
+            F = np.array([[1.0, 0.5 * dt * (1 + e)], [0.0, e]])
+            went, v = went + 0.5 * (v + new) * dt, new
+            P = F @ P @ F.T
+            P[0, 0], P[1, 1] = P[0, 0] + 0.02 * dt, P[1, 1] + SPEED_NOISE ** 2 * dt
+        if way is None:
+            self.way, P[0, 0], P[0, 1], P[1, 0] = 0.0, 0.09, 0.0, 0.0                # nothing read: from here on it counts anew
+        else:
+            off = self.way + way - went                                              # the nodding of the car moves the floor to and fro: only what adds up over some pictures counts
+            K = P[:, 0] / (P[0, 0] + FLOOR_ERR ** 2)
+            dv = float(np.clip(K[1] * off, -15.0, 15.0))
+            went, v = went + K[0] * off, v + dv
+            if v < 0 and self.cmd[-1][2] >= 0x80 and gas >= 0x80:                    # nobody told it to roll backwards
+                v = 0.0
+            P, self.way = P - np.outer(K, P[0]), off - K[0] * off
+            self.learn(dv, bend, gas, v)
+        self.unsure, self.gone = 0.5 * (P + P.T), went
+        return went, v
+
+    def learn(self, dv, bend, gas, v):
+        """The floor says the car is dv faster than it should be with these commands: on a straight the car is stronger than thought, in a bend it loses less"""
+        self.roll = self.roll + 0.034 if gas > 0x88 else 0.0
+        if self.roll > 0.8 and v > 8.0:
+            e = 0.10 * max(-3.0, min(3.0, dv)) / max(v, 15.0)
+            if abs(bend) < 0.025:
+                self.power = min(1.35, max(0.7, self.power * (1 + e)))
+            else:
+                self.rub = min(1.5, max(0.5, self.rub - 1.5 * e))
+
+    def move(self, t, turn=None, way=None):
+        """On to time t. turn = how far the walls say the car turned since the last picture (rad), or None; way = how far the floor says it drove (cm), or None"""
         if self.t is None:
             self.t = t
         if t <= self.t:
             return
         X, P = self.X, self.P
-        whole, way, rest = t - self.t, 0.0, None
+        P[3], P[:, 3] = 0.0, 0.0                                                     # the speed comes from the floor and the commands, not from the dashes
+        whole, rest = t - self.t, None
+        (gone, speed), way = self.drive(X[3], t, way), 0.0
+        X[3] = gone / whole
         if turn is not None and whole > 0.1:
-            k, v, bent = X[4], X[3], 0.0
+            k, bent = X[4], 0.0
             for dt, bend, gas in self.plan(self.t, t):
                 k += (bend * X[5 if bend > 0 else 6] + X[7] - k) * min(dt / LAG, 1.0)
-                bent, v = bent + k * v * dt, self.push(v, bend, gas, dt)[0]
+                bent += k * X[3] * dt
             rest = turn - bent
         for dt, bend, gas in self.plan(self.t, t):
             a = min(dt / LAG, 1.0)
@@ -143,27 +184,25 @@ class Car:
                     F[0, j], F[1, j], F[2, j] = -hk * s * F[4, j], hk * c * F[4, j], d * F[4, j]
             else:
                 F[0, 3], F[1, 3] = dt * c, dt * s
-            v, F[3, 3] = self.push(X[3], bend, gas, dt)
             X[0] += d * c
             X[1] += d * s
             X[2] += da
             way += d
-            X[3] = v
             X[4] = k
-            still = 0.15 if X[3] < 2.0 else 1.0                                      # a standing car does not turn or slip
+            still = 0.15 if abs(X[3]) < 2.0 else 1.0                                      # a standing car does not turn or slip
             P = F @ P @ F.T
             N = NOISE * dt * np.array([still, still, still, 1, 1, 1, 1, 1])
             if turn is not None:
                 N[2] = (TURN_ERR[0] ** 2 + (TURN_ERR[1] * turn) ** 2) * dt / whole
             P[range(8), range(8)] += N
-        X[3] = min(max(X[3], 0.0), 90.0)
+        X[3] = min(max(speed, -60.0), 95.0)
         X[5:7] = np.clip(X[5:7], 0.6, 1.5)
         X[7] = min(max(X[7], -0.012), 0.012)
         self.P, self.t = 0.5 * (P + P.T), t
-        if turn is not None and way > 0.25:                                          # the walls also say how much the car bends now
+        if turn is not None and abs(way) > 0.25:                                     # the walls also say how much the car bends now
             H = np.zeros((1, 8))
             H[0, 4] = 1.0
-            r = (TURN_ERR[0] + TURN_ERR[1] * abs(turn)) / way + 0.004
+            r = (TURN_ERR[0] + TURN_ERR[1] * abs(turn)) / abs(way) + 0.004
             self.correct(H, np.array([turn / way - X[4]]), np.array([[r * r]]))
 
     def world(self, x, y):
@@ -177,7 +216,6 @@ class Car:
         self.X += K @ r
         self.P = self.P - K @ S @ K.T
         self.P = 0.5 * (self.P + self.P.T)
-        self.X[3] = max(self.X[3], 0.0)
         self.X[5:7] = np.clip(self.X[5:7], 0.6, 1.5)
 
 
@@ -227,6 +265,7 @@ class Lane:
         self.t_near, self.lost, self.looked, self.bad, self.track, self.track_wide = None, 0, 0, 0.0, None, None
         self.maybe = []                                                             # dashes that are not in the chain: place, seen in how many pictures, when
         self.guess = None                                                           # first idea where on the known track the car is: (cm of its own chain, cm of the track)
+        self.trail = []                                                             # the way driven, picture by picture (map)
         self.since, self.strikes = 0.0, 0                                           # cm driven since the place on the track is known; how often it was wrong soon after
         self.fits, self.found, self.slips = np.full(5, 0.5), False, 0               # how well the pictures fit 2 dashes further back ... 2 further on; place found by find(); corrections
 
@@ -245,6 +284,7 @@ class Lane:
             self.track_wide = self.wide.copy()
         self.p, self.L, self.n, self.s = np.zeros((0, 2)), np.zeros((0, 2, 2)), np.zeros(0, int), np.zeros(0)
         self.hit, self.sure, self.miss, self.ring, self.looked, self.bad, self.at = np.zeros(0), np.zeros(0, int), np.zeros(0, int), None, 0, 0.0, 0.0
+        self.trail = []
         self.wide[:] = 0.0
         self.fore[:] = 0.0
         self.rim, self.now = [None, None], [None, None]
@@ -262,8 +302,11 @@ class Lane:
         u, v = np.clip(q[:, 0] + 0.5, 0, 639).astype(int), np.clip(q[:, 1] + 0.5, 0, 359).astype(int)
         return self.FX[v, u].astype(float), self.FY[v, u].astype(float)
 
-    def see(self, t, dashes, lines, walls, chain=None, turn=None):
-        self.car.move(t, turn)
+    def see(self, t, dashes, lines, walls, chain=None, turn=None, way=None):
+        self.car.move(t, turn, way)
+        while self.trail and (self.trail[-1][0] - self.X[0]) * math.cos(self.X[2]) + (self.trail[-1][1] - self.X[1]) * math.sin(self.X[2]) > 0.0 and len(self.trail) > 1 and self.X[3] < 0:
+            self.trail.pop()                                                         # rolled back: that piece does not count
+        self.trail = self.trail[-400:] + [(float(self.X[0]), float(self.X[1]))]
         D = np.asarray(dashes, float).reshape(-1, 5) if len(dashes) else np.zeros((0, 5))
         x, y = self.on_floor(D) if len(D) else (np.zeros(0), np.zeros(0))
         ok = np.hypot(x, y) < 48.0
@@ -275,10 +318,7 @@ class Lane:
         cx, cy = x[~whole], y[~whole]
         D, x, y = D[whole], x[whole], y[whole]
         far, side, look, r = spread(x, y)
-        v = self.X[3]
         mine = self.match(D, x, y, far, side, look, r)
-        if (mine >= 0).any():
-            self.car.learn_power(self.X[3] - v)
         self.drop(D, x, y, mine, cx, cy)
         if len(self.p) < 3:
             self.begin(D, x, y, chain, t)
@@ -351,13 +391,48 @@ class Lane:
         d = float(np.hypot(*G))
         if d < 0.6 * self.gap or self.to_car(self.p[-1])[0] > x[0] + AHEAD:          # it is no new piece
             return
-        s = self.s[-1] + max(d, self.gap) * (1.0 + min(d, 60.0) / 400.0)
+        Q = self.across(W[0]) if d > 1.5 * self.gap else np.stack([self.p[-1], W[0]])
+        size = np.r_[0.0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+        s0, s = self.s[-1], self.s[-1] + max(float(size[-1]), 0.8 * self.gap)
+        m = int(round(size[-1] / self.gap)) - 1 if size[-1] > 1.5 * self.gap else 0
+        for z in size[-1] * np.arange(1, m + 1) / (m + 1):                           # places in the usual distance fill the hole. n = 0: nobody saw a dash there
+            self.add(len(self.p), np.array([np.interp(z, size, Q[:, 0]), np.interp(z, size, Q[:, 1])]), np.eye(2), float(s0 + z))
+            self.n[-1] = 0
         I = self.info(far, side, look)
         for i in range(len(W)):
             if i:
                 s += float(np.hypot(*(W[i] - W[i - 1])))
             self.add(len(self.p), W[i], I[i], s)
         self.lost += 1
+
+    def across(self, w):
+        """The road from the end of the chain to the place w, between them nobody saw a dash: as the solid lines show it, else as the car drove. Moved sideways, further on more, so that it ends at w"""
+        e, best = self.p[-1], None
+        S, P = self.road(self.s[-1] - 0.1, self.at + 60.0)
+        ways = [P[S >= self.s[-1] - 0.05]]
+        if len(self.trail) > 3:                                                      # the way driven since the car was beside the end of the chain, and from here to w
+            T = np.array(self.trail)
+            T = T[int(np.hypot(*(T - e).T).argmin()):]
+            if len(T) > 1 and np.hypot(*(T[0] - e)) < 9.0:
+                k = np.r_[True, np.hypot(*np.diff(T, axis=0).T) > 0.02]
+                a, b = T[k][-1], np.arange(1.0, max(float(np.hypot(*(w - T[k][-1]))), 1.5), 1.0)
+                ways.append(np.vstack([T[k], a + (w - a) * (b / np.hypot(*(w - a)))[:, None]]) + 0.0)
+        for i, Q in enumerate(ways):
+            if len(Q) < 3:
+                continue
+            k = int(np.hypot(*(Q - w).T).argmin()) if i == 0 else len(Q) - 1
+            if k < 2 or i == 0 and np.hypot(*(Q[k] - w)) > 4.5:
+                continue
+            Q = Q[:k + 1]
+            f = np.r_[0.0, np.cumsum(np.hypot(*np.diff(Q, axis=0).T))]
+            f = (f / max(f[-1], 1e-6))[:, None]
+            Q = Q + (e - Q[0]) * (1 - f) + (w - Q[-1]) * f
+            Z = Q[::2] if len(Q) % 2 else np.vstack([Q[::2], Q[-1:]])
+            size = float(np.hypot(*np.diff(Z, axis=0).T).sum())
+            if size < 2.6 * float(np.hypot(*(w - e))) + 6.0:                         # it does not go round in a circle
+                best = Z
+                break
+        return np.stack([e, w]) if best is None else best
 
     def begin(self, D, x, y, chain, t):
         """The first dashes: the chain that eyes.middle_line found (at least 3)"""

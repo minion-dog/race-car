@@ -13,7 +13,7 @@ import math
 import numpy as np
 
 BODY, MIDDLE = 1.65, 1.9                                      # half the width of the car, from its rear axle to its middle (cm)
-STRONG, UP, GENTLY = 76.0, 0.45, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
+STRONG, UP, GENTLY = 76.0, 0.37, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
 SPARE, NEAR = 1.2, 2.3                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
 KNOT = 7.0                                                    # the path has a handle every so many cm of road
 SHARE = 0.9                                                   # so much of the tightest bend is planned, the rest is for corrections
@@ -22,6 +22,7 @@ EDGE, EDGE_NEAR = 0.04, 0.6                                   # too near to the 
 TIGHT, TIGHTEST = 500.0, 5000.0                               # more than the share, more than the car can (for 1/cm2)
 TURNING, ROUGH = 5.0, 2.0                                     # turning the wheels; a bend, in the first rough path
 # steering
+OUT, AFTER = 1.2, 8.0                                         # a turn tighter than the car can: it may come out of the path by so many cm before it has to creep there; so many cm later it is back
 AHEAD, BLOCK = 16, 2                                          # looks so many steps ahead, a new bend every BLOCK steps
 FIRM, CALM = 8.0, 1200.0                                      # after how many cm it is back on the path, about; price of changing the bend
 
@@ -35,13 +36,27 @@ def over(q, left, right):
     return np.maximum(q - left, 0) - np.maximum(-q - right, 0)
 
 
+def comes_out(k, d, left, right):
+    """How many cm the car comes out of the path where that needs a tighter bend k than the car can (closed path, d = cm of every step), though it steers as far as it goes: 0 where it can follow"""
+    q, m, out = np.abs(over(k, left, right)), len(k), np.zeros(len(k))
+    if not q.any() or q.all():
+        return out if not q.any() else np.full(m, 99.0)
+    i0 = int(np.nonzero(q == 0)[0][0])
+    j = np.nonzero(q[(i0 + np.arange(m)) % m])[0]
+    for run in np.split(j, np.nonzero(np.diff(j) > 3)[0] + 1):                       # turns with less than 3 easy steps between them are one turn
+        i = (i0 + np.arange(run[0], run[-1] + 1)) % m
+        out[i] = (q[i] * d[i]).sum() * (0.5 * d[i].sum() + AFTER)
+    return out
+
+
 class Line:
-    def __init__(self, x, y, th, left, right, limits, top, grip, strong=STRONG, up=UP, gently=GENTLY, spare=SPARE, near=NEAR, share=SHARE, knot=KNOT, firm=FIRM, calm=CALM, rounds=40, **_):
+    def __init__(self, x, y, th, left, right, limits, top, grip, strong=STRONG, up=UP, gently=GENTLY, spare=SPARE, near=NEAR, share=SHARE, knot=KNOT, firm=FIRM, calm=CALM, rounds=40, keep=((-1.0, 1.0), (1.0, 1.0)), crawl=20.0, **_):
         self.x, self.y, self.th = (np.asarray(q, float) for q in (x, y, th))
         self.nx, self.ny, self.m = -np.sin(self.th), np.cos(self.th), len(self.x)
         self.left, self.right = (np.broadcast_to(np.asarray(q, float), self.x.shape) for q in (left, right))
         (self.kl, self.kr), self.share, self.spare, self.closest = limits, share, spare, near
-        self.top, self.grip, self.strong, self.up, self.gently = top, grip, max(strong, top + 1), up, gently
+        self.top, self.grip, self.strong, self.up, self.gently, self.keep = top, grip, max(strong, top + 1), up, gently, keep      # keep: share of the speed that is left in a bend (bends, shares)
+        self.crawl, self.creep = crawl, 0.0                                          # so slowly it comes to a turn that is tighter than this car can: there it has to back up
         self.rounds, self.firm, self.calm, self.hard, self.rough = rounds, firm, calm, 1.0, False
         self.space = float(np.hypot(np.roll(self.x, -1) - self.x, np.roll(self.y, -1) - self.y).mean())
         self.basis(knot)
@@ -90,7 +105,9 @@ class Line:
             return np.full(m, top), float((d * (1 / top + ROUGH * k * k)).sum()), 2 * ROUGH * k * d
         q = np.maximum(np.abs(k), g / top ** 2)
         cap = g / q                                                                  # speed squared that the bend allows
-        E, src, w, D = cap.tolist(), list(range(m)), [1.0] * m, d.tolist()
+        if self.creep:
+            cap = np.where(self.out > OUT, np.minimum(cap, self.creep ** 2), cap)
+        E, src, w, D, strong = cap.tolist(), list(range(m)), [1.0] * m, d.tolist(), (self.strong * np.interp(k, *self.keep)).tolist()
         i0, slow = int(cap.argmin()), 2 * self.gently
         for j in range(1, 2 * m):                                                    # getting slower in time: backwards round the lap, from the slowest place
             i = (i0 - j) % m
@@ -102,7 +119,7 @@ class Line:
             i = (i0 + j) % m
             p = (i - 1) % m
             v = math.sqrt(E[p])
-            e = E[p] + 2 * (self.strong - v) / self.up * D[p]
+            e = max(E[p] + 2 * (strong[p] - v) / self.up * D[p], 25.0)                # in a bend the car is much weaker
             if e < E[i]:
                 E[i], src[i], w[i] = e, src[p], w[p] * max(1 - D[p] / (self.up * v), 0.0)
         E = np.array(E)
@@ -154,7 +171,8 @@ class Line:
             for _ in self.improve():
                 self.turns += 1
                 yield
-        self.bend, self.d, self.mid, self.v, self.time = self.facts[:5]
+        self.creep, self.out = self.crawl, comes_out(*self.shape(self.z)[:2], self.kl, self.kr)
+        self.bend, self.d, self.mid, self.v, self.time = self.price(self.z)[1][:5]
         self.shape(self.z)
         self.X, self.Y, self.H, self.side = self.last
         self.prepare()

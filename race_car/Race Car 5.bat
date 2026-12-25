@@ -3,7 +3,7 @@ rem Two car programs at once fight over the car: the idle one keeps sending "str
 rem An older Line Car (1, 2, 3) or Race Car (1 to 4) is closed by race_car.py itself, so its film is finished properly.
 rem The Race App and the small test programs cannot be asked, they are stopped here: only a python that runs exactly one of these files.
 powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'py*' -and $_.CommandLine -match '^(\x22[^\x22]+\x22|[^\x22]*?\.exe|\S+)\s+(-\S+\s+)*(\x22([^\x22]*[\\/])?|(\S*[\\/])?)(race_app|car_lab|car_check|car_poke|car_test|beginner_car)\.py\b' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" >nul 2>&1
-title Race Car 4
+title Race Car 5
 cd /d "%~dp0"
 set "PY="
 py -3 -c "import sys" >nul 2>&1 && set "PY=py -3"
