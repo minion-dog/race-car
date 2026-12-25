@@ -358,6 +358,106 @@ def wheel_to_deg(w: float) -> float:         # + = left
     return (50 - w) / 50 * CFG["max_steer_deg"]
 
 
+HEB = {"ק": "e", "ר": "r", "א": "t", "ט": "y", "ו": "u", "ן": "i", "ם": "o", "פ": "p", "ש": "a", "ד": "s", "ג": "d", "כ": "f",
+       "ע": "g", "י": "h", "ח": "j", "ל": "k", "ך": "l", "ז": "z", "ס": "x", "ב": "c", "ה": "v", "נ": "b", "מ": "n", "צ": "m"}
+ARROWS = {0x250000: "a", 0x260000: "w", 0x270000: "d", 0x280000: "s"}     # Windows: left, up, right, down
+
+
+def norm_key(code: int) -> int:
+    """One key code from the window -> the plain letter on that key (255 = no key).
+    The keys work the same when the keyboard is set to Hebrew, with Caps Lock on, and with the arrow keys."""
+    if code is None or code < 0 or code == 255:
+        return 255
+    if code in ARROWS:
+        return ord(ARROWS[code])
+    ch = None
+    if 0x05D0 <= code <= 0x05EA:
+        ch = chr(code)
+    elif 0xE0 <= code <= 0xFA:
+        try:
+            ch = bytes([code]).decode("cp1255")
+        except Exception:
+            ch = None
+    if ch is not None:
+        return ord(HEB[ch]) if ch in HEB else 255
+    if code == 39:                      # the ' key is where W sits on a Hebrew keyboard
+        return ord("w")
+    if code < 128:
+        return code
+    return 255
+
+
+class Keys:
+    """Is a drive key held down RIGHT NOW? (W A S D or the arrows.)  Driving by hand works like a game:
+    the car moves only while the key is down.
+    On Windows the real key state is read (GetAsyncKeyState), and only while the Race window is the one in front.
+    Anywhere else, or if that reading turns out not to work, the keyboard's own auto-repeat is used instead:
+    a key counts as held while its repeats keep coming."""
+    VK = {"w": (0x57, 0x26), "s": (0x53, 0x28), "a": (0x41, 0x25), "d": (0x44, 0x27)}
+
+    def __init__(self, state_fn=None, front_fn=None):
+        self.t_last, self.count = {}, {}
+        self.api, self.front = state_fn, front_fn      # (vk) -> bool down,  () -> id of the window in front
+        self.api_ok = state_fn is not None
+        self.hwnd = None
+        self.miss = 0
+        if state_fn is None and sys.platform == "win32":
+            try:
+                import ctypes
+                u = ctypes.windll.user32
+                u.GetAsyncKeyState.restype = ctypes.c_short
+                self.api = lambda vk: bool(u.GetAsyncKeyState(int(vk)) & 0x8000)
+                self.front = lambda: int(u.GetForegroundWindow() or 0)
+                self.api(0x57); self.front()
+                self.api_ok = True
+            except Exception as e:
+                print("[keys] real key state not available, using key repeat:", repr(e))
+                self.api, self.front, self.api_ok = None, None, False
+
+    def _down(self, k):
+        try:
+            return any(self.api(vk) for vk in self.VK[k])
+        except Exception:
+            self.api_ok = False
+            return False
+
+    def event(self, ch, now):
+        """A key press (or an auto-repeat of it) arrived from the Race window."""
+        if self.api_ok and self.front is not None:
+            try:
+                self.hwnd = self.front()               # a key arrived, so the window in front right now is ours
+            except Exception:
+                self.api_ok = False
+        if ch in self.VK:
+            if now - self.t_last.get(ch, -9.0) > 0.6:
+                self.count[ch] = 0
+            self.count[ch] = self.count.get(ch, 0) + 1
+            self.t_last[ch] = now
+            if self.api_ok:                            # self-check: the key just arrived, so it must read as down
+                if self._down(ch):
+                    self.miss = 0
+                else:
+                    self.miss += 1
+                    if self.miss >= 3:
+                        self.api_ok = False
+                        print("[keys] the real key state does not answer - using key repeat instead")
+
+    def held(self, k, now):
+        if self.api_ok:
+            try:
+                if self.hwnd is None or self.front() != self.hwnd:
+                    return False                       # another window is in front: nothing is held for the car
+            except Exception:
+                self.api_ok = False
+                return False
+            return self._down(k)
+        gap = 0.6 if self.count.get(k, 0) < 2 else 0.25    # the first repeat comes late (the keyboard's repeat delay)
+        return (now - self.t_last.get(k, -9.0)) < gap
+
+    def any(self, now):
+        return any(self.held(k, now) for k in self.VK)
+
+
 class CarLink:
     """Sends the command at once when the app sets it, and repeats it cmd_hz times a second.
     Safety lives HERE, in the sending thread, so a stalled window or loop can't bypass it:
@@ -692,7 +792,21 @@ class App:
             self.charged_at = float((HERE / "charged_at.txt").read_text().strip())
         except Exception:
             pass
-        self.manual = [50.0, 0.0]
+        self.manual = [50.0, 0.0]            # by hand: [wheel 0..100, throttle % (below zero = reverse)]
+        self.keys = Keys()
+        self._hand_t = time.perf_counter()
+        self._hand_block = False             # after SPACE / X: by hand re-arms only once every drive key was let go
+        self._sp_prev, self._sp_v, self._sp_ok = None, 0.0, -9.0     # speed measured from the dashes while not racing
+        self._hand_rec = False               # a recording that was started because the car was driven by hand
+        self._hand_drove = 0.0               # seconds the throttle was on in this by-hand drive
+        self.on_s = 0.0                      # seconds of live video (= the car is switched on) since the charge
+        self._on_saved = 0.0
+        try:
+            ca, on = (HERE / "car_on_time.txt").read_text().split()[:2]
+            if self.charged_at is not None and abs(float(ca) - self.charged_at) < 2.0:
+                self.on_s = float(on)
+        except Exception:
+            pass
         self.test = None                     # (name, start time)
         self.test_msg = ""
         self.lost_since = None
@@ -807,40 +921,39 @@ class App:
                 D[y1:y1 + mp.shape[0], x1:x1 + mp.shape[1]] = mp
                 cv2.rectangle(D, (x1 - 1, y1 - 1), (x1 + mp.shape[1], y1 + mp.shape[0]), (230, 230, 230), 1)
                 cv2.putText(D, "what the pilot sees (from above)", (x1, y1 - 6), F, 0.4, (230, 230, 230), 1, cv2.LINE_AA)
-            # ---- CAR POWER (battery): measured from how the car answers the throttle, plus the minutes since the charge ----
-            pw = getattr(p, "power", None)
-            if racing and info.get("no_power"):
-                pw = 0.0
+            # ---- CAR BATTERY: the car reports nothing (car_replies.csv stayed empty in every run), so this is a CLOCK:
+            #      how long the car has been switched on (= sending video) since the user pressed B after charging ----
             x0, y0, x1, y1 = 1030, 94, 1268, 174
             ov = D.copy()
             cv2.rectangle(ov, (x0, y0), (x1, y1), (15, 12, 10), -1)
             cv2.addWeighted(ov, 0.65, D, 0.35, 0, D)
-            cv2.putText(D, "CAR POWER (battery)", (x0 + 10, y0 + 16), F, 0.45, (230, 230, 230), 1, cv2.LINE_AA)
-            bx, by, bw, bh = x0 + 10, y0 + 23, 160, 15
+            FULL_S = 15 * 60.0                               # the shop page: about 15 minutes of play per charge
+            on = float(self.on_s)
+            known = self.charged_at is not None and 0 <= (time.time() - self.charged_at) < 4 * 3600
+            left = float(np.clip(1.0 - on / FULL_S, 0.0, 1.0))
+            nc = (60, 255, 120) if on < 9 * 60 else ((0, 200, 255) if on < 12 * 60 else (0, 0, 255))
+            if not known:
+                nc = (180, 180, 180)
+            cv2.putText(D, "CAR BATTERY (a clock)", (x0 + 10, y0 + 16), F, 0.45, (230, 230, 230), 1, cv2.LINE_AA)
+            bx, by, bw, bh = x0 + 10, y0 + 23, 120, 15
             cv2.rectangle(D, (bx, by), (bx + bw, by + bh), (150, 150, 150), 1)
             cv2.rectangle(D, (bx + bw + 1, by + 5), (bx + bw + 4, by + bh - 5), (150, 150, 150), -1)
-            if pw is None:
-                cv2.putText(D, "?", (bx + bw + 16, by + 13), F, 0.55, (200, 200, 200), 1, cv2.LINE_AA)
-                note, nc = "not measured in this version", (180, 180, 180)
+            if known and left > 0.02:
+                cv2.rectangle(D, (bx + 2, by + 2), (bx + 2 + int((bw - 4) * left), by + bh - 2), nc, -1)
+            cv2.putText(D, ("ON %d:%02d" % (int(on) // 60, int(on) % 60)) if known else "?", (bx + bw + 12, by + 13), F, 0.47, nc, 1, cv2.LINE_AA)
+            if not known:
+                l2, l3 = "press B right after charging", "the car sends no battery level"
             else:
-                frac = float(np.clip(pw, 0.0, 1.0))
-                nc = (60, 255, 120) if frac >= 0.6 else ((0, 200, 255) if frac >= 0.3 else (0, 0, 255))
-                if frac > 0.02:
-                    cv2.rectangle(D, (bx + 2, by + 2), (bx + 2 + int((bw - 4) * frac), by + bh - 2), nc, -1)
-                cv2.putText(D, "%d%%" % round(100 * frac), (bx + bw + 10, by + 13), F, 0.5, nc, 1, cv2.LINE_AA)
-                note = "OK (measured)" if frac >= 0.6 else ("LOW - charge soon" if frac >= 0.3 else "EMPTY - CHARGE THE CAR")
-            cv2.putText(D, note, (x0 + 10, y0 + 54), F, 0.43, nc, 1, cv2.LINE_AA)
-            mins = (time.time() - self.charged_at) / 60.0 if self.charged_at else None
-            if mins is None or mins < 0 or mins > 240:
-                ctxt, cc = "B = I just charged the car", (180, 180, 180)
-            else:
-                ctxt = "charged %d:%02d ago  (B = now)" % (int(mins), int(mins * 60) % 60)
-                cc = (0, 0, 255) if mins > 12 else ((0, 200, 255) if mins > 8 else (230, 230, 230))
-            cv2.putText(D, ctxt, (x0 + 10, y0 + 71), F, 0.4, cc, 1, cv2.LINE_AA)
+                l2 = "of about 15:00 per charge" if on < 12 * 60 else "CHARGE SOON (about 15:00 per charge)"
+                l3 = "B = just charged (car sends no level)"
+            cv2.putText(D, l2, (x0 + 10, y0 + 54), F, 0.42, nc, 1, cv2.LINE_AA)
+            cv2.putText(D, l3, (x0 + 10, y0 + 71), F, 0.38, (180, 180, 180), 1, cv2.LINE_AA)
             if racing and info:
-                txt = "throttle now %d %%   (set: %d %%, change with + and -)   dashes in the row: %d   row seen up to %2.0f cm   pilot %2.0f ms" % (
-                    round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
-                    info.get("n_row", 0), info.get("free", 0), self.pilot_ms)
+                txt = "speed %2.0f cm/s (from the dashes)   throttle %d %%  (set %d %%, + and - change it)   dashes in the row: %d   pilot %2.0f ms" % (
+                    info.get("v", 0) or 0, round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100), round((p.cfg["cruise_byte"] - 0x80) / 0x7F * 100),
+                    info.get("n_row", 0), self.pilot_ms)
+                if info.get("state") == "GO" and info.get("standing", 0) > 2.5 and info.get("nudge", 0) >= p.cfg["nudge_max"]:
+                    txt = "IT SEES THE LINE BUT DOES NOT MOVE: press + a few times, or charge the car.   throttle %d %%" % round((int(self._auto_cmd[1]) - 0x80) / 0x7F * 100)
                 ov = D.copy()
                 cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
                 cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
@@ -1118,9 +1231,10 @@ class App:
         cv2.line(D, (cx, cy), (int(cx + (R - 10) * np.cos(t)), int(cy + (R - 10) * np.sin(t))), (0, 60, 255), 4, cv2.LINE_AA)
         cv2.circle(D, (cx, cy), 9, (0, 60, 255), -1, cv2.LINE_AA)
         hot = (0, int(255 * (1 - frac)), int(255 * min(1, 2 * frac)))
-        cv2.putText(D, f"{kmh:3.1f}", (cx - 40, cy + 58), F, 1.2, hot, 2, cv2.LINE_AA)
+        sp_known = self.state in ("AUTO", "RECOVER") or (time.perf_counter() - self._sp_ok) < 0.6
+        cv2.putText(D, f"{kmh:3.1f}" if sp_known else "  ?", (cx - 40, cy + 58), F, 1.2, hot if sp_known else (170, 170, 170), 2, cv2.LINE_AA)
         cv2.putText(D, "km/h", (cx - 20, cy + 78), F, 0.45, (200, 200, 200), 1, cv2.LINE_AA)
-        cv2.putText(D, f"SPEED  {self.speed.v:3.0f} cm/s " + ("(measured)" if self.state in ("AUTO", "RECOVER") else "(est.)"), (1022, 494), F, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
+        cv2.putText(D, (f"SPEED  {self.speed.v:3.0f} cm/s (measured)" if sp_known else "SPEED  ?  (no dashes in view)"), (1022, 494), F, 0.5, (200, 200, 200), 1, cv2.LINE_AA)
         # throttle bar inside the speedo panel
         cv2.rectangle(D, (1236, 690), (1244, 520), (60, 60, 60), -1)
         cv2.rectangle(D, (1236, 690), (1244, int(690 - 170 * np.clip(s / 100, 0, 1))), (0, 200, 255), -1)
@@ -1160,7 +1274,7 @@ class App:
                   ("yellow = the dashes it sees", (0, 220, 255)), ("green ring = the point it aims at", (255, 80, 255))]
         for i, (t_, c_) in enumerate(legend):
             cv2.putText(D, t_, (18, 232 + 20 * i), F, 0.45, c_, 1, cv2.LINE_AA)
-        cv2.putText(D, "G race   SPACE stop   W A S D drive by hand   +/- throttle   L lap   P put-back   B charged   T tests   R rec   Q quit",
+        cv2.putText(D, "G race   SPACE stop   hold W A S D = drive by hand   +/- throttle   L lap   P put-back   B charged   T tests   Q quit",
                     (250, 712), F, 0.42, (230, 230, 230), 1, cv2.LINE_AA)
         return D
 
@@ -1191,20 +1305,23 @@ class App:
                         break
                     continue
                 cv2.imshow("Race", blank)
-                if (cv2.waitKey(30) & 0xFF) in (ord("q"), 27):
+                if self.read_key(30) in (ord("q"), ord("Q"), 27):
                     break
                 continue
             if n == self.last_n and not menu:
                 # no new frame yet: keep the heartbeat going, handle keys, don't re-process the old picture
-                self.car.set(*self.car.want)
+                self.hand_tick(now)
                 key = 255
                 if headless:
                     time.sleep(0.003)
                     if script and time.perf_counter() - t_start >= script[0][0]:
-                        key = ord(script.pop(0)[1])
+                        key = norm_key(ord(script.pop(0)[1]))
                 else:
-                    key = cv2.waitKey(2) & 0xFF
+                    key = self.read_key(2)
                 if key == 255:
+                    if (self.state in ("IDLE", "STOP") and not menu and self.auto is None and not self.test
+                            and not self._hand_block and self.keys.api_ok and self.keys.any(now)):
+                        self.enter_hand(now)                 # a drive key is down: by hand, without waiting for a key message
                     continue
                 self._pending_key = key
             else:
@@ -1212,6 +1329,13 @@ class App:
             if n != self.last_n:
                 if self.last_n >= 0:
                     self.gaps.append(now - getattr(self, "_t_prev", now))
+                    self.on_s += min(max(now - getattr(self, "_t_prev", now), 0.0), 0.5)     # live video = the car is ON
+                    if self.on_s - self._on_saved > 10.0:
+                        self._on_saved = self.on_s
+                        try:
+                            (HERE / "car_on_time.txt").write_text("%.1f %.1f" % (self.charged_at or 0.0, self.on_s))
+                        except Exception:
+                            pass
                 self._t_prev = now
                 self.last_n = n
             age = now - t_arr
@@ -1221,6 +1345,12 @@ class App:
                 self._eyes_n = n                         # not racing: still SHOW what the pilot's eyes see
                 try:
                     self.pilot.map = self.pilot.eyes.look(small)
+                    chain = list(getattr(self.pilot.eyes, "chain", None) or [])
+                    v_now = PILOT.dash_speed(self._sp_prev, chain, t_arr)
+                    self._sp_prev = (t_arr, chain)
+                    if v_now is not None:
+                        self._sp_v += (max(v_now, 0.0) - self._sp_v) * 0.4
+                        self._sp_ok = now
                 except Exception:
                     pass
             target = None
@@ -1235,22 +1365,21 @@ class App:
             elif self.test:
                 w, s = self.test_command(now)
             elif self.state == "MANUAL":
-                w, s = self.manual
+                hand = self.hand_bytes(now)              # by hand: exact bytes, only while a key is held down
+                w, s = self.manual[0], max(0.0, self.manual[1])
             elif self.state in ("AUTO", "RECOVER"):
                 w, s = self.pilot_command(small, n, t_arr)
             else:
                 w, s = 50.0, 0.0
-            rev = None
-            if self.state == "MANUAL" and self.auto is None and not self.test and s < 0:
-                rev = (wheel_to_byte(w), max(0, 0x80 - int(round(0x80 * min(100.0, -s) / 100.0))))   # reverse: bytes under 0x80
-                s = 0.0
             if self.auto is None and self.state not in ("AUTO", "RECOVER"):
-                self.car.raw = rev                       # exact bytes are only for the pilot, the automatic tests and reverse by hand
+                self.car.raw = hand if (self.state == "MANUAL" and not self.test) else None   # exact bytes: pilot, tests, by hand
             self.car.set(w, s)
             w_out, s_out = self.car.out
             self.speed.update(s_out)
             if self.state in ("AUTO", "RECOVER"):
-                pass                                                # this pilot does not measure speed: the dial shows the estimate from the throttle
+                self.speed.v = float(self.pinfo.get("v", 0.0) or 0.0)   # the dial shows the speed measured from the dashes
+            else:                                        # by hand too: measured from the dashes, never guessed from the throttle
+                self.speed.v = self._sp_v if (now - self._sp_ok) < 0.6 else 0.0
             self.feed_old_drawing()
             loop_ms = (time.perf_counter() - t_loop) * 1000
             view = self.draw_pilot(self.draw(frame, pts, target, w_out, s_out, age * 1000, loop_ms))
@@ -1272,7 +1401,9 @@ class App:
                 for i, t in enumerate(["TEST MODE - press a number:", "1 video   2 steering (lift the car!)",
                                        "3 throttle (1 m floor)   4 watchdog", "5 line (car still)  6 streams",
                                        "7 command rate 20/50 Hz", "8 car test (1 m floor)  9 turning circles", "Esc back"]):
-                    cv2.putText(view, t, (60, 110 + 45 * i), 0, 0.75, (255, 255, 255), 2)
+                    cv2.putText(view, t, (60, 110 + 40 * i), 0, 0.75, (255, 255, 255), 2)
+                cv2.putText(view, "3, 8, 9: THE CAR DRIVES BY ITSELF, 8 at FULL power.", (60, 110 + 40 * 7), 0, 0.6, (0, 0, 255), 2)
+                cv2.putText(view, "Floor, 1 m free in front. It starts 3 s after you press.", (60, 110 + 40 * 7 + 26), 0, 0.6, (0, 0, 255), 2)
             if not headless:
                 cv2.imshow("Race", view)
             if getattr(self, "_pending_key", None) is not None:
@@ -1281,13 +1412,17 @@ class App:
                 self.last_view = view
                 key = 255
                 if script and time.perf_counter() - t_start >= script[0][0]:
-                    key = ord(script.pop(0)[1])
+                    key = norm_key(ord(script.pop(0)[1]))
                     cv2.imwrite(str(self.out_dir / f"shot_{int((time.perf_counter()-t_start)*10):04d}.jpg"), view)
             else:
-                key = cv2.waitKey(1) & 0xFF
+                key = self.read_key(1)
             if key == 255:
+                if (self.state in ("IDLE", "STOP") and not menu and self.auto is None and not self.test
+                        and not self._hand_block and self.keys.api_ok and self.keys.any(now)):
+                    self.enter_hand(now)
                 continue
             ch = chr(key).lower() if key < 128 else ""
+            self.keys.event(ch, now)
             if menu:
                 tests = {"1": "video", "2": "steering", "3": "throttle", "4": "watchdog", "5": "line", "6": "streams", "7": "cmdrate"}
                 if ch in tests:
@@ -1298,22 +1433,15 @@ class App:
                 continue
             if ch == "q" or key == 27:
                 break
-            if ch == " " and self.state != "MANUAL":
-                ch = "x"                                     # SPACE always stops the car
+            if ch == " ":
+                ch = "x"                                     # SPACE always stops the car, like X
             if ch in ("w", "a", "s", "d"):                  # W A S D always drive by hand - except while the car drives itself
                 if self.state in ("AUTO", "RECOVER") or self.auto is not None:
                     self.test_msg = "the car is driving by itself - SPACE or X stops it"
                     continue
-                if self.state != "MANUAL":
-                    self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]
-                if ch == "w": self.manual[1] = min(100, self.manual[1] + 10)
-                elif ch == "s": self.manual[1] = max(-100, self.manual[1] - 10)
-                elif ch == "a": self.manual[0] = max(0, self.manual[0] - 10)
-                elif ch == "d": self.manual[0] = min(100, self.manual[0] + 10)
-                gas = self.manual[1]
-                self.test_msg = "BY HAND: " + ("forward %d %%" % gas if gas > 0 else ("REVERSE %d %%" % -gas if gas < 0 else "standing")) + \
-                                "   W faster  S slower/reverse  A left  D right  SPACE stop"
-                continue
+                if (self.state != "MANUAL" or self.test) and not self._hand_block:
+                    self.enter_hand(now)
+                continue                                     # the car moves only while the key is held (see hand_bytes)
             if ch == "c" and self.race_t0 is not None:
                 self.test_msg = "the circle test is off during a race - press X first"
                 continue
@@ -1325,14 +1453,18 @@ class App:
                 d = 1 if ch in ("+", "=") else -1
                 self.pilot.cfg["cruise_byte"] = int(np.clip(self.pilot.cfg["cruise_byte"] + d, 0x8C, 0xA8))
                 cb = self.pilot.cfg["cruise_byte"]
-                self.test_msg = f"RACE throttle: {round((cb - 0x80) / 0x7F * 100)} % (byte 0x{cb:02X})   + more   - less"
+                self.test_msg = f"Throttle (race and by hand): {round((cb - 0x80) / 0x7F * 100)} % (byte 0x{cb:02X})   + more   - less"
                 print("[speed]", self.test_msg)
                 continue
             if ch == "t":
                 menu = True; self.test = None; self.test_msg = ""
+                if self.state == "MANUAL":
+                    self.car.raw = None; self.state = "IDLE"; self._hand_block = True
+                    self.end_hand()
             elif ch == "m":
-                self.test = None; self.state = "MANUAL"; self.manual = [50.0, 0.0]; self.test_msg = "BY HAND: W faster  S slower/reverse  A left  D right  SPACE stop"
+                self.enter_hand(now)
             elif ch == "g":
+                self._hand_rec = False                   # a recording that is running simply goes on as the race film
                 self.test = None; self.state = "AUTO"; self.lost_since = None; self.test_msg = "RACE: it drives only while it sees the dashed line   (SPACE = stop,  + / - = throttle)   - REC on"
                 self.race_t0 = now; self.laps, self.putbacks, self.lap_times, self._lap_t = 0, 0, [], now
                 self.pilot.reset(); self.pinfo = {}; self._pilot_n = -1; self._auto_cmd = (50.0, 0x80)
@@ -1350,12 +1482,16 @@ class App:
                 self.pilot.reset()                       # the car was moved by hand: forget what was remembered
                 print(f"[race] put-back {self.putbacks}")
             elif ch == "i":
-                self.test = None; self.state = "IDLE"; self.test_msg = ""
+                self.car.raw = None
+                self.test = None; self.state = "IDLE"; self.test_msg = ""; self._hand_block = True
+                self.end_hand()
             elif ch == "x":
                 self.car.raw = None
                 if self.auto is not None:
                     self.auto = None
-                self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED   (G = race,  W A S D = drive by hand)"
+                self.test = None; self.state = "STOP"; self.car.stop(); self.test_msg = "STOPPED   (G = race,  hold W A S D = drive by hand)"
+                self._hand_block = True
+                self.end_hand()
                 if self.race_t0 is not None:
                     print(f"[race] stopped by hand at {now - self.race_t0:.1f} s: laps {self.laps}, put-backs {self.putbacks}")
                     self.race_t0 = None
@@ -1364,16 +1500,86 @@ class App:
                 self.toggle_rec()
             elif ch == "b":                                  # "I just charged the car": the battery clock starts now
                 self.charged_at = time.time()
+                self.on_s, self._on_saved = 0.0, 0.0
                 try:
                     (HERE / "charged_at.txt").write_text(str(self.charged_at))
+                    (HERE / "car_on_time.txt").write_text("%.1f %.1f" % (self.charged_at, 0.0))
                 except Exception:
                     pass
-                self.test_msg = "Battery clock: charged NOW. A charge lasts about 15 minutes of car-ON time."
+                self.test_msg = "Battery clock: charged NOW. It counts the time the car is switched ON (about 15 minutes per charge)."
                 print("[battery] charged now")
-            elif self.state == "MANUAL" and ch == " ":
-                self.manual = [50.0, 0.0]
-                self.test_msg = "BY HAND: standing   W faster  S slower/reverse  A left  D right  SPACE stop"
         self.close()
+
+    HAND_MSG = "BY HAND: hold W = forward, S = back, A / D = steer. Let go = it stops.   + / - = throttle   SPACE = stop"
+
+    def hand_bytes(self, now):
+        """By hand, like a game: the car moves only while a key is held down. Returns (steering byte, throttle byte)."""
+        k = self.keys
+        fwd, back, left, right = k.held("w", now), k.held("s", now), k.held("a", now), k.held("d", now)
+        if self._hand_block:
+            if fwd or back or left or right:
+                fwd = back = left = right = False            # still the old key press from before the stop
+            else:
+                self._hand_block = False
+        dt_ = min(max(now - self._hand_t, 0.0), 0.1)
+        self._hand_t = now
+        aim = 50.0 + (50.0 if (right and not left) else 0.0) - (50.0 if (left and not right) else 0.0)
+        step = 300.0 * dt_                                   # full lock in about 0.17 s, and the same back to straight
+        self.manual[0] = float(np.clip(self.manual[0] + np.clip(aim - self.manual[0], -step, step), 0.0, 100.0))
+        cb = int(np.clip(self.pilot.cfg["cruise_byte"], 0x8C, 0xA8))
+        tb = cb if (fwd and not back) else ((0x100 - cb) if (back and not fwd) else 0x80)
+        self.manual[1] = round((tb - 0x80) / 0x7F * 100.0, 1)
+        if tb != 0x80:
+            self._hand_drove += dt_
+            if self.rec is None:                             # driving by hand is filmed by itself, like a race
+                self.toggle_rec()
+                self._hand_rec = True
+        return wheel_to_byte(self.manual[0]), tb
+
+    def hand_tick(self, now):
+        """Between two video pictures: keep the by-hand command fresh, so letting go stops the car at once."""
+        if self.state == "MANUAL" and self.auto is None and not self.test:
+            self.car.raw = self.hand_bytes(now)
+            self.car.set(self.manual[0], max(0.0, self.manual[1]))
+        else:
+            if self._hand_block and not self.keys.any(now):
+                self._hand_block = False
+            self.car.set(*self.car.want)
+
+    def enter_hand(self, now):
+        self.test = None
+        self.state = "MANUAL"
+        self.manual = [50.0, 0.0]
+        self._hand_t = now
+        self._hand_drove = 0.0
+        self.test_msg = self.HAND_MSG
+
+    def end_hand(self):
+        """Leaving by-hand driving: close its recording and zip the folder (quietly, no folder window)."""
+        if not self._hand_rec:
+            return
+        self._hand_rec = False
+        if self.rec is not None and self.auto is None and self.race_t0 is None:
+            self.toggle_rec()
+            if self._hand_drove > 2.0:
+                def work():
+                    import shutil
+                    try:
+                        self.log.flush()
+                        z = shutil.make_archive(str(self.out_dir), "zip", str(self.out_dir))
+                        self.test_msg = f"STOPPED.  Your drive by hand is saved: Races\\{Path(z).name}"
+                        print("[hand] saved", z)
+                    except Exception as e:
+                        print("[hand] zip failed:", e)
+                self.zip_thread = threading.Thread(target=work, daemon=True)
+                self.zip_thread.start()
+
+    def read_key(self, ms):
+        try:
+            code = cv2.waitKeyEx(ms)
+        except Exception:
+            code = cv2.waitKey(ms)
+        return norm_key(code)
 
     def start_auto(self, now, steps=None):
         """A = AUTOMATIC CAR TEST: every move runs by itself, everything is recorded and measured.
@@ -1382,8 +1588,9 @@ class App:
         own = self.rec is None
         if own:
             self.toggle_rec()
-        self.auto = {"own_rec": own, "t0": now, "k": -1, "cmds": [], "stamp": self.rec_stamp, "steps": steps or AUTO_STEPS}
-        self.test_msg = "AUTOMATIC TEST running - hands off the car"
+        steps = [("GET READY - the car will drive BY ITSELF in 3 seconds (SPACE cancels)", 0x80, 0x80, 3.0)] + list(steps or AUTO_STEPS)
+        self.auto = {"own_rec": own, "t0": now, "k": -1, "cmds": [], "stamp": self.rec_stamp, "steps": steps}
+        self.test_msg = "GET READY - the car will drive BY ITSELF in 3 seconds (SPACE cancels)"
 
     def auto_step(self, now):
         a = self.auto
@@ -1470,6 +1677,10 @@ class App:
 
     def close(self):
         self.car.close()
+        try:
+            (HERE / "car_on_time.txt").write_text("%.1f %.1f" % (self.charged_at or 0.0, self.on_s))
+        except Exception:
+            pass
         if self.rec is not None:
             self.toggle_rec()
         self.video.close()
