@@ -66,6 +66,7 @@ class Map:
         self.dashes = np.zeros((0, 2))                         # dash centres (cm)
         self.n_solid = 0
         self.n_row = 0                                         # dashes that stand in a row
+        self.blob = np.zeros((self.nx, self.ny), bool)         # thick clutter (not a line)
 
     def cell(self, x, y):
         i = np.clip(((np.asarray(x) - self.X0) / self.RES).astype(int), 0, self.nx - 1)
@@ -89,6 +90,7 @@ class Eyes:
         self.near_cm = 18.0          # up to here lines are sampled 4x per cell
         self.far_cm = 28.0           # lines are only believed up to here
         self.use_near_kernel = True
+        self.coloured = True
 
     def _grid(self):
         cam = self.cam
@@ -126,6 +128,7 @@ class Eyes:
         L0, a0, b0 = self.board_ref
         chroma0 = float(np.hypot(a0 - 128, b0 - 128))
         dC = np.hypot(lab[..., 1] - a0, lab[..., 2] - b0)
+        self.coloured = chroma0 > 12
         if chroma0 > 12:        # a coloured board (pink): the colour decides, light and shade don't matter much
             m = (dC < max(9.0, 0.6 * chroma0)) & (lab[..., 0] > 0.40 * L0)
         else:                   # a white / grey board: brightness decides
@@ -189,6 +192,26 @@ class Eyes:
         m = Map()
         lmask = cv2.morphologyEx(self._to_map(rest, m), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
         lmask[int((self.far_cm - m.X0) / m.RES):] = 0           # farther away all lines run together: not used
+        # A LINE is thin. A patch that is 2.5 cm or more in every direction is clutter (things beyond the board,
+        # many far lines melted together): it must not become a wall across the road.
+        bm0 = cv2.remap(board * 255, self.mu, self.mv, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+        off0 = cv2.dilate(((bm0 < 128) & self.valid).astype(np.uint8), np.ones((7, 7), np.uint8))
+        thick = cv2.morphologyEx(lmask, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+        if thick.any():
+            thick = cv2.dilate(thick, np.ones((3, 3), np.uint8))
+            nb, lb = cv2.connectedComponents(thick, connectivity=8)
+            at_rim = np.zeros(nb, bool)
+            at_rim[np.unique(lb[off0 > 0])] = True              # a thick band along the END of the board is a real wall: keep it
+            at_rim[0] = True
+            junk = ~at_rim[lb]
+            if not self.coloured:                               # white board: its far end cannot be told from the bright floor.
+                far_rows = int((12.0 - m.X0) / m.RES)           # REAL 20 Dec 19:01: far clutter stood as a 'wall' 15 cm ahead
+                nearest = np.full(nb, 10 ** 6)
+                ri, _ = np.nonzero(lb)
+                np.minimum.at(nearest, lb[lb > 0], ri)
+                junk |= (nearest > far_rows)[lb] & (lb > 0)
+            m.blob = junk
+            lmask[junk] = 0
         dmask = self._to_map(dash_px, m)
         bm = cv2.remap(board * 255, self.mu, self.mv, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
         m.seen = self.valid
@@ -583,7 +606,8 @@ DEFAULTS = {
     # throttle bytes. REAL (Gashaw team, same model): rolls from 0x8E, 16 cm/s at 0x93, 33 cm/s at 0x9B.
     # OUR car, 20 Dec 18:10, fresh battery: 0xA0 and 0xFF both drive well (the crawl at 16:00 was the empty battery).
     # The pilot holds a measured SPEED, so the byte is found by itself; these are only the limits.
-    "thr_lo": 0x88, "thr_hi": 0xA8, "thr_start": 0x91,
+    "thr_lo": 0x88, "thr_hi": 0xC0, "thr_start": 0x91,
+    "kick": 0xA0, "kick_more": 8, "kick_max": 0xD0, "kick_s": 1.6,   # start from rest: 0xA0 got OUR car going at 18:10 (v5), about 1 s after the command
     "turn_gas": 6.0,              # extra bytes at full lock (REAL: the car loses 20-45 % of its speed when it turns)
     "hold_s": 2.0,                # how long to keep the last plan when nothing is seen
     "wheelbase_cm": 4.0, "half_w_cm": 1.5,      # ruler (Gashaw team)
@@ -614,6 +638,8 @@ class Pilot:
         self.t_prev = None
         self.t_start = None
         self.still_t = 0.0
+        self.v_slow = 0.0
+        self.rolling = False; self.kicks = 0; self.kick_t = None; self.rest_until = -1.0; self.fast_n = 0; self.slow_t = 0.0
         self.chg = 0.0
         self.prev_q = None
         self.blind_since = None
@@ -634,7 +660,8 @@ class Pilot:
         """Call when a race starts (G) or the car was put back by hand."""
         self.hist.clear(); self.u_prev = 0.0
         self.thr = float(self.cfg["thr_start"])
-        self.t_start = None; self.blind_since = None; self.last_plan = None; self.still_t = 0.0
+        self.t_start = None; self.blind_since = None; self.last_plan = None; self.still_t = 0.0; self.v_slow = 0.0
+        self.rolling = False; self.kicks = 0; self.kick_t = None; self.rest_until = -1.0; self.fast_n = 0; self.slow_t = 0.0
         self.feel.prev_gray = None; self.feel.v = 0.0; self.feel.yaw = 0.0
         self.state = "GO"
         self.mem = np.zeros((0, 3))
@@ -831,34 +858,59 @@ class Pilot:
         self.hist.append((t, u))
         self.u_prev = u
 
-        # ---- throttle: hold a real speed ----
+        # ---- throttle ----
+        # REAL (20 Dec): this car needs a clear KICK to get going, and about 1 s before it rolls at all. Twice (16:00,
+        # 19:01) it only crept at 1 cm/s for a whole run while the throttle was raised slowly - empty battery, or a
+        # motor that never got going. So: from rest give a kick; no start -> let go fully, then a harder kick; after
+        # three kicks say that the car has no power. Once it rolls, hold the wanted speed (measured).
+        bright = float(np.mean(q)) + 1e-3
+        pic_moves = 100.0 * self.chg / bright > 1.3            # REAL: standing 0.2-0.45 %, creeping 0.9 %, driving 1.8 %
+        self.v_slow += ((v_meas if v_fresh else (10.0 if pic_moves else 0.0)) - self.v_slow) * min(1.0, dt / 0.6)
+        self.fast_n = self.fast_n + 1 if (v_fresh and v_meas > 5.0) else 0
+        if not self.rolling and (self.fast_n >= 2 or self.v_slow > 4.5):
+            self.rolling = True
+            self.thr = float(c["thr_start"])
+            self.kicks = 0
+        elif self.rolling and self.v_slow < 2.0:
+            self.slow_t += dt
+            if self.slow_t > 1.0:
+                self.rolling = False
+                self.kick_t = None
+        else:
+            self.slow_t = 0.0
         if self.state == "LOST":
             thr_byte = 0x80
+            self.kick_t = None
+        elif not self.rolling:
+            if t < self.rest_until:
+                thr_byte = 0x80                                   # let go completely before the next kick
+            else:
+                if self.kick_t is None:
+                    self.kick_t = t
+                thr_byte = int(min(c["kick"] + c["kick_more"] * self.kicks, c["kick_max"]))
+                if t - self.kick_t > c["kick_s"]:                 # it did not start
+                    self.kicks += 1
+                    self.kick_t = None
+                    self.rest_until = t + 0.4
         else:
             v_t = c["cruise_cm_s"] * (1 - c["turn_slow"] * max(abs(u), abs(u2)) ** 2)
             if self.state == "HOLD":
                 v_t = min(v_t, 10.0)
             err = v_t - v_meas
             if v_fresh:
-                if v_meas > 4.0:                        # rolling: trim the throttle slowly towards the wanted speed
-                    self.thr += 0.35 * err * dt
-                self.still_t = 0.0 if v_meas > 2.0 else self.still_t + dt
-            elif not moving:
-                self.still_t += dt
-            else:
-                self.still_t = 0.0
-            if self.still_t > 1.6:                      # REAL: from rest this car needs almost 1 s before it rolls at all.
-                self.thr += 4.0 * dt                    # Only after that: not enough throttle -> push harder, step by step
+                self.thr += 0.35 * err * dt                       # trim the throttle slowly towards the wanted speed
             self.thr = float(np.clip(self.thr, c["thr_lo"], c["thr_hi"]))
             boost = c["turn_gas"] * abs(u) + (float(np.clip(0.2 * err, -3.0, 3.0)) if v_fresh else 0.0)
             thr_byte = int(round(np.clip(self.thr + boost, c["thr_lo"], c["thr_hi"])))
+        no_power = (not self.rolling) and self.kicks >= 3
         # ---- steering byte: jump over the dead zone ----
         dz = c["dead_zone"]
         uo = 0.0 if abs(u) < 0.03 else float(np.sign(u) * (dz + (1 - dz) * abs(u)))
         wheel = float(np.clip(50.0 - 50.0 * uo, 0, 100))
         self.info = dict(state=self.state, v=v, v_fresh=v_fresh, yaw=yaw, u=u, u2=u2, thr=thr_byte, plan=plan, score=score,
                          free=s_free, pose=(x0, y0, th0), r_left=1 / self.k_left, r_right=1 / self.k_right,
-                         n_solid=m.n_solid, n_dash=len(m.dashes), n_row=m.n_row, specks=self.eyes.n_specks, moving=moving, chg=self.chg)
+                         n_solid=m.n_solid, n_dash=len(m.dashes), n_row=m.n_row, specks=self.eyes.n_specks, moving=moving, chg=self.chg,
+                         no_power=no_power, kicks=self.kicks, rolling=self.rolling)
         return wheel, thr_byte, self.info
 
     def _outside(self, m: Map, x0, y0):

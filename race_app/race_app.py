@@ -679,7 +679,7 @@ class App:
         self.csv.writerow(["time", "frame", "wheel", "speed", "steer_deg", "throttle_pct", "speed_est_cm_s",
                            "state", "frame_age_ms", "loop_ms", "line_found", "laps", "putbacks",
                            "pilot", "u", "thr_byte", "v_cm_s", "yaw_rad_s", "free_cm", "edges", "dashes", "dash_row", "specks",
-                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms"])
+                           "turn_r_left_cm", "turn_r_right_cm", "want_cm_s", "pilot_ms", "no_power"])
         self.t0 = time.perf_counter()
         self.auto = None                      # running automatic test: {"t0", "k", "cmds", "stamp"}
         self.last_n = -1
@@ -786,6 +786,13 @@ class App:
                 cv2.rectangle(ov, (290, 212), (990, 238), (15, 12, 10), -1)
                 cv2.addWeighted(ov, 0.6, D, 0.4, 0, D)
                 cv2.putText(D, txt, (300, 230), F, 0.45, (60, 255, 120), 1, cv2.LINE_AA)
+                if info.get("no_power"):
+                    ov = D.copy()
+                    cv2.rectangle(ov, (190, 290), (1090, 400), (0, 0, 160), -1)
+                    cv2.addWeighted(ov, 0.8, D, 0.2, 0, D)
+                    cv2.putText(D, "THE CAR HAS NO POWER", (300, 335), F, 1.3, (255, 255, 255), 2, cv2.LINE_AA)
+                    cv2.putText(D, "throttle is at %d%% and it does not roll. Battery empty? Charge it 30 min, then G again."
+                                % round((self._auto_cmd[1] - 0x80) / 0x7F * 100), (215, 378), F, 0.6, (255, 255, 255), 1, cv2.LINE_AA)
         except Exception as e:                                 # drawing must never stop the car loop
             cv2.putText(D, "overlay error: %r" % (e,), (300, 230), F, 0.45, (0, 0, 255), 1, cv2.LINE_AA)
         return D
@@ -1194,7 +1201,7 @@ class App:
                                int(self._auto_cmd[1]) if self.state in ("AUTO", "RECOVER") else "", f"{self.pinfo.get('v', 0):.1f}", f"{self.pinfo.get('yaw', 0):.2f}",
                                f"{self.pinfo.get('free', 0):.0f}", self.pinfo.get("n_solid", ""), self.pinfo.get("n_dash", ""), self.pinfo.get("n_row", ""),
                                self.pinfo.get("specks", ""), f"{self.pinfo.get('r_left', 0):.1f}", f"{self.pinfo.get('r_right', 0):.1f}",
-                               f"{self.pilot.cfg['cruise_cm_s']:.0f}", f"{self.pilot_ms:.1f}"])
+                               f"{self.pilot.cfg['cruise_cm_s']:.0f}", f"{self.pilot_ms:.1f}", int(bool(self.pinfo.get("no_power")))])
             if now - self._flush_t > 1.0:
                 self.log.flush(); self._flush_t = now
             if menu:
