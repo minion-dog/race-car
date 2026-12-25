@@ -82,6 +82,8 @@ Every version we saved is one commit and one tag, from `car-kit` through `race-a
 
 To see an old version on GitHub, pick its tag in the branch menu.
 
+What happened before 25 December, what the commit dates get wrong and which tests we did then: [`docs/HISTORY.md`](docs/HISTORY.md) and [`docs/TESTING_HISTORY.md`](docs/TESTING_HISTORY.md). Versions 7.1, 9, 10, 12 and 19 of Race App were added later as tags beside the main line.
+
 Left out: recordings, logs, installer files, and the board maps of Race Car 1 (that version was dropped, because only the car's own camera is allowed, so it does not run from here). In the old files a first name and the WiFi number of the car were replaced; nothing else was changed.
 
 ## Credits

@@ -3,6 +3,8 @@
 <div dir="rtl">
 
 > המסמך והתוצאות הם של Race Car 5, 25.12.2026.
+>
+> הבדיקות שלפני Race Car 5, ובדיקה על תמונות של הלוחות שלנו: [`TESTING_HISTORY.md`](TESTING_HISTORY.md).
 
 # חלק א: התוכנית
 
