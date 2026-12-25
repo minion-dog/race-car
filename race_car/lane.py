@@ -16,12 +16,13 @@ import numpy as np
 
 # this car: steering table (1/cm, + = left), time from command to effect; the lens and where it sits on the car
 WHEEL = np.array([-50, 0, 12, 31, 50, 67, 83, 100, 149], float)                    # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
-BEND = np.array([0.0650, 0.0575, 0.0420, 0.0200, -0.0020, -0.0260, -0.0490, -0.0760, -0.0810])
-DELAY, LAG = 0.20, 0.06
-GAS, SPEED = np.array([0x88, 0x89, 0x90, 0x92, 0x95, 0x98, 0x9C, 0xA4, 0xB4], float), np.array([0, 2.0, 15.5, 18.0, 23.5, 26.0, 30.0, 40.0, 60.0])       # cm/s, straight ahead
+BEND = np.array([0.0640, 0.0555, 0.0410, 0.0155, -0.0026, -0.0222, -0.0468, -0.0715, -0.0810])        # measured on seven real drives, the same from 15 to 37 cm/s
+DELAY, LAG = 0.13, 0.04
+GAS, SPEED = np.array([0x88, 0x89, 0x8F, 0x92, 0x95, 0x98, 0x9C, 0xA4, 0xB4], float), np.array([0, 2.0, 15.0, 19.5, 27.0, 31.0, 35.0, 53.0, 74.0])       # cm/s, straight ahead
+KEEP_GAS, KEEP_V = np.array([0x8F, 0x92, 0x95, 0x97], float), np.array([0.25, 0.57, 0.88, 1.0])     # share of the speed that is left at full steering: with little throttle a tight bend nearly stops the car
 LENS = [290.0, 0.50, 322.0, 180.0, 0.0210, -0.0170, 3.75]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm)
 AHEAD = 3.0                                                                         # the lens is this far ahead of the rear axle (cm)
-NOISE = np.array([0.8, 0.8, 0.10, 24.0, 0.01, 0.05, 0.05, 0.003]) ** 2              # what the movement model does not know, per second
+NOISE = np.array([0.8, 0.8, 0.10, 24.0, 0.01, 0.025, 0.025, 0.002]) ** 2              # what the movement model does not know, per second
 TURN_ERR = (0.008, 0.06)                                                            # the turning read from the walls: rad a picture, and share of it
 PITCH_ERR = 0.006                                                                   # the car nods: one error for all distances in a picture (rad)
 KEEP = 0.85
@@ -85,8 +86,8 @@ class Car:
 
     def push(self, v, bend, gas, dt):
         """The speed after dt, and how much of the old one is still in it"""
-        full = min(abs(bend) / 0.07, 1.0)
-        goal = 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, GAS, SPEED)) * (1 - (1 - float(np.interp(gas, [0x90, 0x95], [0.75, 1.0]))) * full * full)
+        full = min(abs(bend) / (0.0555 if bend > 0 else 0.0715), 1.2)
+        goal = 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, GAS, SPEED)) * max(1 - (1 - float(np.interp(gas, KEEP_GAS, KEEP_V))) * full * full, 0.12)
         e = math.exp(-dt / (0.45 if goal > v else 0.28))
         return goal + (v - goal) * e, e
 
@@ -104,13 +105,19 @@ class Car:
         if t <= self.t:
             return
         X, P = self.X, self.P
-        whole, way = t - self.t, 0.0
+        whole, way, rest = t - self.t, 0.0, None
+        if turn is not None and whole > 0.1:
+            k, v, bent = X[4], X[3], 0.0
+            for dt, bend, gas in self.plan(self.t, t):
+                k += (bend * X[5 if bend > 0 else 6] + X[7] - k) * min(dt / LAG, 1.0)
+                bent, v = bent + k * v * dt, self.push(v, bend, gas, dt)[0]
+            rest = turn - bent
         for dt, bend, gas in self.plan(self.t, t):
             a = min(dt / LAG, 1.0)
             g = 5 if bend > 0 else 6
             k = X[4] + (bend * X[g] + X[7] - X[4]) * a
             d = X[3] * dt
-            da = k * d if turn is None else turn * dt / whole
+            da = k * d if turn is None else turn * dt / whole if rest is None else k * d + rest * dt / whole
             m = X[2] + 0.5 * da
             c, s = math.cos(m), math.sin(m)
             F = np.eye(8)
@@ -188,13 +195,29 @@ class Lane:
         self.half = [None, None]                                                    # usual distance to them
         self.wide = np.zeros((2, WIDE_N, 2))                                        # distance to them place by place: value, how sure
         self.ring = None
-        self.t_near, self.lost, self.looked, self.bad, self.track, self.laps_at = None, 0, 0, 0.0, None, None
+        self.t_near, self.lost, self.looked, self.bad, self.track, self.track_wide = None, 0, 0, 0.0, None, None
+        self.maybe = []                                                             # dashes that are not in the chain: place, seen in how many pictures, when
+        self.guess = None                                                           # first idea where on the known track the car is: (cm of its own chain, cm of the track)
+        self.since, self.strikes = 0.0, 0                                           # cm driven since the place on the track is known; how often it was wrong soon after
+        self.fits, self.found, self.slips = np.full(5, 0.5), False, 0               # how well the pictures fit 2 dashes further back ... 2 further on; place found by find(); corrections
+
+    def restart(self):
+        """The next drive: the track it made itself stays known, but the car may stand anywhere now"""
+        if self.ring is not None:
+            self.track_wide = self.wide.copy()
+        strength, keep = self.X[5:8].copy(), (self.car.power, self.track, self.track_wide, self.edge, self.half)
+        self.reset()
+        self.X[5:8] = strength
+        self.car.power, self.track, self.track_wide, self.edge, self.half = keep
 
     def fresh(self):
         """Forget the chain, not the closed track and not the way driven"""
+        if self.ring is not None:
+            self.track_wide = self.wide.copy()
         self.p, self.L, self.n, self.s = np.zeros((0, 2)), np.zeros((0, 2, 2)), np.zeros(0, int), np.zeros(0)
         self.hit, self.sure, self.miss, self.ring, self.looked, self.bad, self.at = np.zeros(0), np.zeros(0, int), np.zeros(0, int), None, 0, 0.0, 0.0
         self.wide[:] = 0.0
+        self.guess = None
 
     @property
     def X(self):
@@ -234,7 +257,11 @@ class Lane:
             self.again(D, x, y, chain, t)
             mine = self.match(D, x, y, far, side, look, r)
         if self.ring is not None:
+            if self.slip(x, y, r):
+                mine = self.match(D, x, y, far, side, look, r)
             self.check(t, r, mine, chain)
+            if self.ring is not None and self.bad > 0.4 and self.near_by(chain):
+                mine = self.match(D, x, y, far, side, look, r)
             if self.ring is None:
                 return
         if (mine[r < 20] >= 0).any() or self.t_near is None:
@@ -392,26 +419,33 @@ class Lane:
             self.n[j] += 1
         if self.ring is not None:
             return
+        times = self.count(W, mine, r)
+        tail = len(self.p)
+        while tail > 4 and self.sure[tail - 1] < 3:                                 # from here on the chain is only known from far
+            tail -= 1
         free = [i for i in np.argsort(r) if mine[i] < 0 and r[i] < SEE_NEW and D[i, 4] < 0.75]
-        end = len(self.p) - 1
+        for j in range(tail, len(self.p)):
+            if free and not (mine == j).any():                                       # not seen now: does another dash go on better? Then this one was none (a piece of the solid line)
+                c = self.goes_on(j - 1, np.vstack([self.p[j:j + 1], W[free]]))[0]
+                if c[1:].min() + 0.15 < c[0]:
+                    for q in range(len(self.p) - 1, j - 1, -1):
+                        self.cut(q)
+                    mine[mine >= j] = -1
+                    free = [i for i in np.argsort(r) if mine[i] < 0 and r[i] < SEE_NEW and D[i, 4] < 0.75]
+                    break
         for _ in range(8):                                                          # on from the end of the chain, dash by dash
             if not free:
                 break
-            e, a, last = self.p[-1], self.end_way(), self.end_way(False)
-            ex, ey = self.to_car(e)
-            q = W[free] - e
-            d = np.hypot(q[:, 0], q[:, 1])
-            b = np.arctan2(q[:, 1], q[:, 0])
-            b, c = np.abs(wrap(b - a)), np.abs(wrap(b - last))                       # as the bend goes on, or straight on: a left bend may turn into a right one at once
-            most = 1.75 * self.gap if ex > 6.0 else 1.75 * self.gap + 14.0           # the end is under the car already: some dashes were not seen
-            bad = (d < 0.6 * self.gap) | (d > most) | (np.minimum(b, c) > 0.9)
-            cost = 0.5 * (b + c) + 0.6 * np.abs(d / self.gap - 1.0) + 9e9 * bad
+            ex, ey = self.to_car(self.p[-1])
+            cost, d = self.goes_on(len(self.p) - 1, W[free])
             i = int(np.argmin(cost))
             if cost[i] > 1e9:
                 break
             f = free.pop(i)
             if self.crosses(walls, ex, ey, D[f]):
                 continue
+            if times[f] < (2 if d[i] < 1.35 * self.gap else 4):                      # seen for the first time: wait for the next picture
+                break
             self.add(len(self.p), W[f], self.info(far[f:f + 1], side[f:f + 1], look[f:f + 1])[0], self.s[-1] + d[i])
         for f in free:                                                              # a dash between two known ones that was missed before
             d = np.hypot(*(self.p - W[f]).T)
@@ -430,6 +464,31 @@ class Lane:
         if len(self.p) >= 4:
             d = np.hypot(*np.diff(self.p[-25:], axis=0).T)
             self.gap = float(np.clip(np.median(d), 2.0, 11.0))
+
+    def count(self, W, mine, r):
+        """In how many pictures each dash that is not in the chain was seen at this place"""
+        t, out, new = self.car.t, np.zeros(len(W), int), []
+        old = [q for q in self.maybe if t - q[3] < 0.3]
+        P = np.array([q[:2] for q in old]).reshape(-1, 2)
+        for i in np.nonzero(mine < 0)[0]:
+            j = int(np.hypot(*(P - W[i]).T).argmin()) if len(P) else -1
+            n = old[j][2] + 1 if j >= 0 and np.hypot(*(P[j] - W[i])) < min(0.4 * self.gap, 0.8 + 0.06 * r[i]) else 1
+            out[i] = n
+            new.append((W[i, 0], W[i, 1], n, t))
+        self.maybe = new + [q for q in old if t - q[3] > 0 and not any(math.hypot(q[0] - w[0], q[1] - w[1]) < 0.4 * self.gap for w in new)]
+        return out
+
+    def goes_on(self, i, W):
+        """How well each of these places carries the chain on after its dash i (small = well), and how far it is from there"""
+        e, a, last = self.p[i], self.end_way(True, i), self.end_way(False, i)
+        ex, _ = self.to_car(e)
+        q = W - e
+        d = np.hypot(q[:, 0], q[:, 1])
+        b = np.arctan2(q[:, 1], q[:, 0])
+        b, c = np.abs(wrap(b - a)), np.abs(wrap(b - last))                           # as the bend goes on, or straight on: a left bend may turn into a right one at once
+        most = 1.75 * self.gap if ex > 6.0 else 1.75 * self.gap + 14.0               # the end is under the car already: some dashes were not seen
+        bad = (d < 0.6 * self.gap) | (d > most) | (np.minimum(b, c) > 0.9)
+        return 0.5 * (b + c) + 0.6 * np.abs(d / self.gap - 1.0) + 9e9 * bad, d
 
     def fix_side(self, x, y, off, err, most):
         """These points lie off cm beside the middle line (0 = on it): correct the car across the road and its direction, not along"""
@@ -512,12 +571,11 @@ class Lane:
         ok = (a >= 0) & (a < 640) & (b >= 0) & (b < 360)
         return bool(walls[b[ok], a[ok]].any())
 
-    def end_way(self, bend=True):
-        """Where the chain leads at its end, with the bend it has there or without"""
-        k = min(len(self.p), 5)
-        if k < 2:
+    def end_way(self, bend=True, i=None):
+        """Where the chain leads at its end (or at dash i), with the bend it has there or without"""
+        q = self.p[max(0, (len(self.p) if i is None else i + 1) - 5):len(self.p) if i is None else i + 1]
+        if len(q) < 2:
             return float(self.X[2])
-        q = self.p[-k:]
         a = np.unwrap(np.arctan2(*np.diff(q, axis=0).T[::-1]))
         if len(a) < 2 or not bend:
             return float(a[-1])
@@ -611,6 +669,7 @@ class Lane:
             S = self.ring
             d = (d + S / 2) % S - S / 2
             self.at %= S
+            self.since += d
         self.way += d
 
     def reach(self, cm):
@@ -646,8 +705,9 @@ class Lane:
             return
         off = np.where(once, off, 99.0)
         j = int(off.argmin())
-        others = np.abs(np.arange(len(off)) - j) > 2
-        if off[j] > 1.1 or (others & once).any() and off[others].min() < max(1.7 * off[j], off[j] + 0.5):
+        far = max(int(0.8 * self.gap / 2.5), 2)                                      # one dash earlier or later must fit clearly worse, on both sides
+        others = np.abs(np.arange(len(off)) - j) > far
+        if off[j] > 1.0 or j < far + 2 or len(off) - j < far + 3 or off[others].min() < max(1.6 * off[j], off[j] + 0.35):
             return
         self.join(e, s[-1] - s[ends[j] - 1], c[j] / abs(c[j]), z[-m:].mean() - c[j] / abs(c[j]) * z[ends[j] - m:ends[j]].mean(), piece)
 
@@ -703,9 +763,10 @@ class Lane:
         self.L, self.n = np.tile(np.eye(2) * 6.0, (3 * n, 1, 1)), np.full(3 * n, 9)
         self.hit, self.sure, self.miss, self.ring, self.bad = np.ones(3 * n), np.full(3 * n, 9), np.zeros(3 * n, int), S, 0.0
         self.at %= S
+        self.since, self.found, self.fits = 0.0, False, np.full(5, 0.5)
         self.gap = float(np.median(np.abs(np.diff(q))))
 
-    def find(self, piece=60.0):
+    def find(self, piece=50.0):
         """The track is known but not where the car is: lay the last piece of road on it"""
         e = len(self.p) - 1
         while e > 0 and self.sure[e] < 3:
@@ -723,24 +784,142 @@ class Lane:
         c = (np.conj(P) * (W - C)).sum(1)
         off = np.sqrt(np.maximum(((np.abs(P) ** 2).sum() + (np.abs(W - C) ** 2).sum(1) - 2 * np.abs(c)) / m, 0))
         j = int(off.argmin())
+        came = self.s[e] - self.guess[0] if self.guess else -9.0
+        if -1.0 < came < 90.0:                                                       # there was a first idea: does it still fit where the car must be now?
+            k = (int(round(((self.guess[1] + came) % S) / S * n)) - m + 1 + np.arange(-2, 3)) % n
+            i = int(k[off[k].argmin()])
+            if off[i] > 0.65 or off[i] > off[j] + 0.2:
+                self.guess = None
+            elif came < 18.0:                                                        # it only counts when it still fits 18 cm further on
+                return
+            j = i if self.guess else j
+        else:
+            self.guess = None
         away = np.abs((np.arange(n) - j + n // 2) % n - n // 2) > 2
-        if off[j] > 1.1 or off[away].min() < max(1.7 * off[j], off[j] + 0.5):
+        if not self.guess and (off[j] > 0.6 or off[away].min() < min(2.2 * max(off[j], 0.2), off[j] + 0.6)):       # the first idea must fit very well here and clearly worse everywhere else
             return
         turn = c[j] / abs(c[j])
         end = float((g[j] + (m - 1) * S / n) % S)
+        if not self.guess:
+            self.guess = float(self.s[e]), end
+            return
+        self.guess = None
         Z = self.p[e, 0] + 1j * self.p[e, 1]
         self.carry(Z, C[j, 0] + turn * (Z - z.mean()), turn)
         self.at = (end + self.at - self.s[e]) % S
         self.lay(q, size, S)
+        self.found = True
+        if self.track_wide is not None:
+            self.wide = self.track_wide.copy()
+
+    def slip(self, x, y, r):
+        """All dashes look the same: after a tight bend without a dash in the picture the car may believe to be one dash further on or back than it is.
+        So every picture is also laid on the road one and two dashes further on and back; in the bends only the right place fits. If another one fits better for a while: there it is."""
+        k = r < 32
+        if k.sum() < 4:
+            return False
+        z, w = x[k] + AHEAD + 1j * y[k], 1.0 / (0.3 + 0.03 * r[k])
+        near = np.abs(self.s - self.at) < self.reach(75.0)
+        s, Q = self.s[near], self.p[near, 0] + 1j * self.p[near, 1]
+        X, best = self.car.X, []
+
+        def road(a):
+            c = np.interp([a, a - self.gap, a + self.gap], s, Q.real) + 1j * np.interp([a, a - self.gap, a + self.gap], s, Q.imag)
+            return c[0], (c[2] - c[1]) / abs(c[2] - c[1])
+
+        c, d = road(self.at)
+        off, turn = (X[0] + 1j * X[1] - c) / d, np.exp(1j * X[2]) / d
+        for i in range(5):
+            c, d = road(self.at + (i - 2) * self.gap)
+            P, H = c + off * d, turn * d
+            for _ in range(2):
+                W = P + H * z
+                D = np.abs(W[:, None] - Q[None])
+                j = D.argmin(1)
+                ok = D[np.arange(len(z)), j] < 0.6 * self.gap
+                if ok.sum() < 3:
+                    break
+                a, b, q = W[ok], Q[j[ok]], w[ok] / w[ok].sum()
+                a0, b0 = (a * q).sum(), (b * q).sum()
+                m = (np.conj(a - a0) * (b - b0) * q).sum()
+                m /= max(abs(m), 1e-9)
+                P, H = b0 + m * (P - a0), H * m
+            e = np.abs((P + H * z)[:, None] - Q[None]).min(1)
+            self.fits[i] += (float((np.minimum(e, 2.5) * w).sum() / w.sum()) - self.fits[i]) * 0.12
+            best.append((P, H))
+        i = int(self.fits.argmin())
+        if i == 2 or self.fits[i] > 0.65 * self.fits[2] or self.fits[i] > self.fits[2] - 0.25:
+            return False
+        P, H = best[i]
+        X[0], X[1], X[2] = P.real, P.imag, X[2] + float(np.angle(H / np.exp(1j * X[2])))
+        self.car.P[:3, :3] += np.diag([0.5, 0.5, 0.003])
+        self.at = (self.at + (i - 2) * self.gap) % self.ring
+        self.fits = np.full(5, 0.5)
+        self.bad, self.slips = 0.0, self.slips + 1
+        return True
+
+    def near_by(self, chain, wide=26.0):
+        """The pictures do not fit any more: lay the chain of dashes that is seen now on the known road near by"""
+        q = self.choose(chain, wrap(self.road_way() - self.X[2]))
+        if q is None:
+            return False
+        x, y = self.on_floor(q)
+        ok = np.hypot(x, y) < 34
+        x, y = x[ok][:9], y[ok][:9]
+        if len(x) < 4 or np.hypot(x[0], y[0]) > 22:
+            return False
+        z, w = x + AHEAD + 1j * y, 1.0 / (0.3 + 0.03 * np.hypot(x, y))
+        w = w / w.sum()
+        near = np.abs(self.s - self.at) < self.reach(90.0)
+        s, Q = self.s[near], self.p[near, 0] + 1j * self.p[near, 1]
+        best = (9.0,)
+        for i in np.nonzero(np.abs(s - self.at - abs(z[0])) < wide)[0]:
+            j = np.arange(i, i + 3)
+            if j[-1] >= len(Q):
+                break
+            a, b, u = z[:3], Q[j], w[:3] / w[:3].sum()
+            for _ in range(3):                                                       # first the three nearest dashes in their order, then all of them
+                a0, b0 = (a * u).sum(), (b * u).sum()
+                m = (np.conj(a - a0) * (b - b0) * u).sum()
+                m /= max(abs(m), 1e-9)
+                W = b0 + m * (z - a0)
+                D = np.abs(W[:, None] - Q[None])
+                k = D.argmin(1)
+                ok = D[np.arange(len(z)), k] < 0.6 * self.gap
+                if ok.sum() < 3:
+                    break
+                a, b, u = z[ok], Q[k[ok]], w[ok] / w[ok].sum()
+            e = float((np.minimum(np.abs(W[:, None] - Q[None]).min(1), 2.5) * w).sum())
+            if e + 0.01 * abs(s[i] - self.at - abs(z[0])) < best[0]:
+                best = e + 0.01 * abs(s[i] - self.at - abs(z[0])), e, b0 - m * a0, m, s[i] - abs(z[0])
+        if best[0] > 8.0 or best[1] > 0.5:
+            return False
+        X = self.car.X
+        X[0], X[1], X[2] = best[2].real, best[2].imag, X[2] + float(np.angle(best[3] / np.exp(1j * X[2])))
+        self.car.P[:3, :3] += np.diag([1.0, 1.0, 0.005])
+        self.at = float(best[4] % self.ring)
+        self.fits, self.bad, self.slips = np.full(5, 0.5), 0.0, self.slips + 1
+        return True
+
+    def road_way(self):
+        """Direction of the known road a little ahead of the car"""
+        a, b = (np.array([np.interp(self.at + q, self.s, self.p[:, i]) for i in (0, 1)]) for q in (4.0, 14.0))
+        return math.atan2(b[1] - a[1], b[0] - a[0])
 
     def check(self, t, r, mine, chain):
         """On the known track: do the pictures still fit? If not for a while, the place is wrong: learn anew what is ahead, look for the place again."""
-        near = r < 20
-        if near.sum() >= 2:
-            fits = (mine[near] >= 0).mean()
-            self.bad = max(0.0, self.bad + (0.12 if fits < 0.4 else 0.03 if fits < 0.67 else -0.1))
-            if self.bad > 1.0:
+        k = np.nonzero(np.abs(self.s - self.at) < self.reach(60.0))[0]
+        a, b = self.to_car(self.p[k].T)
+        a = a - AHEAD
+        k = k[(a > 7.5) & (a < (28.0 if self.found and self.since < 60 else 18.0)) & (np.abs(b) < 0.55 * a)]       # these dashes must be in the picture (just found its place: also what is further ahead)
+        if len(k) or (r < 20).sum() >= 3:
+            fits = np.isin(k, mine).mean() if len(k) else 1.0 if (mine[r < 20] >= 0).any() else 0.5
+            self.bad = max(0.0, self.bad + (0.1 if fits < 0.4 else 0.02 if fits < 0.6 else -0.1))
+            if self.bad > 1.5:
+                self.strikes = self.strikes + 1 if self.since < 0.4 * self.ring else 0
                 self.fresh()
+                if self.strikes >= 2:                                                # twice wrong soon after the place was found: this is another road, learn it from the beginning
+                    self.track, self.track_wide, self.strikes = None, None, 0
                 self.lost += 1
                 self.t_near = t
 

@@ -12,17 +12,21 @@ import numpy as np
 STEP = 2.0                                                    # cm of road from one table to the next
 N = np.linspace(-8.0, 8.0, 17, dtype=np.float32)              # cm beside the middle (+ = left)
 A = np.linspace(-1.1, 1.1, 19, dtype=np.float32)              # direction against the road (rad)
+TIGHT = 0.07                                                  # the tightest bend the car can drive (1/cm)
 KN = 9                                                        # steering positions that are tried
 BODY, MIDDLE = 1.9, 1.9                                       # half the width of the car; from its rear axle to its middle (cm, as the camera measures)
 PRICE = dict(spare=0.5, bend=0.35, middle=0.004, edge=3.0, out=12.0, end_n=0.22, end_a=22.0, change=60.0)
 
 
 class Way:
-    def __init__(self, k, left, right, limits, closed=False, now=True, **price):
-        self.c = dict(PRICE, **price)
+    def __init__(self, k, left, right, limits, closed=False, now=True, pace=None, aim=0.0, **price):
+        """pace = (speed in a bend of TIGHT, speed on a straight): then the best way is the one that takes the least time, not the shortest.
+        aim = cm left of the middle where it likes to be (price "middle")"""
+        self.c, self.pace = dict(PRICE, **price), pace
         self.k = np.asarray(k, np.float32)
         self.n = len(self.k)
         self.left, self.right = np.broadcast_to(np.float32(left), self.k.shape), np.broadcast_to(np.float32(right), self.k.shape)
+        self.aim = np.broadcast_to(np.float32(aim), self.k.shape)
         self.kl, self.kr, self.closed = float(limits[0]), float(limits[1]), closed    # tightest bend left and right (1/cm)
         self.K = np.linspace(-self.kr, self.kl, KN, dtype=np.float32)
         if now:
@@ -36,7 +40,13 @@ class Way:
         free_l, free_r = max(l - BODY - c["spare"], 0.5), max(r - BODY - c["spare"], 0.5)
         x = np.maximum(np.maximum(n - free_l, -n - free_r), 0)
         y = np.maximum(np.maximum(n - (l - 0.6), -n - (r - 0.6)), 0)
-        return c["edge"] * x * x + c["out"] * y * y + c["middle"] * n * n
+        return c["edge"] * x * x + c["out"] * y * y + c["middle"] * (n - self.aim[i]) ** 2
+
+    def slow(self, k):
+        """How much more a cm costs with bend k"""
+        if self.pace is None:
+            return 1 + self.c["bend"] * (k / max(self.kl, self.kr)) ** 2
+        return self.pace[1] / hold(k, *self.pace) + 0.1 * (k / max(self.kl, self.kr)) ** 2
 
     def move(self, n, a, k, i, h):
         """Drive on h cm of road with bend k: new n, new a, cm driven"""
@@ -59,8 +69,8 @@ class Way:
         n, a, k = N[:, None, None], A[None, :, None], self.K[None, None, :]
         n, a, k = (np.ascontiguousarray(np.broadcast_to(q, (len(N), len(A), KN))).ravel() for q in (n, a, k))
         c = self.c
-        bend = 1 + c["bend"] * (k / max(self.kl, self.kr)) ** 2
-        V = (c["end_n"] * N[:, None] ** 2 + c["end_a"] * A[None, :] ** 2).astype(np.float32)
+        bend = self.slow(k)
+        V = (c["end_n"] * (N[:, None] - self.aim[-1]) ** 2 + c["end_a"] * A[None, :] ** 2).astype(np.float32)
         self.V = np.empty((self.n + 1, len(N), len(A)), np.float32)
         self.V[self.n] = V
         for turn in range(2 if self.closed else 1):
@@ -93,7 +103,7 @@ class Way:
         k = np.linspace(-self.kr, self.kl, 49)
         i = self.at(s + 0.5 * h)
         n2, a2, d = self.move(float(n), float(a), k, i, h)
-        cost = d * (1 + self.c["bend"] * (k / max(self.kl, self.kr)) ** 2) + self.edge(n2 + MIDDLE * np.sin(a2), i) * h + self.value(self.table(s + h), n2, a2)
+        cost = d * self.slow(k) + self.edge(n2 + MIDDLE * np.sin(a2), i) * h + self.value(self.table(s + h), n2, a2)
         if now is not None:
             cost = cost + self.c["change"] * (k - now) ** 2 / (self.kl * self.kr) * 0.01
         j = int(cost.argmin())
@@ -116,9 +126,14 @@ class Way:
         return np.array(out).reshape(-1, 3)
 
 
-def speeds(k, slow, fast, brake=60.0, full=0.045, closed=False, end=None):
-    """Speed for every step of a way with bends k: fast where it is straight, slow in the bends, braking in time"""
-    v = fast - (fast - slow) * np.clip(np.abs(k) / full, 0, 1)
+def hold(k, slow, fast):
+    """The speed that pulls the car sideways as much as slow does in a bend of TIGHT: a bend half as tight can be driven 1.4 times as fast"""
+    return np.minimum(fast, slow * np.sqrt(TIGHT / np.maximum(np.abs(k), 1e-4)))
+
+
+def speeds(k, slow, fast, brake=60.0, closed=False, end=None, pace=1.0):
+    """Speed for every step of a way with bends k: fast where it is straight, slow in the bends, braking in time. pace = learned factor for every step"""
+    v = hold(k, slow, fast) * pace
     if end is not None:
         v[-1] = min(v[-1], end)
     for _ in range(2 if closed else 1):
