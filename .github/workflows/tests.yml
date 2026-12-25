@@ -1,0 +1,14 @@
+# Runs all tests on GitHub at every push. Windows, because the program and the tests use Windows calls. No car is needed.
+name: tests
+on: [push, pull_request]
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy opencv-python
+      - run: python -m unittest discover -s tests -v
