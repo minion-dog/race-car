@@ -1,7 +1,10 @@
-"""Finds the dashed middle line in one 640x360 camera picture. Written from zero, 24 Dec 2026.
+"""Finds the dashed middle line in one 640x360 camera picture. Same answers as the first eyes.py of 24 Dec 2026, but much faster.
 
 Idea: 1. everything clearly darker than the board around it is ink  2. a dash is a short piece of ink, an edge line is a long one
 3. the middle line = dashes that stand one behind the other. Sizes are only compared loosely, because every board is hand drawn."""
+import threading
+from math import hypot
+
 import cv2
 import numpy as np
 
@@ -12,18 +15,150 @@ AREA = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))[::2, ::2].copy()
 STEPS = np.linspace(0.05, 0.95, 60)
 COS40 = float(np.cos(np.radians(40)))
 CLOCKWISE = True                       # a line that crosses in front of the car: go right. False = the other way round the track, go left
+LIMITS = (0.58, 0.72, 0.82)            # black ink first, then pale ink; the darker find wins
+DIM = 55                               # a board darker than this is no board
+R = len(AREA) // 2                     # AREA reaches this far (19)
+
+
+def _lines():
+    """AREA as a pile of lines, each two rows high: [(half its width, [first rows])], short lines first."""
+    half = {k - R: int(row.sum()) // 2 for k, row in enumerate(AREA) if row.any()}
+    done, out = dict.fromkeys(half, 0), {}
+    for k in sorted(half, key=lambda q: -abs(q + 0.5)):                            # from outside to the middle
+        if done[k] < half[k]:
+            a = k if k < 0 else k - 1                                              # the neighbour nearer to the middle is as wide or wider
+            done[a] = done[a + 1] = half[k]
+            out.setdefault(half[k], []).append(a)
+    return sorted(out.items())
+
+
+LINES = _lines()
+
+
+class Desk:
+    """Memory for the steps in between, used again for every picture: fresh memory costs time on a busy laptop."""
+
+    def __init__(self, top):
+        w, h = SMALL
+        self.top, self.r0 = top, max((top - 1) // 2, 0)                            # r0 = first row of the small picture that counts
+        self.f0 = max(self.r0 - 2 * R, 0)                                          # and the first one that can change it
+        self.rows, self.wide = h - self.r0, 2 * (w + 2 * R)                        # gray and red side by side, empty space between them
+        self.places = slice(0, w), slice(w + 2 * R, 2 * w + 2 * R)
+        self.ch = np.empty((2, 2 * (h - self.f0), 2 * w), np.uint8)
+        self.big = np.empty((2, 2 * self.rows, 2 * w), np.uint8)
+        self.a = np.zeros((self.rows + 3 * R, self.wide), np.uint8)
+        self.b = np.full((self.rows + 2 * R, self.wide), 255, np.uint8)
+        self.work = np.empty((4, self.a.size), np.uint8)
+        self.n = 2 * h - top                                                       # rows of the full picture, from top down
+        self.high = self.n + 2 - self.n % 2                                        # one or two empty rows after each mask, two empty columns before it
+        self.times = np.empty((2, self.n, 2 * w), np.float32)
+        self.mask = np.zeros((len(LIMITS), self.high, 2 * w + 2), bool)
+        self.lab = np.empty((len(LIMITS) * self.high, 2 * w + 2), np.int32)
+        self.edge = np.zeros(self.mask.size, bool)
+
+    def spread(self, flat, rows, pick):
+        """Biggest (np.maximum) or smallest (np.minimum) pixel under AREA for rows R .. R + rows. The same as cv2.dilate / cv2.erode."""
+        wide, n, size = self.wide, 1, flat.size - self.wide
+        a, b, line, out = self.work
+        out, empty = out[:rows * wide], True
+        pick(flat[:size], flat[wide:], out=a[:size])                               # two rows
+        for half, starts in LINES:
+            while n <= half:                                                       # a[i] = pixels i .. i + n - 1
+                size -= n
+                pick(a[:size], a[n:n + size], out=b[:size])
+                a, b, n = b, a, 2 * n
+            more = 2 * half - n
+            pick(a[:size - more], a[more:size], out=line[:size - more])
+            for q in starts:
+                q = (R + q) * wide - half
+                if empty:
+                    out[:], empty = line[q:q + rows * wide], False
+                else:
+                    pick(out, line[q:q + rows * wide], out=out)
+        return out.reshape(rows, wide)
+
+    def boards(self, img):
+        """[(channel, board without its ink)] from row top down, for gray and red. Red too: lamps make ink look grey on pink."""
+        r0, f0, rows, (w, h) = self.r0, self.f0, self.rows, SMALL
+        if img.shape != (2 * h, 2 * w, 3):
+            raise ValueError("eyes.py needs a 640x360 color picture, this one is " + str(img.shape))
+        cut = img[2 * f0:]
+        cv2.cvtColor(cut, cv2.COLOR_BGR2GRAY, self.ch[0])
+        cv2.extractChannel(cut, 2, self.ch[1])
+        for ch, p in zip(self.ch, self.places):
+            cv2.resize(ch, (w, h - f0), self.a[f0 - r0 + 2 * R:rows + 2 * R, p], interpolation=cv2.INTER_AREA)
+        wide_open, k = self.spread(self.a.ravel(), rows + R, np.maximum), max(R - r0, 0)
+        for p in self.places:
+            self.b[k:rows + R, p] = wide_open[k:, p]
+        closed = self.spread(self.b.ravel(), rows, np.minimum)
+        for big, p in zip(self.big, self.places):
+            cv2.resize(closed[:, p], (2 * w, 2 * rows), big)
+        return [(ch[self.top - 2 * f0:], big[self.top - 2 * r0:]) for ch, big in zip(self.ch, self.big)]
+
+    def pieces(self, img):
+        """All pieces of ink of 12 pixels or more, for each limit: [(limit, its mark, x, y, w, h, pixels, u, v)]. Marks are in self.lab."""
+        for (ch, board), times in zip(self.boards(img), self.times):
+            cv2.threshold(board, DIM - 1, 255, cv2.THRESH_TOZERO, board)
+            cv2.divide(board, cv2.max(ch, 1), times, 1, cv2.CV_32F)                # how many times brighter is the board?
+        times = np.maximum(self.times[0], self.times[1], out=self.times[0])
+        for limit, mask in zip(LIMITS, self.mask):
+            np.greater(times, 1.00003 / limit, out=mask[:self.n, 2:])
+        n, self.lab = cv2.connectedComponents(self.mask.view(np.uint8).reshape(self.lab.shape), self.lab, 8)
+        s = self.mask.ravel()                                                      # runs of ink: where does it begin and end?
+        np.bitwise_xor(s[1:], s[:-1], out=self.edge[1:s.size])
+        bits = np.packbits(self.edge)
+        some = np.flatnonzero(bits)                                                # first 8 pixels at once
+        k = np.flatnonzero(np.unpackbits(bits[some]))
+        k = some[k >> 3] * 8 + (k & 7)
+        begin, long = k[0::2], k[1::2] - k[0::2]
+        i = self.lab.ravel()[begin]
+        y, x = np.divmod(begin, self.lab.shape[1])
+        x -= 2
+        self.runs = i, x, y, long, n
+        area = np.bincount(i, long, n)
+        big = np.flatnonzero(area >= 12)
+        u, v = np.bincount(i, long * x + long * (long - 1) / 2, n), np.bincount(i, long * y, n)
+        x0, y0, x1, y1 = np.full(n, 9999), np.full(n, 9999), np.zeros(n, int), np.zeros(n, int)
+        np.minimum.at(x0, i, x)
+        np.minimum.at(y0, i, y)
+        np.maximum.at(x1, i, x + long)
+        np.maximum.at(y1, i, y + 1)
+        k, y = np.divmod(y0[big], self.high)
+        return zip(k.tolist(), big.tolist(), x0[big].tolist(), y.tolist(), (x1 - x0)[big].tolist(), (y1 - y0)[big].tolist(),
+                   area[big].tolist(), (u[big] / area[big]).tolist(), (v[big] / area[big] - k * self.high).tolist())
+
+    def draw(self, marks):
+        """A picture with all pixels of these pieces"""
+        i, x, y, long, n = self.runs
+        chosen = np.zeros(n, bool)
+        chosen[marks] = True
+        chosen = np.flatnonzero(chosen[i])
+        begin, long = (y[chosen] % self.high + self.top) * 640 + x[chosen], long[chosen]
+        walls, stop = np.zeros((360, 640), np.uint8), np.cumsum(long)
+        if len(stop):
+            walls.ravel()[np.repeat(begin - stop + long, long) + np.arange(stop[-1])] = 1
+        return walls
+
+
+ROOM = threading.local()
+
+
+def desk(top):
+    """Every thread has its own"""
+    if getattr(ROOM, "desk", None) is None or ROOM.desk.top != top:
+        ROOM.desk = Desk(top)
+    return ROOM.desk
 
 
 def ink(img, top):
-    """Share of the board's brightness from row top down, 1 = board, 0 = black. Red channel too: lamps make ink look grey on pink."""
+    """Share of the board's brightness from row top down, 1 = board, 0 = black."""
     out = None
-    for ch in (cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), img[:, :, 2]):
-        small = cv2.resize(ch, SMALL, interpolation=cv2.INTER_AREA)
-        board = cv2.resize(cv2.morphologyEx(small, cv2.MORPH_CLOSE, AREA), (640, 360))[top:]
-        r = ch[top:].astype(np.float32) / np.maximum(board, 1)
-        r[board < 55] = 1.0
+    for ch, board in desk(top).boards(img):
+        r = ch.astype(np.float32) / np.maximum(board, 1)
+        r[board < DIM] = 1.0
         out = r if out is None else np.minimum(out, r)
     return out
+
 
 def solid(piece, a):
     """How much of its own outline a piece of ink fills. A dash is one stroke: about 0.9. The "#1" written on the board: about 0.6."""
@@ -32,53 +167,60 @@ def solid(piece, a):
     return a / (cv2.contourArea(hull) + cv2.arcLength(hull, True) / 2 + 1)
 
 
+def middle(q):
+    """The median. For so few numbers python is faster than numpy."""
+    q, n = sorted(q), len(q)
+    return (q[(n - 1) // 2] + q[n // 2]) / 2
+
+
 def on_board(img, x, y, w, h, horizon):
     """Is the same board on both sides of this piece of ink? At the edge of a board there is floor on one side."""
     v = y + h / 2 - horizon
     a, b = int(max(2, 0.5 * v * v / (CAM_H * FOCAL))), int(max(3, 0.5 * v / CAM_H))      # half a centimetre in rows, in columns
-    for ch in (img[:, :, 1], img[:, :, 2]):
-        up, down = ch[max(y - a - 2, 0):y - a + 1, x:x + w], ch[y + h + a - 1:y + h + a + 2, x:x + w]
-        left, right = ch[y:y + h, max(x - b - 2, 0):max(x - b + 1, 1)], ch[y:y + h, x + w + b - 1:x + w + b + 2]
-        for p, q in ((up, down), (left, right)):
-            if p.size and q.size:
-                p, q = float(np.median(p)), float(np.median(q))
+    up, down = img[max(y - a - 2, 0):y - a + 1, x:x + w], img[y + h + a - 1:y + h + a + 2, x:x + w]
+    left, right = img[y:y + h, max(x - b - 2, 0):max(x - b + 1, 1)], img[y:y + h, x + w + b - 1:x + w + b + 2]
+    for one, other in ((up, down), (left, right)):
+        if one.size and other.size:
+            one, other = one.tobytes(), other.tobytes()
+            for c in (1, 2):                                                             # green, red
+                p, q = middle(one[c::3]), middle(other[c::3])
                 if min(p, q) < 0.72 * max(p, q):
                     return False
     return True
 
 
 def dashes(img, horizon=HORIZON):
-    """[(u, v, scale, length cm, ink)] nearest first. scale = pixels per cm at that row."""
+    """[(u, v, scale, length cm, ink)] nearest first. scale = pixels per cm at that row. ink + 1 = the edge of the picture cuts this dash: only a part of it is seen."""
     top = horizon + 14                                     # above this row there is no floor
-    r = ink(img, top)
-    found = {}
-    walls = np.zeros((360, 640), np.uint8)                 # long ink = the edge lines of the lanes
-    for limit in (0.58, 0.72, 0.82):                       # black ink first, then pale ink; the darker find wins
-        n, lab, st, mid = cv2.connectedComponentsWithStats((r < limit).astype(np.uint8), connectivity=8)
-        for i in (np.nonzero(st[1:, 4] >= 12)[0] + 1).tolist():
-            x, y, w, h, a = st[i].tolist()
-            u, v = float(mid[i][0]), float(mid[i][1]) + top
-            s = (v - horizon) / CAM_H                      # pixels per cm sideways at this row
-            ahead = CAM_H * FOCAL / (max(y + top, horizon + 8) - horizon) - CAM_H * FOCAL / (y + top + h - horizon)
-            length = float(np.hypot(ahead, w / s))         # in cm, because the dashes of the long white board are big
-            side = x <= 1 or x + w >= 639
-            if limit < 0.8 and ((side and a > 150) or (length > 9.0 and (w > 110 or a > 150))):
-                walls[y + top:y + top + h, x:x + w][lab[y:y + h, x:x + w] == i] = 1
-                continue
-            if side or not 0.5 <= length <= 9.0 or a / s ** 2 > 14:
-                continue
-            if any(x - 2 <= q[0] <= x + w + 2 and y + top - 2 <= q[1] <= y + top + h + 2 for q in found.values()):
-                continue                                   # the same dash, already found darker
-            piece = (lab[y:y + h, x:x + w] == i)
-            if a >= 60 and solid(piece, a) < 0.68:
-                continue
-            per_row = piece.sum(1)
-            if not 0.15 <= np.median(per_row[per_row > 0]) / s <= 6.0:             # width in cm
-                continue
-            if not on_board(img, x, y + top, w, h, horizon):
-                continue
-            found[(limit, i)] = (u, v, s, length, float(r[y:y + h, x:x + w][piece].mean()))
-    return sorted(found.values(), key=lambda q: -q[1]), walls
+    d, found, walls = desk(top), [], []                    # walls = long ink, the edge lines of the lanes
+    for k, i, x, y, w, h, a, u, v in d.pieces(img):
+        v += top
+        s = (v - horizon) / CAM_H                          # pixels per cm sideways at this row
+        ahead = CAM_H * FOCAL / (max(y + top, horizon + 8) - horizon) - CAM_H * FOCAL / (y + top + h - horizon)
+        length = hypot(ahead, w / s)                       # in cm, because the dashes of the long white board are big
+        side = x <= 1 or x + w >= 639
+        if LIMITS[k] < 0.8 and ((side and a > 150 and length > 6.5) or (length > 9.0 and (w > 110 or a > 150))):
+            walls.append(i)
+            continue
+        cut = side or y + h >= d.n - 1
+        if (side and a < 150) or not 0.5 <= length <= 9.0 or a / s ** 2 > 14:
+            continue
+        if any(x - 2 <= q[0] <= x + w + 2 and y + top - 2 <= q[1] <= y + top + h + 2 for q in found):
+            continue                                       # the same dash, already found darker
+        piece = d.lab[k * d.high + y:k * d.high + y + h, x + 2:x + 2 + w] == i
+        if not 0.15 <= middle(piece.sum(1).tolist()) / s <= 6.0:                   # width in cm
+            continue
+        if 60 <= a < 0.68 * w * h and solid(piece, a) < 0.68:                      # one that fills its box is solid for sure
+            continue
+        if on_board(img, x, y + top, w, h, horizon):
+            rows, per_row = np.arange(y, y + h) + top - horizon, piece.sum(1)            # far rows show more floor: they count more
+            size = per_row / rows.astype(float) ** 3
+            left = (piece * np.arange(x, x + w)).sum(1) / np.maximum(per_row, 1)
+            v = horizon + 1 / max((size / rows).sum() / size.sum(), 1e-6)
+            u = 320 + (v - horizon) * (size * (left - 320) / rows).sum() / size.sum()
+            found.append((u, v, s, length, float(np.add.reduce(1 / d.times[0][y:y + h, x:x + w][piece])) / a + cut))
+    return sorted(found, key=lambda q: -q[1]), d.draw(walls)
+
 
 def floor(u, v, horizon=HORIZON):
     x = CAM_H * FOCAL / max(v - horizon, 1.0)
@@ -94,8 +236,9 @@ def middle_line(img, horizon=HORIZON, left_ok=False):
     if N < 3:
         return []
     P = [floor(q[0], q[1], horizon) for q in D]
-    G = [[float(np.hypot(p[0] - q[0], p[1] - q[1])) for q in P] for p in P]        # all distances, cm
-    far = [float(np.hypot(*p)) for p in P]
+    X, Y = np.array(P).T
+    G = np.hypot(X[:, None] - X, Y[:, None] - Y).tolist()                          # all distances, cm
+    far = np.hypot(X, Y).tolist()
     near = [sorted((k for k in range(N) if k != i and 1.4 <= G[i][k] <= 11.0), key=lambda k: G[i][k]) for i in range(N)]
     best, best_score, known = [], 0.0, {}
 
@@ -129,16 +272,13 @@ def middle_line(img, horizon=HORIZON, left_ok=False):
         if len(path) >= 6:
             return
         for k in [k for k in near[i] if k not in path][:4]:
-            if crosses(i, k):
-                continue
             if len(path) >= 2:
                 j = path[-2]
                 turn = (P[i][0] - P[j][0]) * (P[k][0] - P[i][0]) + (P[i][1] - P[j][1]) * (P[k][1] - P[i][1])
-                if turn < COS40 * G[j][i] * G[i][k]:
+                if turn < COS40 * G[j][i] * G[i][k] or not 0.4 < G[i][k] / G[j][i] < 2.5:
                     continue
-                if not 0.4 < G[i][k] / G[j][i] < 2.5:
-                    continue
-            grow(path + [k])
+            if not crosses(i, k):
+                grow(path + [k])
 
     for i in sorted(range(N), key=lambda k: far[k])[:5]:
         if far[i] <= 18 and D[i][4] < 0.72:

@@ -1,7 +1,9 @@
-"""Race Car 1: drives the planned fastest line of a board it knows, for 60 seconds.
-1-5 = gear (before the start), G = go, SPACE = stop, Q = quit. T = turning test: four circles, needs 1 x 1 m of free space.
+"""Race Car 2: learns the road by itself in the first lap, with its own camera only, then drives the fastest line. 60 seconds.
+1-5 = gear, G = go, SPACE = stop, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
+Every G begins with an empty memory: nothing about a road is kept for a later drive.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
 import csv
+import ctypes
 import gc
 import math
 import multiprocessing as mp
@@ -12,30 +14,37 @@ import socket
 import sys
 import threading
 import time
+from collections import deque
 from multiprocessing import shared_memory
 from pathlib import Path
 
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")    # before numpy, also in the driving process: small matrices are faster with one thread
+os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS",
                       "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
-import place  # noqa: E402
-from gears import BOARD_NAMES, GEARS, START  # noqa: E402
-from race_driver import BOARDS, CIRCLES, RaceDriver  # noqa: E402
+from race_driver import GEARS, RaceDriver  # noqa: E402
 
 SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1"     # arguments: only for testing
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, TITLE, RING = 60.0, "Race Car 1", 64          # RING = how many pictures the window may be behind
+RACE_S, TITLE, RING = 60.0, "Race Car 2", 64          # RING = how many pictures the window may be behind
+GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 HERE = Path(__file__).resolve().parent
 GREEN, RED, WHITE, YELLOW = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255)
+WIDE, HIGH, BAR, ZOOM = 1440, 720, 108, 1.7           # the window: black bar with all the text, under it the whole camera picture, beside that the map
+WORDS = {"LEARN": ("LAP 1: learning the road", GREEN), "RACE": ("RACE: it knows the road now", GREEN),
+         "HOLD": ("line gone, driving from memory of this run", YELLOW), "NO LINE": ("I do not see the line", RED)}
+KEYS = "1-5 = gear   G = go   SPACE = stop   T = turning test (1 x 1 m free)   Q = quit"
+INFO = ("v", "along", "beside", "angle", "quality", "goal", "lost", "laps", "gear", "map_dashes", "state", "gain_left", "gain_right", "power")      # from the driver, one column each
 
 
 def only_one():
-    """Two open windows fight: the idle one keeps sending STOP. A new window therefore closes the old one (Line Car 2 and 3 use the same door)."""
+    """Two open windows fight: the idle one keeps sending STOP. A new window therefore closes the old one (Line Car 2, 3 and Race Car 1 use the same door)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     for _ in range(40):
         try:
@@ -92,6 +101,8 @@ class Doctor(threading.Thread):
                 if new != self.text:
                     print("%s  %s" % new, flush=True)
                 self.text = new
+            else:
+                self.text = "NO PICTURE FROM THE CAR", "It connects again by itself. Looking for the reason..."
             time.sleep(2)
 
 
@@ -172,8 +183,6 @@ class Camera(threading.Thread):
 def first_in_line(most=True):
     """The driving must not wait for other programs, and Windows must not slow it down to save power (a program without a window gets slowed down)."""
     try:
-        import ctypes
-
         class Power(ctypes.Structure):
             _fields_ = [("version", ctypes.c_ulong), ("control", ctypes.c_ulong), ("state", ctypes.c_ulong)]
         k = ctypes.windll.kernel32
@@ -185,20 +194,43 @@ def first_in_line(most=True):
         pass
 
 
-def make_brain(board, gear):
-    q = GEARS[board][gear]
-    return RaceDriver(board, line=str(BOARDS / q["line"]), start_cm=START.get(board), **q["cfg"])
+def when_black_window_closes(what):
+    """Its X (or Ctrl+C) ends every program in it at once, the car would keep its last throttle. So what() runs first, 5 s at most."""
+    try:
+        call = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_ulong)(lambda kind: (what(), 1)[1])
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(call, 1)
+        return call                                            # must be kept as long as the program runs
+    except Exception:
+        return None
+
+
+def laptop():
+    """The battery of this laptop. Without wall power Windows makes the program slower."""
+    try:
+        b = (ctypes.c_ubyte * 12)()
+        if ctypes.windll.kernel32.GetSystemPowerStatus(b) and b[2] <= 100:
+            return "laptop battery %d %%%s" % (b[2], "" if b[0] else ", NOT ON WALL POWER"), WHITE if b[0] else YELLOW if b[2] > 20 else RED
+    except Exception:
+        pass
+    return "", WHITE
+
+
+def thin(P):
+    """200 points are enough for the small map."""
+    return None if P is None or len(P) < 2 else np.asarray(P, np.float32)[::len(P) // 200 + 1, :2]
 
 
 def drive(orders, out, ring_name, source, is_file, car):
-    """The driving process: camera -> eyes -> place -> steering -> car, in one straight loop. The window lives in another process and can never hold it up.
-    A command goes out right after every picture and every 25 ms in between."""
+    """The driving process. The window lives in another process and can never hold it up. Two threads: this one looks at the pictures,
+    "hands" listens to the window and keeps the commands going when a picture takes long."""
     first_in_line()
     cv2.setNumThreads(2)
+    sys.setswitchinterval(0.001)                               # the two threads take turns quickly
     ring = shared_memory.SharedMemory(name=ring_name)
     shots = np.ndarray((RING, 360, 640, 3), np.uint8, ring.buf)
     camera, sock = Camera(source, is_file), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    brain, which, last, t_send, log, errors, cmd, error = None, None, 0, 0.0, [], 0, (0x80, 0x80, "STOP"), None
+    brain, lock, todo, log = RaceDriver(gear=1), threading.Lock(), queue.SimpleQueue(), deque()
+    go, driving, last, t_look, n_look, t_send, errors, cmd, error = False, False, 0, 0.0, 0, 0.0, 0, (0x80, 0x80, "STOP"), None
 
     def send(steer, gas):
         nonlocal errors
@@ -210,99 +242,150 @@ def drive(orders, out, ring_name, source, is_file, car):
         except OSError:
             errors += 1
 
+    def facts():                                               # only for the screen and the log: a mistake here must not stop the car
+        try:
+            return dict(brain.info or {})
+        except Exception:
+            return {}
+
+    def new_commands():                                        # those the window does not have yet
+        return [log.popleft() for _ in range(len(log))]
+
     def steer_now():
         nonlocal cmd, t_send
-        t = time.perf_counter()
-        cmd = brain.act(t) if brain is not None and brain.racing else (0x80, 0x80, "STOP")
-        if t - camera.t > 0.5:
-            cmd = (cmd[0], 0x80, cmd[2])
-        send(cmd[0], cmd[1])
-        t_send = t
-        if brain is not None and brain.racing:
-            log.append((t, cmd[0], cmd[1]))
+        with lock:
+            t = time.perf_counter()
+            cmd = brain.act(t) if go else (0x80, 0x80, "STOP")
+            if t - t_look > 0.5:                               # no picture looked at for half a second: let it roll out
+                cmd = (cmd[0], 0x80, cmd[2])
+            send(cmd[0], cmd[1])
+            t_send = t
+            if go:
+                log.append((t, *cmd, n_look, t_look, facts()))
 
+    def halt():
+        nonlocal go
+        with lock:
+            go = False
+            send(0x80, 0x80)
+
+    def halts():
+        for _ in range(5):
+            halt()
+            time.sleep(0.03)
+
+    def fail(e):                                               # a mistake in the program must stop the car, not let it run on
+        nonlocal error
+        halt()
+        if error is None:
+            error = ("%s: %s" % (type(e).__name__, e))[:110]
+            out.put(("error", error))
+
+    def hands():
+        gone = None
+        while gone is None or time.perf_counter() - gone < 3.0:
+            try:
+                while gone is None and orders.poll():
+                    o = orders.recv()
+                    if o[0] in ("stop", "quit"):               # stand still at once, the rest can wait until the picture is done
+                        halt()
+                    if o[0] == "quit":
+                        gone = time.perf_counter()
+                    todo.put(o)
+            except (EOFError, OSError):                        # the window is gone
+                halt()
+                gone = time.perf_counter()
+                todo.put(("quit",))
+            try:
+                if time.perf_counter() - t_send > GAP_S:
+                    steer_now()
+            except Exception as e:
+                fail(e)
+            time.sleep(0.003)
+        os._exit(1)                                            # the other thread hangs
+
+    def obey(o):
+        nonlocal go, driving, error
+        if o[0] == "gear":
+            brain.set_gear(o[1])
+        elif o[0] == "go":
+            gc.collect()
+            gc.disable()
+            log.clear()
+            error = None
+            brain.start(o[1])
+            go = driving = True
+        elif o[0] == "stop":
+            halt()
+            out.put(("log", new_commands()))
+            gc.enable()
+            if driving:
+                driving = False
+                brain.stop()
+
+    def look(img, t):
+        nonlocal t_look, n_look
+        (brain.see if driving else brain.wait)(img, t)
+        t_look, n_look, took = t, last, time.perf_counter() - t
+        steer_now()
+        m = brain.seen_map() or {}
+        road = thin(m.get("mid")), thin(m.get("line")), m.get("car"), bool(m.get("closed"))
+        return driving, [q[:2] for q in brain.marks], float(brain.laps), facts(), road, took * 1e3
+
+    keep = when_black_window_closes(halts)  # noqa: F841
+    threading.Thread(target=hands, daemon=True).start()
     try:
         while True:
-            while orders.poll():
-                o = orders.recv()
-                if o[0] == "quit":
-                    return
-                if o[0] == "choose":
-                    if which is None or which[0] != o[1]:
-                        brain = make_brain(o[1], o[2])
-                    else:
-                        q = GEARS[o[1]][o[2]]
-                        brain.set_line(str(BOARDS / q["line"]), **q["cfg"])
-                    which = o[1:3]
-                elif o[0] == "go":
-                    gc.collect()
-                    gc.disable()
-                    log.clear()
-                    error = None
-                    brain.start(o[1])
-                elif o[0] == "stop":
-                    brain.stop()
-                    steer_now()
-                    gc.enable()
-                    out.put(("log", list(log)))
+            note = None
             try:
-                if camera.n != last:
-                    last, img, t = camera.n, camera.img, camera.t
-                    note = None
-                    if brain is not None:
-                        (brain.see if brain.racing else brain.wait)(img, t)
-                        took = time.perf_counter() - t
-                        steer_now()
-                        p, a = brain.spot, brain.place.main
-                        note = (brain.racing, brain.on_line, None if p is None else (p.x, p.y, p.th, p.v, p.s, p.side, p.angle, p.sure, p.lost), brain.laps, brain.racer.info.get("e", 0.0),
-                                brain.racer.info.get("goal", 0.0), [q[:2] for q in brain.marks], 0.0 if a is None else a.quality, 0.0 if a is None else a.kappa,
-                                brain.ready or (brain.start_cm is None and len(brain.follow.line) > 0), brain.racer.power, took * 1e3)
-                    shots[last % RING] = img
-                    out.put(("picture", last, t, cmd, errors, note))
-                    continue
-                if time.perf_counter() - t_send > 0.025:
-                    steer_now()
-            except Exception as e:                         # a mistake in the program must stop the car, not let it run on
-                if brain is not None:
-                    brain.stop()
-                send(0x80, 0x80)
-                if error is None:
-                    error = "%s: %s" % (type(e).__name__, e)
-                    out.put(("error", error))
+                while not todo.empty():
+                    o = todo.get()
+                    if o[0] == "quit":
+                        return
+                    obey(o)
+            except Exception as e:
+                fail(e)
+            if camera.n != last:
+                last, img, t = camera.n, camera.img, camera.t
+                try:
+                    note = look(img, t)
+                except Exception as e:
+                    fail(e)
+                shots[last % RING] = img
+                out.put(("picture", last, t, cmd, errors, note, new_commands()))
+                continue
             if camera.ended:
                 out.put(("ended",))
                 time.sleep(0.05)
             camera.fresh.wait(0.004)
             camera.fresh.clear()
-    except (EOFError, OSError):                            # the window is gone
-        pass
     finally:
         camera.on = False
-        for _ in range(5):
-            send(0x80, 0x80)
-            time.sleep(0.03)
+        halts()
         out.cancel_join_thread()
 
 
 class Recording:
-    """original.mp4, overlay.mp4, drive.csv (one line a picture) and commands.csv (every command sent), zipped at the end."""
+    """original.mp4, overlay.mp4, drive.csv (one line a picture) and commands.csv (every command sent), zipped at the end.
+    To play a drive again: picture k of original.mp4 is line k of drive.csv, there is the second it came; frame in commands.csv = the newest picture the driver had looked at."""
 
     def __init__(self, text):
         self.dir = HERE / "Drives" / time.strftime("Drive_%Y%m%d_%H%M%S")
+        while self.dir.exists():                               # two drives in one second
+            self.dir = self.dir.with_name(self.dir.name + "b")
         self.dir.mkdir(parents=True)
         code = cv2.VideoWriter_fourcc(*"mp4v")
         self.original = cv2.VideoWriter(str(self.dir / "original.mp4"), code, 25, (640, 360))
-        self.overlay = cv2.VideoWriter(str(self.dir / "overlay.mp4"), code, 25, (640, 360))
-        self.file = open(self.dir / "drive.csv", "w", newline="")
+        self.overlay = cv2.VideoWriter(str(self.dir / "overlay.mp4"), code, 25, (WIDE // 2, HIGH // 2))
+        self.file = open(self.dir / "drive.csv", "w", newline="", encoding="utf-8")
         self.csv = csv.writer(self.file)
-        self.csv.writerow(["time", "frame", "wheel", "speed", "state", "steer_byte", "gas_byte", "dashes", "bend", "send_errors", "cm_s",
-                           "x", "y", "heading", "along", "beside", "angle", "sure", "lost", "quality", "from_line", "goal", "laps", "power", "look_ms"])
+        self.csv.writerow(["time", "frame", "wheel", "speed", "word", "steer_byte", "gas_byte", "dashes", "send_errors", "x", "y", "heading", *INFO, "look_ms", "more"])
         (self.dir / "about.txt").write_text(text, encoding="utf-8")
         self.commands = []
 
     def add(self, img, shown, row):
         self.original.write(img)
-        self.overlay.write(shown)
+        self.overlay.write(cv2.resize(shown, (WIDE // 2, HIGH // 2), interpolation=cv2.INTER_AREA))
         self.csv.writerow(row)
 
     def close(self, t0):
@@ -311,51 +394,71 @@ class Recording:
         self.file.close()
         with open(self.dir / "commands.csv", "w", newline="") as f:
             w = csv.writer(f)
-            w.writerow(["time", "steer_byte", "gas_byte"])
-            w.writerows(["%.4f" % (t - t0), a, b] for t, a, b in self.commands)
+            w.writerow(["time", "steer_byte", "gas_byte", "word", "frame", "picture_time", *INFO])
+            w.writerows(["%.4f" % (t - t0), steer, gas, word, n, "%.4f" % (seen - t0), *[neat(info.get(k)) for k in INFO]] for t, steer, gas, word, n, seen, info in self.commands)
         shutil.make_archive(str(self.dir), "zip", self.dir)
         return self.dir.name + ".zip"
 
 
-class Chart:
-    """The small map in the corner: the lane, the planned line, the car."""
-
-    def __init__(self, board, line):
-        m, z = place.Map(str(BOARDS / (board + "_map.npz"))), np.load(BOARDS / line)
-        self.k = min(150.0 / m.size[0], 215.0 / m.size[1])
-        self.h, self.w = int(m.size[1] * self.k) + 9, int(m.size[0] * self.k) + 9
-        self.img = np.full((self.h, self.w, 3), 35, np.uint8)
-        for P, c, w in ((m.left, WHITE, 1), (m.right, WHITE, 1), (np.stack([z["x"], z["y"]], 1), YELLOW, 1)):
-            cv2.polylines(self.img, [np.array([self.at(*q) for q in P[::2]], np.int32)], True, c, w, cv2.LINE_AA)
-        self.arrow = None
-        if board in START:
-            i = int(START[board] / m.step) % m.n
-            x, y, a = m.mid[i, 0], m.mid[i, 1], m.head[i]
-            self.arrow = (self.at(x - 9 * math.cos(a), y - 9 * math.sin(a)), self.at(x + 9 * math.cos(a), y + 9 * math.sin(a)))
-
-    def at(self, x, y):
-        return int(4 + x * self.k), int(self.h - 5 - y * self.k)
-
-    def put(self, out, p, on, arrow=False):
-        a = self.img.copy()
-        if arrow and self.arrow:
-            cv2.arrowedLine(a, *self.arrow, GREEN if on else RED, 4, cv2.LINE_AA, tipLength=0.45)
-        if p is not None:
-            c = GREEN if on else RED
-            cv2.circle(a, self.at(p[0], p[1]), 4, c, -1, cv2.LINE_AA)
-            cv2.line(a, self.at(p[0], p[1]), self.at(p[0] + 9 * math.cos(p[2]), p[1] + 9 * math.sin(p[2])), c, 2, cv2.LINE_AA)
-        out[64:64 + self.h, 636 - self.w:636] = a
+def neat(v):
+    return "" if v is None else "%.3f" % v if isinstance(v, (float, np.floating)) else v
 
 
-def draw(img, big, color, small, marks=(), chart=None, p=None, on=False, arrow=False):
-    out = img.copy()
+def write(out, y, size, thick, *parts):
+    """One line of text in the black bar. Too long: smaller letters, so that nothing is ever cut off."""
+    parts, font, gap = [q for q in parts if q[0]], cv2.FONT_HERSHEY_SIMPLEX, 26
+    need = sum(cv2.getTextSize(q, font, size, thick)[0][0] for q, _ in parts)
+    size, x = size * min((WIDE - 30 - gap * len(parts)) / max(need, 1), 1.0), 14
+    for q, color in parts:
+        cv2.putText(out, q, (x, y), font, size, color, thick, cv2.LINE_AA)
+        x += cv2.getTextSize(q, font, size, thick)[0][0] + gap
+
+
+def draw_road(out, road):
+    """What the car has learned so far: the middle of the road yellow, the planned line green, the car a dot with a nose. Always scaled to fit."""
+    out[:] = 35
+    mid, line, car, closed = road or (None, None, None, False)
+    P = [q for q in (mid, line, None if car is None else np.array([car[:2]], np.float32)) if q is not None]
+    if not P or not all(np.isfinite(q).all() for q in (mid, line, car) if q is not None):
+        return
+    P, h, w = np.concatenate(P), out.shape[0], out.shape[1]
+    low, high = P.min(0), P.max(0)
+    k = min((w - 50) / max(high[0] - low[0], 60.0), (h - 50) / max(high[1] - low[1], 60.0))
+    x0, y0 = w / 2 - k * (low[0] + high[0]) / 2, h / 2 + k * (low[1] + high[1]) / 2
+    for Q, color, thick in ((mid, YELLOW, 2), (line, GREEN, 3)):
+        if Q is not None:
+            cv2.polylines(out, [np.stack([x0 + k * Q[:, 0], y0 - k * Q[:, 1]], 1).round().astype(np.int32)], closed, color, thick, cv2.LINE_AA)
+    if car is not None:
+        x, y = int(x0 + k * car[0]), int(y0 - k * car[1])
+        cv2.circle(out, (x, y), 8, WHITE, -1, cv2.LINE_AA)
+        cv2.line(out, (x, y), (int(x + 22 * math.cos(car[2])), int(y - 22 * math.sin(car[2]))), WHITE, 3, cv2.LINE_AA)
+
+
+def draw(img, head, color, second, third="", marks=(), road=None):
+    out = np.zeros((HIGH, WIDE, 3), np.uint8)
+    pic = cv2.resize(img, (int(640 * ZOOM), int(360 * ZOOM)))
     for q in marks:
-        cv2.circle(out, (int(q[0]), int(q[1])), 5, (0, 255, 255), 2, cv2.LINE_AA)
-    cv2.rectangle(out, (0, 0), (640, 58), (0, 0, 0), -1)
-    cv2.putText(out, big, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2, cv2.LINE_AA)
-    cv2.putText(out, small, (10, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1, cv2.LINE_AA)
-    if chart is not None:
-        chart.put(out, p, on, arrow)
+        cv2.circle(pic, (int(q[0] * ZOOM), int(q[1] * ZOOM)), 8, (0, 255, 255), 2, cv2.LINE_AA)
+    out[BAR:, :pic.shape[1]] = pic
+    draw_road(out[BAR:, pic.shape[1]:], road)
+    write(out, 42, 1.3, 3, (head, color))
+    write(out, 74, 0.7, 2, *second)
+    write(out, 99, 0.6, 1, (third, RED if third.startswith("ERROR") else WHITE), laptop())
+    return out
+
+
+def last_commands(notes):
+    """What the driving part still sends until it has stopped."""
+    out, t = [], time.perf_counter()
+    while time.perf_counter() - t < 1.0:
+        try:
+            q = notes.get(timeout=0.05)
+        except queue.Empty:
+            continue
+        if q[0] in ("picture", "log"):
+            out += q[-1]
+        if q[0] == "log":
+            break
     return out
 
 
@@ -370,22 +473,15 @@ def main():
     worker.start()
     seen = Seen()
     doctor = Doctor(seen)
-    black = np.zeros((360, 640, 3), np.uint8)
-    boards = [b for b in GEARS if GEARS[b]]
-    board, gear, chart = boards[0], 1, None
-
-    def choose(b, g):
-        nonlocal board, gear, chart
-        board, gear = b, g
-        orders.send(("choose", b, g))
-        chart = Chart(b, GEARS[b][g]["line"])
-
-    choose(board, gear)
-    rec, start, note, lap_t, laps, problem, closing, test, done = None, None, "", [], 0.0, None, None, False, False
+    black, leave = np.zeros((360, 640, 3), np.uint8), threading.Event()
+    keep = when_black_window_closes(lambda: (leave.set(), time.sleep(4.8)))  # noqa: F841
+    rec, start, note, lap_t, laps, problem, closing, done, gear, t_dashes = None, None, "", [], 0.0, None, None, False, 1, -9.0
+    cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
     while True:
         key = cv2.waitKey(1) & 0xFF
         now = time.perf_counter()
-        if key in (ord("q"), ord("Q"), 27, ord("/")) or told_to_close(door):
+        shut = cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1                # its X was pressed
+        if key in (ord("q"), ord("Q"), 27, ord("/")) or shut or leave.is_set() or told_to_close(door):
             break
         if not worker.is_alive():
             problem = problem or "the driving part has stopped"
@@ -396,17 +492,18 @@ def main():
         if start is not None and closing is None and (key == ord(" ") or now - start > RACE_S or problem or done):
             orders.send(("stop",))
             closing = now
-        if start is None:
-            test = key in (ord("t"), ord("T"), 0xE0, 0xD0)                            # the last two: the same key on a Hebrew keyboard
+        if start is None:                                                             # the numbers: the same keys on a Hebrew keyboard
+            test = key in (ord("t"), ord("T"), 0xE0, 0xD0)
             if (test or key in (ord("g"), ord("G"), 13, 0xF2, 0xE2)) and seen.img is not None:
-                rec = Recording("turning test: %s" % CIRCLES if test else "%s, gear %d: %s" % (board, gear, GEARS[board][gear]))
+                rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "gear %d: %s" % (gear, GEARS[gear - 1]), laptop()[0]))
                 orders.send(("go", test))
                 rec.t0, start, note, lap_t, laps, problem, closing, done = now, now, "", [now], 0.0, None, None, False
-            elif ord("1") <= key <= ord("9") and key - ord("0") in GEARS[board]:
-                choose(board, key - ord("0"))
-            elif key in (ord("b"), ord("B"), 0xF0) and len(boards) > 1:
-                choose(boards[(boards.index(board) + 1) % len(boards)], 1)
-        shown = None
+            elif ord("1") <= key < ord("1") + len(GEARS):
+                gear = key - ord("0")
+                orders.send(("gear", gear))
+            elif key == ord(" "):                                                     # stop always works
+                orders.send(("stop",))
+        shown, speed = None, ("GEAR %d: %s" % (gear, GEARS[gear - 1]["name"]), YELLOW)
         for _ in range(40):
             try:
                 q = notes.get_nowait()
@@ -416,46 +513,55 @@ def main():
                 problem = q[1]
             elif q[0] == "ended":
                 seen.ended = True
-            elif q[0] == "log" and rec is not None:
-                rec.commands = q[1]
+            elif q[0] == "log" and closing is not None:
+                rec.commands += q[1]
                 closing = -1.0
             elif q[0] == "picture":
-                n, t, (steer, gas, word), errors, x = q[1:]
+                n, t, (steer, gas, word), errors, x, sent = q[1:]
+                if rec is not None:
+                    rec.commands += sent
+                if time.perf_counter() - t > 2.0:              # this window slept (the mouse held it): the picture is overwritten by now
+                    continue
                 img = shots[n % RING].copy()
                 seen.img, seen.t = img, t
-                if x is None:
-                    continue
-                racing, on, p, way, e, goal, marks, quality, kappa, ready, power, took = x
+                racing, marks, way, info, road, took = x or (False, [], 0.0, {}, None, 0.0)
+                if len(marks) >= 3:
+                    t_dashes = t
+                if start is None:
+                    ok = t - t_dashes < 0.3
+                    hint = "The car may stand anywhere on the road. In lap 1 it learns the road, then it races." if ok else "Fewer than 3 dashes are seen. G works all the same."
+                    shown = draw(img, "READY: press G" if ok else "Put the car on the road, dashes in front of it", GREEN if ok else RED, (speed, (KEYS, WHITE)),
+                                 "ERROR " + problem if problem else note + "    The next G begins with an empty memory." if note else hint, marks, road)
                 if start is None or not racing:
-                    if start is None:
-                        g = GEARS[board][gear]
-                        keys = "1-%d = gear%s   T = turning test   SPACE = stop   Q = quit" % (len(GEARS[board]), "   B = board" if len(boards) > 1 else "")
-                        shown = draw(img, "%s   GEAR %d: %s" % ("READY: press G" if ready else BOARD_NAMES[board], gear, g["name"]), GREEN if ready else RED,
-                                     (note + "   " if note else "") + (keys if ready else "" if note else "Put the car on the red arrow of the map.   T = turning test (1 x 1 m free)"), marks, chart, None, ready, True)
                     continue
                 laps = way
                 if laps >= len(lap_t):
                     lap_t.append(now)
                 last_lap = "   last lap %.1f s" % (lap_t[-1] - lap_t[-2]) if len(lap_t) > 1 else ""
-                v = p[3] if p is not None else 0.0
                 done = word == "TEST DONE"
-                shown = draw(img, "TURNING TEST   SPACE = stop" if word.startswith("TEST") else "%4.1f s   %.1f laps%s" % (max(RACE_S - (now - start), 0.0), laps, last_lap), GREEN if on else RED,
-                             "%s   %2.0f cm/s   steering %d   throttle %d %%   SPACE = stop" % (
-                                 {"RACE": "RACE LINE", "BLIND": "RACE LINE, eyes lost it"}.get(word, word if word.startswith("TEST") else "looking for my place, following the dashes"), v, steer, round((gas - 128) / 1.27)),
-                             marks, chart, p, on)
+                what, color = WORDS.get(word, (word, YELLOW))
+                if word == "LEARN" and laps > 1.5:             # the first lap was not enough
+                    what = "LAP %d: still learning the road" % (laps + 1)
+                shown = draw(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "%4.1f s left   %.1f laps   %s" % (max(RACE_S - (now - start), 0.0), laps, what), color,
+                             (speed, ("%2.0f cm/s now%s   steering %d   throttle %d %%   SPACE = stop   Q = quit" % (info.get("v") or 0.0, last_lap, steer, round((gas - 128) / 1.27)), WHITE)),
+                             "ERROR " + problem if problem else "", marks, road)
                 if t >= start:
-                    row = ["%.3f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks), "%.4f" % kappa, errors, "%.1f" % v]
-                    row += [""] * 14 if p is None else ["%.2f" % p[0], "%.2f" % p[1], "%.3f" % p[2], "%.1f" % p[4], "%.2f" % p[5], "%.3f" % p[6], "%.2f" % p[7], int(p[8]),
-                                                       "%.2f" % quality, "%.2f" % e, "%.1f" % goal, "%.3f" % laps, "%.2f" % power, "%.1f" % took]
-                    rec.add(img, shown, row)
+                    info.setdefault("laps", laps)
+                    rec.add(img, shown, ["%.4f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks), errors,
+                                         *([""] * 3 if road[2] is None else ["%.2f" % road[2][0], "%.2f" % road[2][1], "%.3f" % road[2][2]]),
+                                         *[neat(info.get(k)) for k in INFO], "%.1f" % took, " ".join("%s=%s" % (k, neat(v)) for k, v in info.items() if k not in INFO)])
         if closing is not None and (closing < 0 or now - closing > 1.5 or not worker.is_alive()):
-            note = "%.1f laps. Saved: Drives\\%s" % (laps, rec.close(rec.t0))
+            if closing > 0:                                    # the driving part did not answer
+                stop_car()
+            best = ", best lap %.1f s" % min(b - a for a, b in zip(lap_t, lap_t[1:])) if len(lap_t) > 1 else ""
+            note = "%s. Saved: Drives\\%s" % ("Turning test" if test else "%.1f laps%s" % (laps, best), rec.close(rec.t0))
             print(note + ("   ERROR " + problem if problem else ""), flush=True)
             rec = start = closing = None
         if shown is not None:
-            cv2.imshow(TITLE, cv2.resize(shown, (1280, 720)))
+            cv2.imshow(TITLE, shown)
         elif now - seen.t > 1.0:
-            cv2.imshow(TITLE, cv2.resize(draw(black if seen.img is None else seen.img, doctor.text[0], RED, doctor.text[1]), (1280, 720)))
+            cv2.imshow(TITLE, draw(black if seen.img is None else seen.img, doctor.text[0], RED, ((doctor.text[1], WHITE),),
+                                   "Q = quit" if start is None else "The throttle is off until the picture is back.   SPACE = stop   Q = quit"))
             time.sleep(0.03)
         else:
             time.sleep(0.004)
@@ -463,6 +569,9 @@ def main():
             break
     doctor.on = False
     try:
+        if rec is not None:                                    # Q or X in the middle of a drive
+            orders.send(("stop",))
+            rec.commands += last_commands(notes)
         orders.send(("quit",))
     except OSError:
         pass
