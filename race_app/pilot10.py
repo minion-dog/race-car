@@ -89,6 +89,14 @@ DEFAULTS = {
     "hold_by_road": True,     # line lost: keep turning the way the ROAD was bending, not the way the wheel happened to be
                               #   (driver 9 used the wheel: after steering back to the dashes it could hold the wrong way)
     "hold_bend_rad": 0.30,
+    # ---- v11 (21 Dec evening): the car sets its own throttle. REAL (21 Dec, 20:46 run): at 0x96 the car crawled 1-8 cm/s
+    # ---- (on 20 Dec the same byte gave 23 cm/s). Rule: no keys during a race. So: measure the speed from the dashes and
+    # ---- raise the cruise byte until the car really rolls; lower it if it is too fast.
+    "speed_target_cm_s": 15.0,  # like the team in his 21:23 video: slow, steady, no exits (about 15 cm/s)
+    "speed_band_cm_s": 3.0,   # inside target +- band: leave the byte alone
+    "speed_step_s": 0.35,     # at most one byte step this often
+    "cruise_min": 0x96,       # never below the old cruise byte (in the replica, lower bytes stalled in bends)
+    "cruise_max": 0xA4,
 }
 
 
@@ -283,6 +291,8 @@ class Pilot:
         self.eyes.out_bias = float(self.cfg["horizon_bias"]) if self.cfg["horizon_auto"] else 0.0
         self.map = None
         self.power = None
+        self.cruise_now = int(self.cfg["cruise_byte"])          # the throttle the car found it needs (kept over put-backs)
+        self.t_adapt = -1e9
         self.reset()
 
     def reset(self):
@@ -462,7 +472,15 @@ class Pilot:
             state = "LOST" if self.driving or self.t_hold is not None else "STAND"
 
         # ---- throttle ----
-        cruise = int(np.clip(c["cruise_byte"], 0x80, 0xA8))
+        if state == "GO" and abs(self.s) < 0.3 and (self.rolling or t - self.t_go > 1.0) and not self.pushing and self.v is not None and t - self.t_adapt >= c["speed_step_s"]:
+            if self.v_show < c["speed_target_cm_s"] - c["speed_band_cm_s"]:
+                self.cruise_now += 1; self.t_adapt = t
+            elif self.v_show > c["speed_target_cm_s"] + 2 * c["speed_band_cm_s"]:
+                self.cruise_now -= 3; self.t_adapt = t                  # much too fast: come down quickly
+            elif self.v_show > c["speed_target_cm_s"] + c["speed_band_cm_s"]:
+                self.cruise_now -= 1; self.t_adapt = t
+            self.cruise_now = int(np.clip(self.cruise_now, c["cruise_min"], c["cruise_max"]))
+        cruise = int(np.clip(self.cruise_now, 0x80, 0xA8))
         if state in ("GO", "HOLD"):
             if not self.driving:                                   # throttle goes on from a stop: push
                 self.driving, self.rolling = True, False
@@ -506,6 +524,6 @@ class Pilot:
         self.info = dict(state=shown, mode=state, u=self.s, v=self.v_show, v_now=self.v, nudge=0, pushes=self.pushes, pushing=self.pushing,
                          standing=self.stand_t, yaw=0.0, free=(chain[-1][0] if chain else 0.0),
                          n_solid=0, n_dash=self.eyes.n_marks, n_row=len(chain), specks=self.eyes.n_other,
-                         r_left=0.0, r_right=0.0, plan=plan, target=target, no_power=False, rolling=self.rolling,
+                         r_left=0.0, r_right=0.0, plan=plan, target=target, no_power=False, rolling=self.rolling, cruise=self.cruise_now,
                          horizon=self.eyes.out_horizon, horizon_read=self.hz_read)
         return wheel, thr, self.info
