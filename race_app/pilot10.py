@@ -13,6 +13,7 @@ Every change in the driving comes from something MEASURED, on our car unless it 
 
 NOT driven on the real car yet. Checked on his real recordings (what it sees and sends) and in the replica of his boards.
 """
+import warnings
 from dataclasses import dataclass
 
 import cv2
@@ -40,7 +41,7 @@ class Cam:
 
 
 DEFAULTS = {
-    # ---- every number says where it comes from: OURS = measured on our car from his recordings,
+    # ---- every number says where it comes from: OURS = measured on our car from our recordings,
     # ---- OTHER TEAM = measured by a classmate team on the same car model, GUESS = not measured ----
     "cruise_byte": 0x96,      # OURS (23:15 run, 20 Dec): 0x96 rolls at about 22.5 cm/s on a fresh battery. + / - change it
     "boost_max": 0,           # OTHER TEAM (Gashaw-ambaw): at full lock the front wheels scrub and 0x93-0x96 only crawls;
@@ -75,7 +76,15 @@ DEFAULTS = {
     "min_dashes": 3,          # how many marks in a row make "the dashed line"
     "far_cm": 40.0,           # marks farther than this are ignored
     "contrast": 0.55,         # a pixel belongs to a mark if it is darker than this share of the board around it
-    "ink": 0.36,              # and the whole mark must be this dark: real ink is 0.10-0.30, a floor joint 0.4+
+    "ink": 0.42,              # and the whole mark must be this dark. REAL (21 Dec films): pale dashes are 0.36-0.41, so the old
+                              #   limit of 0.36 threw real dashes away
+    # ---- v19: when the dashes are out of view, steer by the SOLID edge lines (they are still in the picture in the bends)
+    "use_edges": False,       # OFF: accurate on the real films (90 % within 1.4 cm) but in the replica more exits (11 vs 2, 14 vs 5)
+    "edge_s": 2.5,            # at most this long without one real dash row
+    "orient": False,          # read the dash row in the direction the lane was going (in hairpins it was sometimes read backwards)
+    "edge_lock": False,        # REPLICA: edge lines alone steered too little in the pink U-turns (12 exits against 5)
+    "edge_lock_from": 0.0,    # ... unless the edge lines say the other way (or less than this)
+    "edge_gate_cm": 3.5,      # an edge line may move the expected middle of the lane by this much, not more
     # ---- the camera does not sit the same way every run. The row read from the dashes was 177 to 208 in the runs of
     # ---- 20 Dec; the driver assumes 195. v9 only READS the row and logs it (columns horizon_read / horizon_used).
     # ---- Using it is switched off: in the replica, where the true row is known, the reading was up to 8 rows off after
@@ -114,6 +123,7 @@ class Eyes:
         self.n_other = 0                                        # dark things that are not dashes
         self.row_px = []                                        # the same row in the picture: [(u, v)] nearest first
         self.out_bias = 0.0                                     # rows added to the horizon when the row is put on the floor
+        self.solid = np.zeros((0, 2))                           # floor points (cm) of the long lines in this picture
         self.top = int(cam.horizon + cam.height_cm * cam.f / cfg["far_cm"])
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (57, 57))    # wider than the nearest dash (about 40 px)
 
@@ -134,6 +144,14 @@ class Eyes:
         n, lab, stats, _ = cv2.connectedComponentsWithStats(dark, 8)
         marks, other = [], 0
         H, W = roi.shape
+        self.solid = np.zeros((0, 2))
+        if n > 1 and c["use_edges"]:                                            # long dark lines = the edges of the lane
+            big = np.flatnonzero(np.maximum(stats[1:, 2], stats[1:, 3]) >= 70) + 1
+            if len(big):
+                vv, uu = np.nonzero(np.isin(lab, big))
+                X_, Y_ = cam.to_floor(uu.astype(float), np.maximum(vv + self.top, cam.horizon + 2.0))
+                near = X_ < 26.0
+                self.solid = np.stack([X_[near], Y_[near]], 1)
         for i in range(1, n):
             x, y, w, h, area = stats[i]
             if area < 14:
@@ -155,7 +173,7 @@ class Eyes:
             long_, short = max(s1, s2), min(s1, s2)
             cx_, cy_ = float(G[:, 0].mean()), float(G[:, 1].mean())
             cut = y + h >= H - 1                                                # the nearest dash may be cut by the bottom edge
-            # REAL marks (his recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
+            # REAL marks (our recordings): white board 1#: about 1.0 x 0.6 cm, 2.3 cm apart, 0.10-0.24 as dark as the board.
             # Pink board: 2-4 cm long, 0.3-0.8 wide, 0.13-0.27. Floor joints and shadows are faint (0.4 and more).
             ink = float(roi[y:y + h, x:x + w][sub > 0].mean()) / max(float(closed[y:y + h, x:x + w][sub > 0].mean()), 1.0)
             ok = ((0.55 if not cut else 0.4) <= long_ <= 4.8 and 0.28 <= short <= 1.9 and long_ <= 11.0 * short
@@ -340,6 +358,8 @@ class Pilot:
         self.power = None
         self.row_votes = []                                      # camera rows read from the lane width (kept over put-backs)
         self.n_pic = 0
+        self.flips = 0
+        self.halves = []                                         # half the lane width in cm, measured while dashes and edges are both seen
         self.cruise_now = int(self.cfg["cruise_byte"])          # the throttle the car found it needs (kept over put-backs)
         self.t_adapt = -1e9
         self.reset()
@@ -364,7 +384,80 @@ class Pilot:
         self.bend_mem = 0.0        # which way the road ahead was bending when it was last seen (+ = left), fades in half a second
         self.hz_votes = []         # horizon rows from the first clear pictures after this reset
         self.hz_done = False       # the row is read once per start (G, or after the car was moved) and then kept for the run
+        self.mem = None            # (time, row) the middle of the lane as last known, in the car's frame at that time
+        self.t_real = -1e9         # last time a REAL dash row was seen
+        self.edge_dir = None       # (time, side) the way the road was bending when the dashes went out of view
+        self.by_edges = False      # this picture was driven by the edge lines
         self.info = {}
+
+    def _moved(self, row, t0, t1):
+        """A row seen in the picture of t0, as it should look in the picture of t1 (from speed and the commands sent)."""
+        c = self.cfg
+        D, v = float(c["delay_s"]), float(self.v_show)
+        x = y = th = 0.0
+        n = max(1, int(np.ceil((t1 - t0) / 0.02)))
+        dt = (t1 - t0) / n
+        times = [q[0] for q in self.sent]
+        for i in range(n):
+            tc = t0 + (i + 0.5) * dt - D
+            j = int(np.searchsorted(times, tc)) - 1
+            k = self._kappa_of(self.sent[max(j, 0)][1]) if self.sent else 0.0
+            ds = v * dt
+            x += ds * np.cos(th + 0.5 * k * ds); y += ds * np.sin(th + 0.5 * k * ds); th += k * ds
+        ca, sa = np.cos(th), np.sin(th)
+        X, Y = row[:, 0] + c["cam_ahead_cm"] - x, row[:, 1] - y
+        return np.stack([ca * X + sa * Y - c["cam_ahead_cm"], -sa * X + ca * Y], 1)
+
+    def _sides(self, row):
+        """For points along a row: distance to the nearest solid line on the left and on the right (nan = none in view)."""
+        P = np.asarray(row, float)
+        seg = np.hypot(np.diff(P[:, 0]), np.diff(P[:, 1]))
+        al = np.concatenate([[0.0], np.cumsum(seg)])
+        q = np.arange(0.0, al[-1] + 1e-6, 1.5)
+        L = np.stack([np.interp(q, al, P[:, 0]), np.interp(q, al, P[:, 1])], 1)
+        T = np.gradient(L, axis=0) if len(L) >= 2 else np.array([[1.0, 0.0]])
+        T /= np.maximum(np.linalg.norm(T, axis=1, keepdims=True), 1e-6)
+        N = np.stack([-T[:, 1], T[:, 0]], 1)                       # to the left
+        left, right = np.full(len(L), np.nan), np.full(len(L), np.nan)
+        S = self.eyes.solid
+        for i in range(len(L)):
+            if len(S) == 0 or L[i, 0] < 3.0:
+                continue
+            d = S - L[i]
+            lat = d[np.abs(d @ T[i]) < 0.6] @ N[i]
+            a, b = lat[(lat > 1.5) & (lat < 9.5)], lat[(lat < -1.5) & (lat > -9.5)]
+            if len(a) >= 2:
+                left[i] = np.percentile(a, 15)
+            if len(b) >= 2:
+                right[i] = -np.percentile(b, 85)
+        return q, L, N, left, right
+
+    def _by_edges(self, t):
+        """The middle of the lane from the solid edge lines: the last known row, moved with the car, then shifted sideways so
+        that the edge lines in this picture are half a lane away from it. None when they do not say."""
+        c = self.cfg
+        if self.mem is None or not c["use_edges"] or t - self.t_real > c["edge_s"] or t - self.mem[0] > 0.5:
+            return None
+        row = self._moved(self.mem[1], self.mem[0], t)
+        row = row[row[:, 0] > -2.0]
+        if len(row) < 3:
+            return None
+        q, L, N, left, right = self._sides(row)
+        half = float(np.median(self.halves)) if len(self.halves) >= 5 else 0.5 * c["lane_cm"]
+        sh = np.nanmean(np.stack([left - half, half - right]), axis=0) if (np.isfinite(left) | np.isfinite(right)).any() else None
+        if sh is None:
+            return None
+        ok = np.isfinite(sh) & (np.abs(sh) <= c["edge_gate_cm"])
+        if ok.sum() < 3 or np.ptp(q[ok]) < 3.0:
+            return None
+        deg = 2 if ok.sum() >= 7 and np.ptp(q[ok]) >= 9.0 else 1
+        co = np.polyfit(q[ok], sh[ok], deg)
+        if np.median(np.abs(np.polyval(co, q[ok]) - sh[ok])) > 0.8:
+            return None
+        s_ = np.clip(np.polyval(co, np.clip(q, q[ok].min(), q[ok].max())), -c["edge_gate_cm"], c["edge_gate_cm"])
+        new = L + s_[:, None] * N
+        new = new[(new[:, 0] > 2.0) & (q <= q[ok].max() + 3.0)]
+        return new if len(new) >= 3 else None
 
     def _kappa_of(self, wheel):
         m = self.cfg["steer_map"]
@@ -491,11 +584,47 @@ class Pilot:
                             self.prev = None
                         self.hz_done = True
         target = None
+        real = bool(chain)
+        self.by_edges = False
+        with np.errstate(all="ignore"), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            if real and c["orient"] and self.mem is not None and t - self.mem[0] <= 0.5 and self.driving:
+                old = self._moved(self.mem[1], self.mem[0], t)     # in a hairpin the nearest dash is not always the next one:
+                C_ = np.array(chain, float)                        #   read the row in the direction the lane was going
+                Tn = np.gradient(old, axis=0); Tn /= np.maximum(np.linalg.norm(Tn, axis=1, keepdims=True), 1e-6)
+                Dd = np.linalg.norm(C_[:, None] - old[None], axis=2)
+                j_, near_ = Dd.argmin(1), Dd.min(1) < 4.0
+                Tc = np.gradient(C_, axis=0); Tc /= np.maximum(np.linalg.norm(Tc, axis=1, keepdims=True), 1e-6)
+                if near_.sum() >= 2 and float(np.mean((Tc * Tn[j_]).sum(1)[near_])) < -0.3:
+                    chain = chain[::-1]
+                    self.flips += 1
+            if real:
+                self.t_real = t
+                self.mem = (t, np.array(self._extend(chain), float))
+                if self.n_pic % 5 == 0 and c["use_edges"]:
+                    _, _, _, a_, b_ = self._sides(np.array(chain, float))
+                    if np.isfinite(a_).sum() >= 3 and np.isfinite(b_).sum() >= 3:
+                        h_ = 0.5 * float(np.nanmedian(a_) + np.nanmedian(b_))
+                        if 3.8 <= h_ <= 7.5:
+                            self.halves = (self.halves + [h_])[-41:]
+            elif self.driving:
+                e_ = self._by_edges(t)
+                if e_ is not None:
+                    chain = [tuple(p_) for p_ in e_]
+                    self.mem = (t, np.array(self._extend(chain), float))
+                    self.by_edges = True
         self.n_seen = self.n_seen + 1 if chain else 0
         row_ok = bool(chain) and (self.driving or self.n_seen >= c["start_frames"])
         if row_ok:
             self.t_seen = t
             s, target = self._steer_for(chain, t)
+            if self.by_edges and c["edge_lock"]:                   # dashes gone in a tight bend: never steer LESS than the old rule
+                if self.edge_dir is None:                          #   (full lock the way the road was going), for hold_s at most
+                    self.edge_dir = (t, float(np.sign(self.bend_mem)) if abs(self.bend_mem) >= c["hold_bend_rad"] else 0.0)
+                if self.edge_dir[1] and t - self.edge_dir[0] <= c["hold_s"] and (s * self.edge_dir[1] > c["edge_lock_from"]):
+                    s = self.edge_dir[1]
+            elif not self.by_edges:
+                self.edge_dir = None
             self.s = c["smooth"] * self.s + (1.0 - c["smooth"]) * s
             self.turn_mem *= 0.90                                  # fades in about half a second of pictures
             if abs(self.s) > abs(self.turn_mem):
@@ -508,11 +637,11 @@ class Pilot:
                 if abs(bend) > abs(self.bend_mem):
                     self.bend_mem = bend
         # ---- the speed, measured from the dashes themselves ----
-        self.v = dash_speed(self.prev, list(chain), t)
+        self.v = dash_speed(self.prev, list(chain), t) if real else None
         if self.v is not None:
             self.v_show += (max(self.v, 0.0) - self.v_show) * 0.4
         dt = min(max(t - self.prev[0], 0.0), 0.25) if self.prev is not None else 0.0
-        self.prev = (t, list(chain))
+        self.prev = (t, list(chain)) if real else (t, [])
         seen = (t - self.t_seen) <= c["lost_s"]
 
         # ---- which state ----
