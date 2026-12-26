@@ -35,6 +35,13 @@ THROWN_CM, THROWN = 10.0, 0.6       # a hit from the side: so far (cm) and so fa
 FASTER = 5                          # the gear in which a car drives that has been on its road for some laps
 SAMPLES = 200                       # two roads are compared at so many places of the lap
 PIECE_CM = 60.0                     # so much road the car uses at the same time: what it sees, and what it drives in the next second
+HELD_V, HELD_DROP = 8.0, 4.0        # held_before_bends: something holds the car at this speed, where the plan gets slower by so much (cm/s)
+HELD_AHEAD_S = 0.25                 # within so many seconds
+CAUGHT_UP, HELD_MOST_S = 0.75, 3.0  # it has caught up when it drives this share of the planned speed. After so long nobody waits any more (s)
+STANDS = 1.0                        # slower than this the car stands (cm/s)
+LOOK_MOST_S = 6.0                   # so long first_look waits for the road (s)
+LOCKED = 0x00, 0xFF                 # the wheels as far to the left and to the right as they go
+FITS_CM, SWING_CM = 0.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm
 
 # =====================================================================
 # IN OTHER PROCESSES
@@ -78,15 +85,19 @@ def new_race(seed: int, shape: str, tight: bool = False, reverse: bool = False, 
 # =====================================================================
 
 
-def whole_run(seed: int, shape: str, race_s: float = 0.0, *, straight: float | None = None, slow: bool | None = None, watch: bool = False, **more) -> dict:
+def whole_run(seed: int, shape: str, race_s: float = 0.0, *, straight: float | None = None, slow: bool | None = None, turns: tuple[float, float] | None = None,
+              watch: bool = False, **more) -> dict:
     """The warm-up lap, and then so many seconds of the race. Returns everything that the tests want to know about it.
 
     straight: the car is put down where the road is straight for only so many cm. slow: True or False = the car that answers to the steering slowest or quickest.
+    turns: how strongly the car turns to the left and to the right, against the usual car (1 = the same).
     watch: also write down which files are opened. more: see new_race.
     """
     race = new_race(seed, shape, **more)
     if slow is not None:
         race.habits.update({name: sim.HABITS[name][slow] for name in ("dead", "wheels")})
+    if turns is not None:
+        race.steer_left, race.steer_right = turns
     if straight is not None or slow is not None:
         race.put(race.place if straight is None else race.board.before_bend(straight))
     race.start()
@@ -117,9 +128,29 @@ def road_facts(race: sim.Race) -> dict:
 
 
 def needless_backs(race: sim.Race) -> list[float]:
-    """Returns the moments (s) when the car began to roll back although its middle had not been over a solid line within the last second."""
-    begins = [b[0] for a, b in zip(race.commands, race.commands[1:]) if b[3] == "BACK" and a[3] != "BACK"]
-    return [t for t in begins if max((beyond(race.board, q) for q in race.path if t - 1.0 < q[0] <= t), default=-9.0) < 0]
+    """Returns the moments (s) when the car began to roll back without a good reason. There are two: its middle was over a solid line within the last second,
+    or it still learned the road, its wheels were at the stop, and the turn did not fit all the same (see does_not_fit)."""
+    begins = [(b[0], a[1], a[3]) for a, b in zip(race.commands, race.commands[1:]) if b[3] == "BACK" and a[3] != "BACK"]
+    return [t for t, steer, word in begins if max((beyond(race.board, q) for q in race.path if t - 1.0 < q[0] <= t), default=-9.0) < 0
+            and not (word == "LEARN" and steer in LOCKED and does_not_fit(race, t, steer))]
+
+
+def does_not_fit(race: sim.Race, t: float, steer: int) -> bool:
+    """The car goes on from its true place at time t with the wheels at the stop. Does its middle come over the outer line of the bend, or nearer to it than FITS_CM, before the car has come round?"""
+    _, x, y, way, v = [q for q in race.path if q[0] <= t][-1]
+    turn, half = (1, race.board.half_right) if steer == LOCKED[0] else (-1, race.board.half_left)               # to the left the right line is the outer one
+    bend = race.tightest(steer, v)
+    for _ in range(int(SWING_CM / 0.5)):
+        way += 0.5 * bend
+        x, y = x + 0.5 * math.cos(way), y + 0.5 * math.sin(way)
+        middle = np.array([x + sim.MIDDLE * math.cos(way), y + sim.MIDDLE * math.sin(way)])
+        i = int(np.hypot(*(race.board.mid - middle).T).argmin())
+        side, angle = turn * float((middle - race.board.mid[i]) @ race.board.normal[i]), turn * (way - float(race.board.way[i]))
+        if -side - float(half[i]) > -FITS_CM:
+            return True
+        if side > 0 and math.sin(angle) > 0.15:                     # it looks to the inside of the bend and is there: it has come round
+            return False
+    return False
 
 
 def beyond(board: sim.Board, pose: tuple) -> float:
@@ -199,6 +230,82 @@ def throw_off(seed: int, shape: str, side: int) -> dict:
     return out
 
 
+def held_before_bends(seed: int, shape: str, seconds: float) -> dict:
+    """In the race something holds the car for a moment wherever its plan gets slower: it drives only HELD_V cm/s then, less than everything that is planned there.
+
+    That is what the film of drive 200600 (26 Dec) shows before a bend. Returns for every time how many seconds it took until the car was almost as fast as planned.
+    """
+    race = new_race(seed, shape, rough=True)
+    race.start()
+    race.run(WARM_S, word="RACE")
+    out = dict(raced=race.command[2] == "RACE", before=race.story(), slow_s=[])
+    if out["raced"]:
+        race.run(1.0)
+        driver, until, held = race.driver, race.t + seconds, None
+        while race.t < until and race.end is None:
+            race.run(0.02)
+            now = planned(driver)
+            if held is None and race.command[2] == "RACE" and now - planned(driver, HELD_AHEAD_S) > HELD_DROP and race.car["v"] > 0.7 * now:
+                race.car["v"], held = HELD_V, race.t
+            elif held is not None and (race.car["v"] > CAUGHT_UP * now or race.t - held > HELD_MOST_S):
+                out["slow_s"].append(race.t - held)
+                held = None
+                race.run(PIECE_S)
+    return dict(out, story=race.story())
+
+
+def camera_pause(seed: int, shape: str, seconds: float) -> dict:
+    """In the race no picture comes for so many seconds, then they come again. Returns how the car stops, and how it goes on with nobody helping it."""
+    race = new_race(seed, shape, rough=True)
+    race.start()
+    race.run(WARM_S, word="RACE")
+    out = dict(raced=race.command[2] == "RACE", before=race.story())
+    if out["raced"]:
+        where = place_of(race)
+        race.run(2.0)
+        race.view, begin, at, stood = "none", race.t, race.driven, None
+        out["speed"] = race.car["v"]
+        while race.t < begin + seconds:
+            race.run(0.02)
+            stood = race.t - begin if stood is None and abs(race.car["v"]) < STANDS else stood
+        out.update(stood=stood, far=race.driven - at, last_picture=race.t_looked, late=[gas for t, _, gas, _ in race.commands if t > race.t_looked + 0.3])
+        race.view, again, at = "road", race.t, race.driven
+        race.run(6.0)
+        out.update(after=race.driven - at, words=[q[3] for q in race.commands if q[0] > again], wrong=wrong_by(race, *where), end=race.end,
+                   outs=[q for q in race.outs if q[0] > begin], story=race.story())
+    return out
+
+
+def first_look(seed: int, shape: str, sight: float, stand: float) -> dict:
+    """The camera looks up by `sight` radians and not by the usual angle. The car stands so many seconds, then G. Returns when it saw the road for the first time (s after G), and if it drives then."""
+    race = new_race(seed, shape, sight=sight)
+    race.start(stand)
+    begin, saw = race.t, None
+    while saw is None and race.t < begin + LOOK_MOST_S and race.end is None:
+        race.run(0.05)
+        saw = race.t - begin if race.driver.n_see else None
+    tilt = lane.LENS[4]
+    race.run(2.0)
+    return dict(saw=saw, tilt=tilt, far=race.driven, story=race.story())
+
+
+def camera_touched(seed: int, shape: str, sight: float, usual: float) -> dict:
+    """The car stands on the road and its camera looks up by `sight` radians. Then somebody carries the car somewhere else on the board and touches the camera: now it looks up
+    by the usual angle. Returns which tilt the driver believed in before, which one a second after that, and when it saw the road after G."""
+    race = new_race(seed, shape, sight=sight)
+    race.start(1.0)
+    race.driver.stop()
+    out = dict(before=lane.LENS[4])
+    race.eye["lens"] = (*race.eye["lens"][:4], usual, *race.eye["lens"][5:])
+    race.lay(race.board)
+    race.put(race.place + race.board.n // 3)
+    race.start(1.0)
+    out["after"], begin = lane.LENS[4], race.t
+    while not race.driver.n_see and race.t < begin + LOOK_MOST_S:
+        race.run(0.05)
+    return dict(out, saw=race.t - begin, story=race.story())
+
+
 def correct_tilt(seed: int, shape: str, learned: tuple, sure: float, corrections: tuple) -> list[tuple[list, list]]:
     """The car drives for 2 seconds. Then, for every correction (so much higher the camera looks, so many times longer all distances are): it believes that it has
 
@@ -211,7 +318,7 @@ def correct_tilt(seed: int, shape: str, learned: tuple, sure: float, corrections
     for higher, longer in corrections:
         own.car.X[5:8] = learned
         own.car.P[range(5, 8), range(5, 8)] = sure
-        own.tilted(higher, longer)
+        own.tilted(lane.LENS[4] + higher, lane.LENS[5], longer)     # since Race Car 8 it takes the whole tilt and the roll, not the difference
         out.append((own.car.X[5:8].tolist(), np.diag(own.car.P)[5:8].tolist()))
     return out
 
@@ -299,16 +406,18 @@ def other_board(first_seed: int, first_shape: str, seed: int, shape: str) -> dic
 def drive_twice(first_seed: int, first_shape: str, seed: int, shape: str) -> tuple[list, list]:
     """A driver drives on one board for 8 seconds, then comes the key N, then another board. A new driver does only the second drive. Returns the commands of both on it.
 
-    How the camera is tilted belongs to the car and not to the road. The key N does not forget it, so both begin with the same tilt.
+    How the camera sits belongs to the car and not to the road. Since Race Car 8 the key N and the start of the program both go half of the way back to the usual place
+    (RaceDriver.forget). So both drivers get what the first one believed BEFORE the key N. Until 26 Dec this test took it after N: then only the new driver went back twice.
     """
     first = new_race(first_seed, first_shape)
     first.start()
     first.run(8.0)
     first.driver.stop()
-    first.driver.forget()                                           # the key N
-    tilt, commands = list(lane.LENS), []
+    sits, commands = list(lane.LENS), []
     for used in (True, False):
-        lane.LENS[:] = tilt
+        lane.LENS[:] = sits
+        if used:
+            first.driver.forget()                                   # the key N
         race = sim.Race(sim.Board(seed, shape), first.driver if used else sim.new_driver(), seed)
         race.clock += 100.0                                         # for both the same, and later than the first drive: a clock never goes back
         race.start()
@@ -368,6 +477,13 @@ def worst_piece(laid: np.ndarray, true: np.ndarray) -> float:
             piece = turn / abs(turn) * (piece - piece.mean()) + near.mean()
         worst = max(worst, float(np.abs(piece[:, None] - true).min(1).max()))
     return worst
+
+
+def planned(driver, later: float = 0.0) -> float:
+    """Returns the speed that the driver wants on its path where the car is now, or where it will be so many seconds later (cm/s)."""
+    track, X = driver.track, driver.lane.X
+    cm = driver.on(track, *X[:3])[0] * track["scale"] + later * X[3]
+    return float(track["v"][int(cm / race_driver.STEP) % len(track["v"])])
 
 
 def place_of(race: sim.Race) -> tuple[complex, complex]:

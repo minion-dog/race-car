@@ -8,7 +8,7 @@ Run only this file:  python -m unittest discover -s tests -p test_new_boards.py 
 import unittest
 
 import helpers  # sets the paths
-from runs import LAB, NEW, RACE_S
+from runs import LAB, NEW, RACE_S, ROUGH
 
 # =====================================================================
 # CONSTANTS
@@ -67,6 +67,12 @@ class NewBoardTest(unittest.TestCase):
     def test_tc_new_9_boards_of_the_lab(self) -> None:
         """TC-NEW-9: the three boards of the lab, as the simulator knows them."""
         for name, run in LAB.items():
+            with self.subTest(name):
+                self.check(run)
+
+    def test_tc_new_12_as_rough_as_the_real_car(self) -> None:
+        """TC-NEW-12: the three boards of the lab with a car as rough as the real one: its speed jumps by itself and its wheels rub when they are turned as far as they go."""
+        for name, run in ROUGH.items():
             with self.subTest(name):
                 self.check(run)
 

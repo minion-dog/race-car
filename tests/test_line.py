@@ -12,8 +12,9 @@ import unittest
 
 import numpy as np
 
-import helpers  # sets the paths for the next four
+import helpers  # sets the paths for the next five
 import car_model
+import lane
 import line
 import race_driver
 import sim
@@ -28,6 +29,7 @@ GRIP = 0.07 * SLOW ** 2             # speed x speed x bend may never be more tha
 NO_LIMIT = 1e9                      # tyres that hold at any speed
 LEFT, RIGHT = 1 / 16.2, 1 / 11.2    # the tightest bends of the real car (1/cm): measured, a radius of 16.2 cm to the left and 11.2 cm to the right
 POWER = sum(sim.POWER) / 2          # battery and floor of an average drive
+RUB = sum(car_model.ROUGH["rub"]) / 2                               # so much of what the table car_model.KEEP says a bend really costs the car: the middle of six real races
 HALF_CAR = 1.65                     # half the width of the car (cm)
 AXLE_TO_MIDDLE = 1.9                # the path is the one of the rear axle, the middle of the car is so far ahead of it (cm)
 CLOSE = 1.05                        # 5 % for the difference between a smooth path and one with a point every 2 cm
@@ -111,9 +113,12 @@ def path(name: str, shortest: bool = False) -> line.Line:
     """Works out the path for one of the boards, with a point about every 2 cm, just as race_driver.py does it.
 
     shortest: for a car that is as strong and as fast in every bend as on a straight. For this one the shortest way is the fastest.
+    Until Race Car 7 the driver had one fixed table of what a bend costs, KEEP_V. Since Race Car 8 every car learns that while it drives, so it is asked here
+    what a car believes at the start, with the same formula as in best_way() of race_driver.py.
     """
-    road, i = board(name), some_points(name)
-    grip, keep = (NO_LIMIT, ((-1.0, 1.0), (1.0, 1.0))) if shortest else (GRIP, (race_driver.KEEP_BEND, race_driver.KEEP_V))
+    road, i, car = board(name), some_points(name), lane.Lane().car
+    left = [max(car.left(q) - car.held(q) / race_driver.SPEED[-1], 0.2) for q in race_driver.KEEP_BEND]
+    grip, keep = (NO_LIMIT, ((-1.0, 1.0), (1.0, 1.0))) if shortest else (GRIP, (race_driver.KEEP_BEND, left))
     out = line.Line(*road.mid[i].T, road.way[i], road.half_left[i], road.half_right[i], (0.97 * LEFT, 0.97 * RIGHT), TOP, grip,
                     strong=0.95 * race_driver.SPEED[-1], up=race_driver.UP_S, keep=keep)
     for _ in out.work():
@@ -144,8 +149,12 @@ def steps_and_bends(way: line.Line | np.ndarray) -> tuple[np.ndarray, np.ndarray
 
 
 def speeding_up(v: np.ndarray, bend: np.ndarray) -> np.ndarray:
-    """Returns how quickly the real car gets faster at full throttle when it drives v cm/s in these bends (cm/s2), as it was measured: a bend makes it weaker."""
-    return (np.array([POWER * car_model.top_speed(helpers.MOST_GAS, q) for q in bend]) - v) / car_model.UP
+    """Returns how quickly the real car gets faster at full throttle when it drives v cm/s in these bends (cm/s2), as it was measured: a bend makes it weaker.
+
+    Until 26 Dec a bend cost here as much as the table says. The races of 25 and 26 Dec show 0.1 to 0.5 of that, and since Race Car 8 the program begins with 0.3 and not with 1:
+    TC-LIN-5 then called speeds impossible that the real car drives.
+    """
+    return (np.array([POWER * car_model.top_speed(helpers.MOST_GAS, q, RUB) for q in bend]) - v) / car_model.UP
 
 
 def lap_time(way: line.Line | np.ndarray) -> float:

@@ -29,11 +29,14 @@ PULLS = -0.013                                                                  
 UNSURE = np.array([0.05, 0.05, 0.010]) ** 2                                         # how much strength left, strength right and pull (1/cm) can be off before it drove
 DELAY, LAG = 0.14, 0.04
 BRAKE_S, REVERSE_S, REVERSE = 0.20, 0.45, 0.55                                      # throttle backwards: it brakes until it stands and then rolls backwards: how slowly (s), and how fast compared with forwards (measured in 41 brakings on 25 Dec)
-GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.48, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower with a weaker throttle, slower without any (s): 12 real drives and driven by hand, 26 Dec
+GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.40, 0.34, 0.07                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower with a weaker throttle, slower without any (s): fitted to the way on the map in six real races, 25 and 26 Dec
 GAS = np.array([0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4], float)
 SPEED = np.array([0, 2.0, 9.6, 14.6, 19.7, 25.2, 29.8, 35.0, 39.1, 42.3, 45.4, 51.4, 59.1, 66.1, 73.8, 83.8])                                                       # cm/s, straight ahead: measured from the floor on seven real drives of 25 Dec; from drive to drive 10 % more or less
 KEEP_BEND = np.array([-0.0910, -0.0770, -0.0520, -0.0302, 0.0, 0.0214, 0.0460, 0.0613, 0.0690])
-KEEP_V = np.array([0.50, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.57])                                                                                             # share of the speed that is left in a bend: at full steering the car loses half of it
+KEEP_V = np.array([0.66, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.74])                                                                                             # share of the speed that is left in a bend if it costs as much as it can (rub = 1)
+RUB, RUBS = 0.3, (0.0, 1.5)                                                         # in the six races a bend cost much less than that: it begins with so much of it
+STOPS = np.array([-0.0910, -0.0770, 0.0613, 0.0690]), np.array([1.0, 0.0, 0.0, 1.0])     # but wheels that are turned as far as they go rub. That does not cost a share of the speed, it holds the car: from the bytes 0x40 and 0xC0 outwards more and more
+HOLDS, HOLDS_MOST, HOLDS_RATE = (9.0, 18.0), 45.0, 0.06                             # full left, full right: so much of the speed that the throttle stands for (cm/s) is eaten up. Two cars, 440 moments: 7 to 16 and 14 to 28, so it learns that while it drives
 LENS = [290.0, 0.50, 322.0, 180.0, 0.0500, -0.0050, 3.38, 0.0]                     # zoom, bend, middle column and row, tilt up, roll (rad), height (cm). The tilt is only where the search begins: it changes when somebody
                                                                                     # touches the camera (1.4 degrees between two drives on 25 Dec), so it is measured in every drive: Survey.tilt()
                                                                                     # The last number: so far to the left of where the car drives it looks (rad). After a knock that was 4 degrees, and the car believed it stood askew all the time
@@ -117,7 +120,8 @@ class Car:
         self.reset()
 
     def reset(self):
-        self.t, self.power, self.rub, self.roll = None, 1.0, 1.0, 0.0                # power = how fast the car is just now compared with the table (battery, floor); rub = how much a bend costs, compared with the table
+        self.t, self.power, self.rub, self.roll = None, 1.0, RUB, 0.0                # power = how fast the car is just now compared with the table (battery, floor); rub = how much a bend costs, compared with the table
+        self.holds = list(HOLDS)                                                     # what the rubbing at the stops eats up, left and right
         self.way, self.gone, self.bent, self.unsure = 0.0, 0.0, 0.0, np.diag([0.09, 100.0])     # cm read from the floor and not yet believed; cm driven and rad turned in the last picture; how unsure way and speed are
         self.odd = 0                                                                 # so many readings of the floor in a row that cannot be
         self.X = np.array([0, 0, 0, 0, 0, *STRENGTH, PULLS], float)
@@ -143,7 +147,7 @@ class Car:
         if gas < 0x78:                                                               # backwards: it brakes, then it rolls back
             goal, e = -REVERSE * self.power * float(np.interp(0x100 - gas, GAS, SPEED)), math.exp(-dt / (BRAKE_S if v > 0 else REVERSE_S))
             return goal + (v - goal) * e, e
-        goal = 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, GAS, SPEED)) * self.left(bend)
+        goal = 0.0 if gas <= 0x88 else self.top(gas, bend)
         e = math.exp(-dt / (UP_S if abs(goal) > abs(v) else DOWN_S if gas > 0x88 else FREE_S))
         return goal + (v - goal) * e, e
 
@@ -157,14 +161,25 @@ class Car:
         return False
 
     def left(self, bend):
-        """Share of the speed that is left in this bend (1/cm)"""
+        """Share of the speed that is left in this bend (1/cm of the table: the place of the wheels)"""
         return max(1 - (1 - float(np.interp(bend, KEEP_BEND, KEEP_V))) * self.rub, 0.25)
+
+    def held(self, bend):
+        """So much of the speed the throttle stands for is eaten up because the wheels rub at their stop"""
+        return float(np.interp(bend, *STOPS)) * self.holds[0 if bend > 0 else 1]
+
+    def top(self, gas, bend):
+        """The speed it comes to with this throttle and these wheels"""
+        return self.power * max(float(np.interp(gas, GAS, SPEED)) * self.left(bend) - self.held(bend), 0.0)
+
+    def gas(self, v, bend):
+        """The throttle for this speed with these wheels"""
+        return float(np.interp((v / self.power + self.held(bend)) / self.left(bend), SPEED, GAS))
 
     def drive(self, v, t, way):
         """How far the car drove since the last picture and how fast it is now: what the commands make of the speed v, put right by the way that was read from the floor (cm, or None)"""
         went, P = 0.0, self.unsure
         for dt, bend, gas, side in self.plan(self.t, t):
-            bend += side * self.X[7]
             new, e = self.push(v, bend, gas, dt)
             F = np.array([[1.0, 0.5 * dt * (1 + e)], [0.0, e]])
             went, v = went + 0.5 * (v + new) * dt, new
@@ -188,12 +203,16 @@ class Car:
     def learn(self, dv, bend, gas, v):
         """The floor says the car is dv faster than it should be with these commands: on a straight the car is stronger than thought, in a bend it loses less"""
         self.roll = self.roll + 0.034 if gas > 0x88 else 0.0
-        if self.roll > 0.8 and v > 8.0:
+        if float(np.interp(bend, *STOPS)) > 0.5:                                     # the wheels are at their stop. dv in one picture: in the end it would be UP_S / 0.034 times as much
+            if self.roll > 0.25:
+                i = 0 if bend > 0 else 1
+                self.holds[i] = min(max(self.holds[i] - HOLDS_RATE * max(-3.0, min(3.0, dv)) * UP_S / 0.034 / self.power, 0.0), HOLDS_MOST)
+        elif self.roll > 0.8 and v > 8.0:
             e = 0.10 * max(-3.0, min(3.0, dv)) / max(v, 15.0)
             if abs(bend) < 0.025:
                 self.power = min(1.35, max(0.7, self.power * (1 + e)))
             else:
-                self.rub = min(1.5, max(0.5, self.rub - 1.5 * e))
+                self.rub = min(RUBS[1], max(RUBS[0], self.rub - 1.5 * e))
 
     def move(self, t, turn=None, way=None):
         """On to time t. turn = how far the walls say the car turned since the last picture (rad), or None; way = how far the floor says it drove (cm), or None"""
