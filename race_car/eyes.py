@@ -8,7 +8,7 @@ from math import hypot
 import cv2
 import numpy as np
 
-HORIZON = 187          # picture row where the floor ends (this car: 185-191 in three films of 24 Dec)
+HORIZON = 187          # picture row where the floor ends; it moves with the tilt of the camera: race_driver.sits()
 CAM_H, FOCAL = 3.2, 352.0     # lens height in cm, focal length in pixels
 SMALL = (320, 180)                     # the brightness of the board is read from a small picture
 AREA = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (75, 75))[::2, ::2].copy()
@@ -17,6 +17,7 @@ COS40 = float(np.cos(np.radians(40)))
 CLOCKWISE = True                       # a line that crosses in front of the car: go right. False = the other way round the track, go left
 LIMITS = (0.58, 0.72, 0.82)            # black ink first, then pale ink; the darker find wins
 DIM = 55                               # a board darker than this is no board
+MANY = 400                             # more pieces of ink than this are no board (a disturbed picture): only the biggest ones are looked at
 PALE = 14.0                            # pale ink is only a line when it is so long (cm): two or three dashes may run together in it
 R = len(AREA) // 2                     # AREA reaches this far (19)
 
@@ -118,6 +119,8 @@ class Desk:
         self.runs = i, x, y, long, n
         area = np.bincount(i, long, n)
         big = np.flatnonzero(area >= 12)
+        if len(big) > MANY:
+            big = np.sort(big[np.argpartition(area[big], -MANY)[-MANY:]])
         u, v = np.bincount(i, long * x + long * (long - 1) / 2, n), np.bincount(i, long * y, n)
         x0, y0, x1, y1 = np.full(n, 9999), np.full(n, 9999), np.zeros(n, int), np.zeros(n, int)
         np.minimum.at(x0, i, x)
@@ -190,8 +193,9 @@ def on_board(img, x, y, w, h, horizon):
     return True
 
 
-def dashes(img, horizon=HORIZON):
+def dashes(img, horizon=None):
     """[(u, v, scale, length cm, ink)] nearest first. scale = pixels per cm at that row. ink + 1 = the edge of the picture cuts this dash: only a part of it is seen."""
+    horizon = HORIZON if horizon is None else horizon
     top = horizon + 14                                     # above this row there is no floor
     d, found, walls, pale = desk(top), [], [], set()       # walls = long ink, the edge lines of the lanes; pale = long only when paler ink counts too
     for k, i, x, y, w, h, a, u, v in d.pieces(img):
@@ -228,14 +232,16 @@ def dashes(img, horizon=HORIZON):
     return sorted(found, key=lambda q: -q[1]), d.draw(walls)
 
 
-def floor(u, v, horizon=HORIZON):
+def floor(u, v, horizon=None):
+    horizon = HORIZON if horizon is None else horizon
     x = CAM_H * FOCAL / max(v - horizon, 1.0)
     return x, -(u - 320.0) * x / FOCAL                     # cm ahead, cm to the left
 
 
-def middle_line(img, horizon=HORIZON, left_ok=False):
+def middle_line(img, horizon=None, left_ok=False):
     """The dashed line as [(cm ahead, cm left, u, v)], nearest first. Empty list = not seen.
     left_ok = the car is following a left bend right now, so a line that leads far to the left is fine."""
+    horizon = HORIZON if horizon is None else horizon
     D, walls = dashes(img, horizon)
     D = [q for q in D if q[1] > horizon + 16]
     N = len(D)

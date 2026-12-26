@@ -21,7 +21,9 @@ SEE = 24.0                                                                      
 FORGET = 14.0                                                                       # a dash that was not seen for so many cm of way is not looked for any more, until the lap closes
 WAY_ERR, TURN_ERR = (0.15, 0.08), (0.006, 0.05)                                     # how exactly the way (cm) and the turning (rad) from picture to picture are known: always, and share of it
 SCALE_ERR = 0.03, 0.08                                                              # and how much both may be wrong all the time in the same way
-NOD, TILT = 0.004, 0.003                                                            # the camera nods from picture to picture, and may sit a little differently today (rad)
+NOD, TILT, ROLL = 0.004, 0.008, 0.008                                               # the camera nods from picture to picture, and may sit a little differently than was found out before: tilted up, turned sideways (rad)
+YAW, ASKEW = 0.012, 0.04                                                             # the same for how far beside the way of the car it looks: known from before; nothing measured yet (rad)
+UPWARDS, SIDEWAYS = 0.02, 0.015                                                     # and so much differently than believed when nothing was measured yet in this drive (rad)
 PIXEL, INK = 1.5, 0.25                                                              # how exactly the middle of a dash is seen: pixels, and cm on the board
 LINE, LINE_SEE, ACROSS = 2.5, 17.0, 1.8                                              # a solid line is kept as straight pieces of this length; points on it count up to so far away; and belong to a piece if they are not further beside it (cm)
 LINE_KEEP, LINE_W = 25.0, 0.3                                                       # a piece that was not seen for so many cm of way is not looked for any more, until the lap closes; the points of one picture err together: each counts only so much
@@ -30,6 +32,7 @@ LINE_KEEP, LINE_W = 25.0, 0.3                                                   
 AGAIN, BEFORE, GRID = 65.0, 100.0, 0.4                                               # has it come round? What was seen first in the last so many cm is laid on what was seen last so many cm ago; cm per cell of the quick look
 EDGE = 0.35                                                                         # a piece of an edge counts so much, a dash 1: there are many of them, and on a straight they do not say where along the road it is
 ENOUGH, SHARE, CLEAR = 8.0, 0.62, 2.6                                               # so much must fit, so much of everything seen lately, and so much more than at any other place
+NOT_YET = 0.0, 0.0, 9.0, 1.0                                                        # tilt() saw no road: the camera sits as believed, as unsure as can be
 
 def fits(d, much):
     return np.exp(-0.5 * (d / much) ** 2)
@@ -53,8 +56,13 @@ def spread(r):
     return 0.30 + 0.010 * r + 0.0011 * r * r
 
 
+GROWS = "t way turn how pose obs lines err middle solid pair ink gaps raw".split()             # what gets longer with every picture
+MOVES = "L W N last near Z D2 ZW zlast zway".split()                                          # what moves or grows a bit
+
+
 class Survey:
-    free = SCALE_ERR, TILT
+    free, hope = (SCALE_ERR, TILT, ROLL), (0.0, 0.0)                                # hope: so far from LENS the tilt and the turn to the side are believed to be before anything is measured
+    wish, yaw = (0.0, YAW), 0.0                                                     # so far from LENS it is believed to look beside the way of the car, and how sure that is; what fit() found (rad)
     report = None                                                                   # how well the last look for the start of the lap fitted, for the log
 
     def __init__(self, gap=5.5):
@@ -65,6 +73,7 @@ class Survey:
         self.gone, self.gap, self.bent, self.gaps = 0.0, gap, 0.0, []
         self.Z, self.D2 = np.zeros(0, complex), np.zeros(0, complex)                # pieces of the solid lines: middle; direction (squared: a line has no front end), adds up over all points
         self.ZW, self.zlast, self.zway = np.zeros(0), np.zeros(0), np.zeros(0)      # weight, way when it was seen last and first
+        self.raw = []                                                               # every dash in the picture (column, row), also those that seemed too far away: with another tilt they are not
         self.err, self.middle = [], []                                                      # the middle of the road in front of the car, as it was believed in every picture
         self.solid, self.ink = [], []                                               # points on solid lines in every picture (column, row, ahead, left, direction); (picture, number, piece)
 
@@ -86,6 +95,7 @@ class Survey:
         """One picture. way (cm), turn (rad): the movement since the last one, err: how unsure the way is (cm); dashes [(column, row, scale, length, ink)], lines [(column, row)];
         middle: where lane.py believed the middle of the road just in front of the car (cm ahead of the rear axle + 1j cm left)"""
         D = np.asarray([q[:2] for q in dashes if len(q) < 5 or q[4] < 1.0], float).reshape(-1, 2)       # 1 and more: cut off by the edge of the picture, its middle is somewhere else
+        self.raw.append(D)
         x, y = floor(D[:, 0], D[:, 1]) if len(D) else (np.zeros(0), np.zeros(0))
         r = np.hypot(x, y)
         ok = np.isfinite(r) & (r < SEE)
@@ -189,13 +199,6 @@ class Survey:
     # ---- the pieces of the solid lines
     def along(self, w):
         return np.sqrt(self.D2[w] / np.abs(self.D2[w]))
-
-    def drawn(self):
-        """The pieces of the edges as short lines on the board, for the window: (number, 2 ends, x y)"""
-        w = np.nonzero(self.ZW > 25)[0]
-        d = 0.5 * LINE * self.along(w)
-        q = np.stack([self.Z[w] - d, self.Z[w] + d], 1)
-        return np.stack([q.real, q.imag], 2).astype(np.float32)
 
     def doubt(self, Q):
         """How exactly a point on a line is known across the line (cm)"""
@@ -374,24 +377,34 @@ class Survey:
         return best[3] if best[0] > 5.5 and best[0] > 0.55 * len(new) and best[0] > 1.35 * other else None
 
     # ---- the camera
-    def tilt(self):
-        """How is the camera tilted today? A knock turns it by a degree or two, and then every dash seems to be a third nearer. A dash that is far away comes nearer by exactly as many cm as one
-        that is close by: only with the right tilt do both say the same way. Bit by bit; then self.up = (so much further up it looks than LENS says, how unsure that is, so much longer the way is than was believed) (rad, rad, times)"""
-        V = copy.copy(self)
-        for q in ("t", "way", "turn", "how", "pose", "obs", "lines", "solid", "pair", "ink"):
-            setattr(V, q, list(getattr(self, q)))
-        V.L, V.N, V.near, V.free = self.L.copy(), self.N.copy(), self.near.copy(), ((1.0, SCALE_ERR[1]), 0.1)
-        yield from V.fit([], (3, 3))
-        self.up = float(V.f[2]), math.sqrt(max(float(np.linalg.inv(V.HB)[-1, -1]), 0.0)), float(np.clip(1 + V.f[0], 0.6, 1.7))
+    def tilt(self, hope):
+        """How does the camera sit today? A knock turns it by a degree or two, and then every dash seems to be a third nearer. A dash that is far away comes nearer by exactly as many cm as one
+        that is close by: only with the right tilt do both say the same way; and only if it is not turned sideways the same is true on the left and on the right. hope: what was believed before.
+        Bit by bit; then self.up = so much further up it looks than LENS says, so much more it is turned to the side, how unsure the first is, so much longer the way is than was believed (rad, rad, rad, times)"""
+        self.free, self.hope, self.up = ((1.0, SCALE_ERR[1]), UPWARDS, SIDEWAYS), hope, NOT_YET
+        self.wish, self.yaw = (-LENS[7], ASKEW), 0.0                                 # it moves the way it looks: that is what is believed before anything is measured
+        if not self.ready():
+            return
+        yield from self.fit([], (3, 3))
+        self.up = float(self.f[2]), float(self.f[3]), math.sqrt(max(float(np.linalg.inv(self.HB)[-2, -2]), 0.0)), float(np.clip(1 + self.f[0], 0.6, 1.7))
 
+    def bare(self):
+        """Only what again_through() needs, for the other process"""
+        V = Survey(self.gap)
+        V.t, V.way, V.turn, V.how, V.raw, V.lines, V.err = self.t, self.way, self.turn, self.how, self.raw, self.lines, self.err
+        return V
     def again_through(self, V, scale):
         """The same pictures once more, through the lens as it is now; the way read from the floor is as much longer. Goes into the empty survey V"""
         for k in range(len(self.t)):
-            V.add(self.t[k], self.way[k] * scale, self.turn[k], self.obs[k][:, :2], self.lines[k], self.how[k][2] < 0.03, self.err[k])
+            V.add(self.t[k], self.way[k] * scale, self.turn[k], self.raw[k], self.lines[k], self.how[k][2] < 0.03, self.err[k])
             if k % 4 == 3:
                 yield
 
     # ---- everything together
+    def ready(self):
+        """Did it see anything that can be worked with: a dash in some pictures, and a piece of a solid line?"""
+        return bool((self.N >= 4).any() and self.ink and np.bincount([j for _, _, j in self.ink]).max() >= 6)
+
     def fit(self, same, steps=(3, 3, 4)):
         """All places of the car, all dashes and all pieces of the solid lines at once. same = [(dash, dash)]: these are one. A bit of work with every step"""
         if same:
@@ -399,7 +412,7 @@ class Survey:
         n, who = len(self.pose), np.arange(len(self.L))
         for a, b in same:
             who[a] = b
-        P, Z, f = np.array(self.pose), np.zeros(n), np.zeros(3)
+        P, Z, f, self.yaw = np.array(self.pose), np.zeros(n), np.zeros(4), 0.0
         way, turn, how = np.array(self.way), np.array(self.turn), np.array(self.how)
         keep = np.bincount(who, self.N, len(who)) >= 4
         L = self.L.copy()
@@ -427,6 +440,10 @@ class Survey:
                 yield from self.step(P, Z, f, M, way, turn, how, K, U, O, S, E0[on], J, Q0[on], W0[on])
             L[ids] = M
             L = L[who]
+        z = np.exp(1j * P[:, 2])                                                    # the car points where it drives, not where the camera looks; the camera stays where it is
+        P[:, 2] -= self.yaw
+        z = AHEAD * (z - np.exp(1j * P[:, 2]))
+        P[:, 0], P[:, 1] = P[:, 0] + z.real, P[:, 1] + z.imag
         self.who, self.ids, self.P, self.M, self.f = who, ids, P, M, f
 
     def pieces(self, P, E, Q, w, J, m=0):
@@ -468,11 +485,32 @@ class Survey:
         a = int(np.searchsorted(s, s[k] - more))
         if a < 10:
             return
-        for q in ("t", "way", "turn", "how", "pose", "obs", "lines", "solid", "err", "middle"):
+        for q in ("t", "way", "turn", "how", "pose", "obs", "lines", "solid", "err", "middle", "raw"):
             setattr(self, q, getattr(self, q)[a:])
         self.pair, self.ink = ([(i - a, u, w) for i, u, w in q if i >= a] for q in (self.pair, self.ink))
         self.N = np.bincount([w for _, _, w in self.pair], minlength=len(self.L))
         self.near = self.near - np.array([0.0, a])
+
+    def mark(self):
+        """The survey as it is now, for back_to()"""
+        return [(q, len(getattr(self, q))) for q in GROWS], {q: getattr(self, q).copy() for q in MOVES}, (self.gone, self.gap, self.bent), self
+
+    def back_to(self, mark, t):
+        """The car left the road and was pulled back: nothing that was seen since mark() counts, only where it stands now"""
+        n, places, (gone, gap, bent), who = mark
+        if who is not self or len(self.t) <= n[0][1]:
+            return
+        (x0, y0, a0), (x1, y1, a1) = self.pose[n[0][1] - 1], self.pose[-1]
+        for q, k in n:
+            del getattr(self, q)[k:]
+        for q, z in places.items():
+            setattr(self, q, z.copy())
+        self.gone, self.gap, self.bent = gone, gap, bent
+        d = complex(x1 - x0, y1 - y0) * complex(math.cos(a0), -math.sin(a0))         # ahead + 1j left of where it was
+        k = 1 if d.real >= 0 else -1
+        side = 2 * math.atan2(k * d.imag, k * d.real)                                # one bend forwards or backwards that ends there, and then the rest of the turning
+        self.add(t, k * abs(d), side, (), (), True, 0.5 + 0.05 * abs(d))
+        self.add(t, 0.0, a1 - a0 - side, (), (), True, 0.5)
 
     def merge(self, who, L):
         """Dashes from both laps that lie nearer to each other than any two real ones"""
@@ -498,8 +536,8 @@ class Survey:
     def step(self, P, Z, f, M, way, turn, how, K, U, O, S, E, J, Q, W):
         """One round of least squares (changes P, Z, f, M). The places of the car hang together like a chain: they are worked out one after the other; the dashes, the pieces of the solid lines
         (each only to its side) and f at the end. K U O S: picture, dash, where in the picture, how exact; E J Q W: picture, piece, point on a line, weight"""
-        n, m, l, (wide, tilt) = len(P), len(M), int(J.max()) + 1, self.free
-        B = 2 * m + l + 3
+        n, m, l, (wide, tilt, roll) = len(P), len(M), int(J.max()) + 1, self.free
+        B = 2 * m + l + 5                                                           # the last five: how far beside its way the camera looks; f
         D, N, C, b = np.zeros((n, 4, 4)), np.zeros((n, 4, 4)), np.zeros((n, 4, B)), np.zeros((n, 4))
         HB, bB = np.zeros((B, B)), np.zeros(B)
         # from picture to picture
@@ -507,28 +545,34 @@ class Survey:
         h = P[:-1, 2] + 0.5 * a
         c, s = np.cos(h), np.sin(h)
         ex, ey = P[1:, 0] - P[:-1, 0], P[1:, 1] - P[:-1, 1]
-        e1, e2, e3 = c * ex + s * ey - w, -s * ex + c * ey, wrap(P[1:, 2] - P[:-1, 2] - a)
-        G = np.zeros((n - 1, 3, 10))                                                # x y direction nod of one place, of the next one, f
+        e1, e2, e3 = c * ex + s * ey - w, -s * ex + c * ey + self.yaw * w, wrap(P[1:, 2] - P[:-1, 2] - a)
+        G = np.zeros((n - 1, 3, 11))                                                # x y direction nod of one place, of the next one, f, beside its way
         G[:, 0, 0], G[:, 0, 1], G[:, 0, 4], G[:, 0, 5], G[:, 0, 2] = -c, -s, c, s, e2
         G[:, 1, 0], G[:, 1, 1], G[:, 1, 4], G[:, 1, 5], G[:, 1, 2] = s, -c, -s, c, -(w + e1)
         G[:, 2, 2], G[:, 2, 6], G[:, 2, 9] = -1, 1, -turn[1:]
         G[:, 0, 8], G[:, 0, 9], G[:, 1, 9] = -way[1:], e2 * 0.5 * turn[1:], -(w + e1) * 0.5 * turn[1:]
+        G[:, 1, 8], G[:, 1, 10] = self.yaw * way[1:], w
         G /= how[1:, :, None]
         e = np.stack([e1, e2, e3], 1) / how[1:]
         A, g = np.einsum("kia,kib->kab", G, G), np.einsum("kia,ki->ka", G, e)
         D[:-1] += A[:, :4, :4]
         D[1:] += A[:, 4:8, 4:8]
         N[:-1] = A[:, :4, 4:8]
-        C[:-1, :, -3:-1] += A[:, :4, 8:]
-        C[1:, :, -3:-1] += A[:, 4:8, 8:]
+        C[:-1, :, -4:-2] += A[:, :4, 8:10]
+        C[1:, :, -4:-2] += A[:, 4:8, 8:10]
+        C[:-1, :, -5] += A[:, :4, 10]
+        C[1:, :, -5] += A[:, 4:8, 10]
         b[:-1] += g[:, :4]
         b[1:] += g[:, 4:8]
-        HB[-3:-1, -3:-1] = A[:, 8:, 8:].sum(0) + np.diag([1 / wide[0] ** 2, 1 / wide[1] ** 2])
-        bB[-3:-1] = g[:, 8:].sum(0) + f[:2] / np.array(wide) ** 2
-        HB[-1, -1], bB[-1] = n / NOD ** 2 + 1 / tilt ** 2, -(Z - f[2]).sum() / NOD ** 2 + f[2] / tilt ** 2
+        HB[-4:-2, -4:-2] = A[:, 8:10, 8:10].sum(0) + np.diag([1 / wide[0] ** 2, 1 / wide[1] ** 2])
+        bB[-4:-2] = g[:, 8:10].sum(0) + f[:2] / np.array(wide) ** 2
+        HB[-5, -5], bB[-5] = A[:, 10, 10].sum() + 1 / self.wish[1] ** 2, g[:, 10].sum() + (self.yaw - self.wish[0]) / self.wish[1] ** 2
+        HB[-5, -4:-2] = HB[-4:-2, -5] = A[:, 10, 8:10].sum(0)
+        HB[-2, -2], bB[-2] = n / NOD ** 2 + 1 / tilt ** 2, -(Z - f[2]).sum() / NOD ** 2 + (f[2] - self.hope[0]) / tilt ** 2
+        HB[-1, -1], bB[-1] = 1 / roll ** 2, (f[3] - self.hope[1]) / roll ** 2
         D[:, 3, 3] += 1 / NOD ** 2
         b[:, 3] += (Z - f[2]) / NOD ** 2
-        C[:, 3, -1] -= 1 / NOD ** 2
+        C[:, 3, -2] -= 1 / NOD ** 2
         D[0, range(3), range(3)] += 1e6
         # the dashes
         c, s = np.cos(P[K, 2]), np.sin(P[K, 2])
@@ -536,7 +580,8 @@ class Survey:
         x, y = np.maximum(c * dx + s * dy - AHEAD, 1.5), -s * dx + c * dy            # the dash as the lens should see it: cm ahead, cm left
         u, v = picture(x, y)
         T = self.pixels(x, y)
-        e = np.stack([u, v + LENS[0] * Z[K]], 1) - O
+        R = np.stack([LENS[3] - v, u - LENS[2]], 1)                                 # how it moves when the camera turns sideways
+        e = np.stack([u, v + LENS[0] * Z[K]], 1) + f[3] * R - O
         q = ((e / S) ** 2).sum(1)
         g = 1 / (1 + q / 4) / S.T ** 2                                              # what lies far off counts little: it was something else
         A = T @ np.stack([np.stack([c, s], 1), np.stack([-s, c], 1)], 1)            # map -> car -> picture
@@ -547,6 +592,7 @@ class Survey:
         G = X * g.T[:, :, None]
         np.add.at(D, K, np.einsum("kia,kib->kab", X, G))
         np.add.at(b, K, np.einsum("kia,ki->ka", G, e))
+        np.add.at(C[:, :, -1], K, np.einsum("kia,ki->ka", G, R))
         X = np.einsum("kia,kib->kab", G, A)
         G = np.einsum("kia,ki,kib->kab", A, g.T, A)
         for q in (0, 1):
@@ -554,6 +600,11 @@ class Survey:
             np.add.at(bB, 2 * U + q, (A[:, :, q] * g.T * e).sum(1))
             for r in (0, 1):
                 HB[2 * np.arange(m) + q, 2 * np.arange(m) + r] += np.bincount(U, G[:, q, r], m) + 1e-9 * (q == r)
+            across = np.bincount(U, (A[:, :, q] * g.T * R).sum(1), m)
+            HB[2 * np.arange(m) + q, -1] += across
+            HB[-1, 2 * np.arange(m) + q] += across
+        HB[-1, -1] += (g.T * R * R).sum()
+        bB[-1] += (g.T * R * e).sum()
         yield
         # the solid lines: only how far a point is beside its piece counts
         p, _, mid, t = self.pieces(P, E, Q, W, J, l)
@@ -564,7 +615,8 @@ class Survey:
         T = self.pixels(x, y)
         a = (T @ np.stack([c * t.real + s * t.imag, -s * t.real + c * t.imag], 1)[:, :, None])[:, :, 0]
         a = np.stack([-a[:, 1], a[:, 0]], 1) / np.hypot(a[:, 0], a[:, 1])[:, None]  # the direction across the line in the picture
-        e = a[:, 0] * (u - Q[:, 0].real) + a[:, 1] * (v + LENS[0] * Z[E] - Q[:, 1].real)
+        R = a[:, 0] * (LENS[3] - v) + a[:, 1] * (u - LENS[2])
+        e = a[:, 0] * (u - Q[:, 0].real) + a[:, 1] * (v + LENS[0] * Z[E] - Q[:, 1].real) + f[3] * R
         up, a = a[:, 1] * LENS[0], (a[:, None] @ T)[:, 0]                            # how e changes by the nod; for every cm on the floor
         q = PIXEL ** 2 + INK ** 2 * (a ** 2).sum(1)
         g = LINE_W / (1 + e * e / q / 4) / q
@@ -577,6 +629,13 @@ class Survey:
         np.add.at(C, (E[:, None], np.arange(4)[None], (2 * m + J)[:, None]), X * (g * h)[:, None])
         HB[range(2 * m, 2 * m + l), range(2 * m, 2 * m + l)] += np.bincount(J, g * h * h, l) + 1e-6
         bB[2 * m:2 * m + l] += np.bincount(J, g * h * e, l)
+        across = np.bincount(J, g * h * R, l)
+        HB[2 * m:2 * m + l, -1] += across
+        HB[-1, 2 * m:2 * m + l] += across
+        for q in range(4):
+            C[:, q, -1] += np.bincount(E, X[:, q] * g * R, n)
+        HB[-1, -1] += (g * R * R).sum()
+        bB[-1] += (g * R * e).sum()
         yield
         Y, w, inv, F = np.empty((n, 4, B)), np.empty((n, 4)), np.empty((n, 4, 4)), np.empty((n, 4, 4))
         for k in range(n):                                                          # forward
@@ -603,6 +662,7 @@ class Survey:
         P += x[:, :3]
         Z += x[:, 3]
         M += d[:2 * m].reshape(-1, 2)
-        f += d[-3:]
+        f += d[-4:]
+        self.yaw += float(d[-5])
         self.change = float(np.abs(x[:, :2]).max())
         yield
