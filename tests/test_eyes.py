@@ -29,6 +29,9 @@ FOUND = 0.9                         # share of the true dashes that must be foun
 RIGHT = 0.95                        # share of the marks that must be true dashes
 DASH_INK = 0.75                     # the driver uses only marks with a lower number than this (race_driver.py)
 DARK_LANE = dict(view2.PLAIN, road="lane")
+PAPER, PALE_INK, DARK_INK = 160, 105, 55                            # how bright the paper, a pale line and dark ink are (0 = black)
+PIECES_CM = [(q, q + 3.0) for q in range(8, 26, 6)]                 # dark pieces as long as a dash, from so many cm ahead of the camera to so many
+PEN_CM = 0.5                        # as wide as a dash
 
 # =====================================================================
 # PUBLIC
@@ -55,9 +58,11 @@ class EyesTest(unittest.TestCase):
 
     def test_tc_eye_1_finds_the_dashes(self) -> None:
         """TC-EYE-1: nearly all dashes near the car are found, at the right place."""
-        count = look_at_boards()
-        self.assertGreater(count.dashes, 50)
-        self.assertGreaterEqual(count.found / count.dashes, FOUND, count)
+        for name, look in (("clean paper", view2.PLAIN), ("like the real pictures", None)):
+            with self.subTest(name):
+                count = look_at_boards(look)
+                self.assertGreater(count.dashes, 50)
+                self.assertGreaterEqual(count.found / count.dashes, FOUND, count)
 
     def test_tc_eye_2_finds_only_dashes(self) -> None:
         """TC-EYE-2: what the eyes take for a dash near the car really is one."""
@@ -71,6 +76,13 @@ class EyesTest(unittest.TestCase):
         self.assertEqual(0, count.dashes)
         self.assertEqual(0, count.marks)
         self.assertLess(count.longest, LONGEST_CM, "a piece of a solid line was taken for a dash")
+
+    def test_tc_eye_7_dark_piece_of_a_pale_line(self) -> None:
+        """TC-EYE-7: dark pieces in a row are dashes, but the same pieces are none when a long line in paler ink goes through them: then the pen was only pressed harder there."""
+        for beside in (-4.0, 0.0, 4.0):
+            with self.subTest(f"{beside:+.0f} cm beside the middle"):
+                self.assertEqual(len(PIECES_CM), len(good_marks(pen_picture(beside, pale_line=False))), "without the pale line they must be dashes")
+                self.assertEqual([], good_marks(pen_picture(beside, pale_line=True)))
 
     def test_tc_eye_4_dark_road(self) -> None:
         """TC-EYE-4: bright dashes on a dark road: the driver notices it while the car stands, and then finds the dashes as well."""
@@ -110,8 +122,18 @@ class EyesTest(unittest.TestCase):
 
 
 def good_marks(picture: np.ndarray) -> list[tuple]:
-    """Returns the marks that the driver would use as dashes."""
+    """Returns the marks that the driver would use as dashes. Not those that the edge of the picture cuts off (their last number is 1 or more): nobody can say what they are."""
     return [q for q in eyes.dashes(picture)[0] if q[4] < DASH_INK]
+
+
+def pen_picture(beside: float, pale_line: bool) -> np.ndarray:
+    """Draws a camera picture of white paper with dark pieces in a row, straight ahead of the car. beside: so far to the left (cm). pale_line: a line in paler ink goes through them all."""
+    picture = np.full((360, 640), PAPER, np.uint8)
+    for (begin, end), grey in [((6.0, 60.0), PALE_INK)] * pale_line + [(q, DARK_INK) for q in PIECES_CM]:
+        ahead = np.linspace(begin, end, 40)
+        edges = [sim.picture_of(q, np.full(40, beside + side * PEN_CM / 2)) for q, side in ((ahead, 1), (ahead[::-1], -1))]
+        cv2.fillPoly(picture, [np.int32(np.concatenate([np.stack(q, 1) for q in edges]) * 16)], grey, cv2.LINE_AA, 4)
+    return cv2.cvtColor(cv2.GaussianBlur(picture, (3, 3), 0.8), cv2.COLOR_GRAY2BGR)
 
 
 def camera_on(seed: int, shape: str, look: dict | None, dashes: bool = True) -> tuple[sim.Camera, sim.Board]:
@@ -119,11 +141,14 @@ def camera_on(seed: int, shape: str, look: dict | None, dashes: bool = True) -> 
     board = sim.Board(seed, shape)
     if not dashes:
         board.dash = board.dash[:0]
-    return sim.Camera(board, np.random.default_rng(seed), look=look), board
+    return sim.Camera(board, np.random.default_rng(seed), look=look, flat=True), board
 
 
-def look_at_boards(look: dict | None = None, dark: bool = False, dashes: bool = True) -> Count:
-    """Takes pictures from the middle of the road, all the way round every board, and compares the marks near the car with the true dashes."""
+def look_at_boards(look: dict | None = view2.PLAIN, dark: bool = False, dashes: bool = True) -> Count:
+    """Takes pictures from the middle of the road, all the way round every board, and compares the marks near the car with the true dashes.
+
+    look: view2.PLAIN = clean paper: so every wrong mark is a mistake of the eyes. None = grey and dirty like the pictures of the real car (real_look.py).
+    """
     total, longest = np.zeros(4, int), 0.0
     for seed, shape in BOARDS:
         camera, board = camera_on(seed, shape, look, dashes)
