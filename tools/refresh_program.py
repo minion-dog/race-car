@@ -1,6 +1,7 @@
 """Copies the newest program files into race_car/ from the folder where the program is being developed.
 
-Run:  python tools/refresh_program.py <folder with race_car.py>
+Run:  python tools/refresh_program.py <folder with race_car.py>              only copies
+      python tools/refresh_program.py <folder with race_car.py> test         copies and then runs all tests, with a new report in docs/test-reports
 
 Takes race_car.py, every file of ours that it imports (directly or through another file) and the starter "<TITLE>.bat".
 TITLE is the name of the program with its version. It is written in race_car.py and nowhere else.
@@ -10,6 +11,7 @@ A program file or a starter that is not used any more is removed from race_car/.
 
 import ast
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -99,6 +101,8 @@ def imported_names(text: str) -> list[str]:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3) or sys.argv[2:] not in ([], ["test"]):
         sys.exit(__doc__)
-    print("\n".join(refresh(Path(sys.argv[1]), PROGRAM)))
+    print("\n".join(refresh(Path(sys.argv[1]), PROGRAM)), flush=True)
+    if sys.argv[2:]:
+        sys.exit(subprocess.run([sys.executable, "-B", str(ROOT / "tools" / "test_report.py")], cwd=ROOT, check=False).returncode)
