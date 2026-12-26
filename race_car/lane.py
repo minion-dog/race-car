@@ -19,27 +19,29 @@ import numpy as np
 WHEEL = np.array([-50, -10, 5, 15, 25, 32, 38, 43, 47, 53, 57, 62, 68, 75, 83, 91, 100, 112, 126, 149], float)      # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
 BEND = np.array([0.0690, 0.0688, 0.0575, 0.0410, 0.0300, 0.0200, 0.0125, 0.0015, -0.0010, -0.0012, -0.0050, -0.0235, -0.0315, -0.0410, -0.0520, -0.0655, -0.0770, -0.0850, -0.0875, -0.0910])     # so sharply it turns at 20 cm/s: fitted to how far
                                                                                     # the walls turned in 11 real drives of 25 Dec. From 43 to 57 the wheels hardly follow: there is play around straight
-PULL = np.array([0.37, 0.40, 0.63, 0.65, 0.74, 0.80, 0.94, 0.40, 0.23, 0.20, 0.34, 1.05, 1.00, 1.05, 1.07, 1.05, 1.06, 1.22, 1.17, 1.00])       # a bump can leave the wheels crooked: then it pulls to one side (since 25 Dec 11:50 to the right,
+PULL = np.array([0.37, 0.40, 0.63, 0.65, 0.74, 0.80, 0.94, 0.40, 0.23, 0.20, 0.75, 1.05, 1.00, 1.05, 1.07, 1.05, 1.06, 1.22, 1.17, 1.00])       # a bump can leave the wheels crooked: then it pulls to one side (since 25 Dec 11:50 to the right,
                                                                                     # -0.0175), and that changes the bend by so much at every place of the wheels (6 real drives)
+                                                                                    # Byte 0x88 (0.75, was 0.34): held wheels there turn today's car by -0.022, not -0.013; too small a number made a gentle right bend jump over the play and swing (26 Dec)
 FAST = 95.0                                                                         # the faster, the less it turns: half as much at this speed as when it crawls
 STRENGTH = 1.0, 1.0                                                                 # today's strength of the steering, left and right: from drive to drive it is within 5 % of the table; it learns that and the pull in the first metres
 STEERS = np.array([0.85, 0.85, -0.03]), np.array([1.2, 1.2, 0.03])                  # it is never further off than this
-PULLS = -0.009                                                                      # with this pull it begins: between the car before the bump (0) and after it (-0.0175), so it is never far off in the first 40 cm
+PULLS = -0.013                                                                      # with this pull it begins: between the car before the bump (0) and after it (-0.0175), so it is never far off in the first 40 cm
 UNSURE = np.array([0.05, 0.05, 0.010]) ** 2                                         # how much strength left, strength right and pull (1/cm) can be off before it drove
-DELAY, LAG = 0.13, 0.04
+DELAY, LAG = 0.14, 0.04
 BRAKE_S, REVERSE_S, REVERSE = 0.20, 0.45, 0.55                                      # throttle backwards: it brakes until it stands and then rolls backwards: how slowly (s), and how fast compared with forwards (measured in 41 brakings on 25 Dec)
-GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.23, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower (s)
+GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.48, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower with a weaker throttle, slower without any (s): 12 real drives and driven by hand, 26 Dec
 GAS = np.array([0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4], float)
 SPEED = np.array([0, 2.0, 9.6, 14.6, 19.7, 25.2, 29.8, 35.0, 39.1, 42.3, 45.4, 51.4, 59.1, 66.1, 73.8, 83.8])                                                       # cm/s, straight ahead: measured from the floor on seven real drives of 25 Dec; from drive to drive 10 % more or less
 KEEP_BEND = np.array([-0.0910, -0.0770, -0.0520, -0.0302, 0.0, 0.0214, 0.0460, 0.0613, 0.0690])
 KEEP_V = np.array([0.50, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.57])                                                                                             # share of the speed that is left in a bend: at full steering the car loses half of it
-LENS = [290.0, 0.50, 322.0, 180.0, 0.0370, -0.0050, 3.38]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm). The tilt is only where the search begins: it changes when somebody
+LENS = [290.0, 0.50, 322.0, 180.0, 0.0500, -0.0050, 3.38, 0.0]                     # zoom, bend, middle column and row, tilt up, roll (rad), height (cm). The tilt is only where the search begins: it changes when somebody
                                                                                     # touches the camera (1.4 degrees between two drives on 25 Dec), so it is measured in every drive: Survey.tilt()
+                                                                                    # The last number: so far to the left of where the car drives it looks (rad). After a knock that was 4 degrees, and the car believed it stood askew all the time
 AHEAD = 3.0                                                                         # the lens is this far ahead of the rear axle (cm)
 NOISE = np.array([0.8, 0.8, 0.10, 0.0, 0.01, 0.004, 0.004, 0.0006]) ** 2              # what the movement model does not know, per second. Strength and pull stay the same in a drive
 SPEED_NOISE, FLOOR_ERR, FLOOR_GATE = 30.0, 0.32, 4.0                                  # what the commands do not say about the speed (cm/s per root second); how exactly the way is read from the floor (cm); further off than so many times this: a wrong reading
 TURN_ERR = (0.008, 0.06)                                                            # the turning read from the walls: rad a picture, and share of it
-TILTS = -0.06, 0.14                                                                 # it is never tilted further than this (rad)
+TILTS, ROLLS, YAWS = (-0.04, 0.14), (-0.08, 0.08), (-0.18, 0.18)                                       # it is never tilted up or turned sideways further than this (rad)
 PITCH_ERR = 0.006                                                                   # the car nods: one error for all distances in a picture (rad)
 KEEP = 0.85
 WIDE_STEP, WIDE_N = 3.0, 1024                                                       # the width of the road is kept for every 3 cm of it
@@ -59,8 +61,8 @@ ZIG = np.array(FAN)                                                             
 
 
 def floor(u, v, q=LENS):
-    """picture (column, row) -> cm ahead of the camera, cm to its left; nan above the floor"""
-    f, w, cx, cy, p, roll, h = q
+    """picture (column, row) -> cm ahead of the camera, cm to its left, as the car drives (not as the camera looks); nan above the floor"""
+    f, w, cx, cy, p, roll, h, yaw = q
     du, dv = np.asarray(u, float) - cx, np.asarray(v, float) - cy
     c, s = math.cos(roll), math.sin(roll)
     du, dv = c * du + s * dv, -s * du + c * dv
@@ -69,13 +71,15 @@ def floor(u, v, q=LENS):
     rt, dn, z = np.sin(a) * du / r, np.sin(a) * dv / r, np.cos(a)
     down = dn * math.cos(p) - z * math.sin(p)
     k = np.where(down > 0.03, h / np.maximum(down, 0.03), np.nan)
-    return (z * math.cos(p) + dn * math.sin(p)) * k, -rt * k
+    a, b, c, s = (z * math.cos(p) + dn * math.sin(p)) * k, -rt * k, math.cos(yaw), math.sin(yaw)
+    return c * a - s * b, s * a + c * b
 
 
 def picture(x, y, q=LENS):
     """The other way round: cm ahead of the camera, cm left -> column, row"""
-    f, w, cx, cy, p, roll, h = q
+    f, w, cx, cy, p, roll, h, yaw = q
     x, y = np.asarray(x, float), np.asarray(y, float)
+    x, y = math.cos(yaw) * x + math.sin(yaw) * y, math.cos(yaw) * y - math.sin(yaw) * x
     z, dn, rt = x * math.cos(p) - h * math.sin(p), x * math.sin(p) + h * math.cos(p), -y
     flat = np.maximum(np.hypot(rt, dn), 1e-9)
     r = np.tan(np.minimum(np.arctan2(flat, z) * w, 1.5)) * f / w
@@ -89,9 +93,9 @@ EVERY = {}                                                                      
 
 def every():
     """floor() for every pixel of the picture"""
-    if EVERY.get("tilt") != LENS[4]:
+    if EVERY.get("sits") != LENS[4:]:
         v, u = np.mgrid[0:360, 0:640]
-        EVERY.update(tilt=LENS[4], floor=[q.astype(np.float32) for q in floor(u, v)])
+        EVERY.update(sits=LENS[4:], floor=[q.astype(np.float32) for q in floor(u, v)])
     return EVERY["floor"]
 
 
@@ -292,10 +296,12 @@ class Lane:
         u, v = (q.astype(int) for q in picture(NEAR + a * CELL, SIDE - b * CELL))
         self.cells = np.where((u >= 0) & (u < 640) & (v >= 0) & (v < 360), v * 640 + u, 0)        # pixel 0 is above the floor: never ink
 
-    def tilted(self, up, scale=1.0):
-        """The camera looks up more than was believed (rad): every dash lies further away. What is in the picture goes where it is seen now, what is behind the car is as much further as the way was longer"""
+    def tilted(self, tilt, roll, scale=1.0, yaw=None):
+        """The camera sits differently than was believed: so far up it looks, so far it is turned sideways (rad). When it looks up more: every dash lies further away. What is in the picture goes where it is seen now, what is behind the car is as much further as the way was longer"""
         old = list(LENS)
-        LENS[4] = min(max(LENS[4] + up, TILTS[0]), TILTS[1])
+        LENS[4:6] = min(max(tilt, TILTS[0]), TILTS[1]), min(max(roll, ROLLS[0]), ROLLS[1])
+        if yaw is not None:
+            LENS[7] = min(max(yaw, YAWS[0]), YAWS[1])
         self.tables()
         if len(self.p) < 2 or self.ring is not None:
             return
@@ -307,7 +313,7 @@ class Lane:
             front = np.isfinite(x)
             x, y = np.where(front, x, a * scale), np.where(front, y, b * scale)
             back = np.minimum(a - 3.0, 0.0)
-            y = y * (1 + (scale - 1) * np.minimum(-back / 10, 1.0))
+            y = y * (1 + (scale - 1) * np.minimum(-back / 10, 1.0)) + back * (LENS[7] - old[7])
             return np.stack(self.car.world(np.minimum(x, 90.0) + back * scale, y), 1)
 
         p, s = move(self.p), np.r_[0.0, np.diff(self.s)]
@@ -316,7 +322,9 @@ class Lane:
         self.rim = [None if q is None else (move(q[0]), q[1]) for q in self.rim]
         self.p, self.s, self.L = p, self.s[0] * scale + np.cumsum(s), 0.3 * self.L
         self.gap = float(np.clip(np.median(np.hypot(*np.diff(p, axis=0).T)), 2.0, 11.0))
-        self.maybe, self.edge, self.half, self.now, self.wide[:], self.fore[:] = [], [[], []], [None, None], [None, None], 0.0, 0.0
+        self.maybe, self.wide[:], self.fore[:] = [], 0.0, 0.0
+        self.edge = [[(s * scale, d * scale) for s, d in q[-400:]] for q in self.edge]                                  # how wide the road is stays known: without that it believed in a wide one for half a second
+        self.half, self.now = ([q and q * scale for q in z] for z in (self.half, self.now))
         X, P = self.car.X, self.car.P
         X[3], X[4], self.car.power = X[3] * scale, X[4] / scale, self.car.power * scale
         P[3, 3] += 25.0
@@ -348,6 +356,7 @@ class Lane:
         self.maybe = []                                                             # dashes that are not in the chain: place, seen in how many pictures, when
         self.guess = None                                                           # first idea where on the known track the car is: (cm of its own chain, cm of the track)
         self.trail = []                                                             # the way driven, picture by picture (map)
+        self.before = None                                                          # the dashes of the chain that was lost last, in driving order, and until when it was good
         self.since, self.strikes = 0.0, 0                                           # cm driven since the place on the track is known; how often it was wrong soon after
         self.fits, self.found, self.slips = np.full(5, 0.5), False, 0               # how well the pictures fit 2 dashes further back ... 2 further on; place found by find(); corrections
 
@@ -364,6 +373,8 @@ class Lane:
         """Forget the chain, not the closed track and not the way driven"""
         if self.ring is not None:
             self.track_wide = self.wide.copy()
+        elif len(self.p) > 12:
+            self.before = self.p[:, 0] + 1j * self.p[:, 1], max(self.t_near or -9.0, self.t_line)
         self.p, self.L, self.n, self.s = np.zeros((0, 2)), np.zeros((0, 2, 2)), np.zeros(0, int), np.zeros(0)
         self.hit, self.sure, self.miss, self.ring, self.looked, self.bad, self.at = np.zeros(0), np.zeros(0, int), np.zeros(0, int), None, 0, 0.0, 0.0
         self.trail = []
@@ -844,13 +855,21 @@ class Lane:
         x, y, r = x[ok], y[ok], r[ok]
         wx, wy = self.car.world(x, y)
         s, d, i, nx, ny = self.beside(wx, wy)
-        good = (np.abs(d) > 3.2) & (np.abs(d) < 9.6) & i                             # further away it is the line of another lane
+        good = (np.abs(d) > self.least(3.2)) & (np.abs(d) < 9.6) & i                 # further away it is the line of another lane
+        for k in (0, 1):                                                             # the line that is followed beside the dashes is nearer: it measured the one of another lane until now
+            if self.ring is None and self.half[k] and self.now[k] and self.half[k] > self.now[k] + 2.0:
+                self.half[k], self.edge[k] = None, []
+                self.wide[k] = 0.0
         if None not in self.half and abs(self.half[0] - self.half[1]) > 2.5:         # the middle line lies about in the middle: the further one of the two is not the line of this lane
             k = int(self.half[1] > self.half[0])
             self.half[k], self.edge[k], self.now[k] = None, [], None
             self.wide[k] = 0.0
         for k, sign in ((0, 1.0), (1, -1.0)):
             m = good & (sign * d > 0)
+            if m.any():                                                              # the road can lie beside itself: only the first line beside the middle belongs to this lane, not the one behind it
+                b, first = (s / WIDE_STEP).astype(int), np.full(WIDE_N, 99.0)
+                np.minimum.at(first, b[m] % WIDE_N, np.abs(d[m]))
+                m &= np.abs(d) < np.minimum(np.minimum(first[(b - 1) % WIDE_N], first[b % WIDE_N]), first[(b + 1) % WIDE_N]) + 1.5
             if self.half[1 - k] is not None:
                 m &= np.abs(np.abs(d) - self.half[1 - k]) < 2.5
             if self.half[k] is not None:
@@ -872,6 +891,11 @@ class Lane:
                     self.fix_side(x[m][known], y[m][known], sign * self.wide[k, self.place(s[m]), 0][known], 0.8, 1.8)
                 elif not sure:
                     self.fix_side(x[m], y[m], sign * self.half[k], 1.0, 1.8)
+
+    def least(self, cm):
+        """The solid line is never nearer to the middle than so many cm; on a narrow road (hard board: 3.6 cm to each side, 2.3 at the narrowest) it can be, in proportion"""
+        q = [h for h in self.half if h]
+        return cm * min(min(q) / 5.0, 1.0) if q else 0.8 * cm
 
     def known(self, a, b):
         """The middle as the solid lines say it between cm a and b: cm, places, unsureness (cm2). The road is not equally wide everywhere, in a corner its solid line runs further out:
@@ -1004,7 +1028,7 @@ class Lane:
                     g = np.arange(self.at + 5.0, S[-1] + 0.5 if len(S) > 1 else 0.0, 1.0)
                     beside = self.to_car((np.interp(g, S, P[:, 0]), np.interp(g, S, P[:, 1]))) if len(g) > 2 else ()
                 if beside:
-                    go = self.meet(beside[0] - AHEAD, beside[1], *heading(*beside), sign * np.arange(3.0, 9.6, CELL), self.half[k] or HALF)
+                    go = self.meet(beside[0] - AHEAD, beside[1], *heading(*beside), sign * np.arange(self.least(3.0), 9.6, CELL), self.half[k] or HALF)
             if go is None:
                 continue
             T = np.array(self.follow(go[0], go[1], go[2] + math.pi, most=16)[:0:-1] + self.follow(*go, bits))
@@ -1020,14 +1044,14 @@ class Lane:
                 j = (q ** 2).sum(2).argmin(1)
                 d = sign * (q[np.arange(len(j)), j] * N[j]).sum(1)
                 i = (j > 0) & (j < len(T) - 1) & (r < 30)
-                ok, sure = i & (d > 3.0) & (d < 9.8), i & (mine >= 0)
-                wide = sure & (d > 3.0) & (d < WIDEST) if fresh or (ok & sure).any() else ok & sure     # a wide corner: the line that was followed until here goes further out, the dashes do not
+                ok, sure = i & (d > self.least(3.0)) & (d < 9.8), i & (mine >= 0)
+                wide = sure & (d > self.least(3.0)) & (d < WIDEST) if fresh or (ok & sure).any() else ok & sure     # a wide corner: the line that was followed until here goes further out, the dashes do not
                 if sure.sum() > 1 and not wide.any():                                # this is not the line of this lane
                     self.rim[k] = None
                     continue
                 ok |= wide
                 self.between[ok & (self.between == 0)] = 1
-                self.between[i & (d < 2.6)] = -1
+                self.between[i & (d < self.least(2.6))] = -1
                 ok &= self.between > 0
                 if ok.any():
                     K = np.exp(-np.abs(np.arange(len(T))[:, None] - j[ok]) / 8.0) / (0.3 + 0.03 * r[ok]) ** 2
@@ -1046,7 +1070,7 @@ class Lane:
                 q = T[None] - np.stack([u - AHEAD, v], 1)[:, None]
                 i = (q ** 2).sum(2).argmin(1)
                 d = sign * (q[np.arange(len(i)), i] * N[i]).sum(1)
-                bad = np.nonzero((i > 0) & (i < len(T) - 1) & ((d < 2.6) | (d > np.maximum(10.5, h[i] + 4.0))))[0]
+                bad = np.nonzero((i > 0) & (i < len(T) - 1) & ((d < self.least(2.6)) | (d > np.maximum(10.5, h[i] + 4.0))))[0]
                 if len(bad):
                     for q in range(len(self.p) - 1, j + int(bad[0]) - 1, -1):
                         self.cut(q)
@@ -1104,7 +1128,7 @@ class Lane:
         """Distance from the middle to the solid lines left and right at these places: as seen there, or the usual one"""
         b, out = self.place(np.maximum(np.asarray(s, float), 0.0) if self.ring is None else np.asarray(s, float)), []
         for k in (0, 1):
-            h = self.half[k] or self.half[1 - k] or usual
+            h = self.half[k] or self.half[1 - k] or self.now[k] or self.now[1 - k] or usual
             w = np.clip(self.wide[k, b, 1] / 12.0, 0.0, 1.0)
             z = np.clip(self.wide[k, b, 0], h - 2.2, h + 2.2) * w + h * (1 - w)
             out.append(np.convolve(np.r_[z[0], z, z[-1]], [0.25, 0.5, 0.25], "valid") if len(z) > 2 else z)

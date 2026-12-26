@@ -82,6 +82,12 @@ class Ring:
         self.hole = (dim.ravel() > 0) & (self.maps[0] * FINE > 0.35 * self.gap)
         self.lines(left, right)
 
+    @staticmethod
+    def turned_round(q, size, S, line, left, right, ghost):
+        """What Ring() needs for the same road driven against its direction"""
+        back = lambda a: np.r_[a[-2::-1], a[-1:]]                                    # the last dash is cm 0 both ways round
+        return back(q), np.r_[S - size[-2::-1], S], S, np.roll(line[::-1], 1), right[::-1], left[::-1], back(ghost)
+
     def lines(self, left, right):
         """The solid lines (again): distance from the middle at equal steps along the lap, nan = not seen there"""
         g, z, dim = np.arange(self.m) / self.m, np.full((self.h, self.w), 255, np.uint8), np.zeros((self.h, self.w), np.uint8)
