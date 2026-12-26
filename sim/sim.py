@@ -330,10 +330,13 @@ class WallErrors:
 class Race:
     """One car on one board. The driver gets pictures and gives commands, exactly as race_car.py does it, but in simulated time."""
 
-    def __init__(self, board: Board, driver, seed: int = 1, look: dict | None = None, knock: float = 0.0, pull: float = 1.0):
+    def __init__(self, board: Board, driver, seed: int = 1, look: dict | None = None, knock: float = 0.0, pull: float = 1.0, rough: bool = False,
+                 sight: float | None = None, aside: float = 0.0):
         """driver: see new_driver. look: other colours of the board, see Camera. knock: somebody pushed the camera, it looks so much higher (radians).
 
         pull: 1 = the car as it is now, it pulls to the right. 0 = its wheels are straight (car_model.new).
+        rough: as rough as the car was in six real races (car_model.ROUGH): its speed jumps, and wheels at their stop hold it.
+        sight: the camera looks up by exactly this angle, whatever drive lent it (radians). aside: it looks so much further to the left of where the car drives (radians).
         """
         rng = np.random.default_rng([seed, 1])
         self.driver, self.rng, self.seed = driver, rng, seed
@@ -343,10 +346,14 @@ class Race:
         own = np.random.default_rng([seed, 3])
         self.habits = {name: own.uniform(*between) for name, between in HABITS.items()}
         self.habits.update(wander=WANDER, play=PLAY, rng=np.random.default_rng([seed, 4]), pull=pull * (1 + PULL_VARIES * own.normal()))
+        if rough:                                                   # with random numbers of its own: everything else stays as it is without it
+            more, own = car_model.ROUGH, np.random.default_rng([seed, 7])
+            self.habits.update(down=self.habits["down"] * more["slows"], free=more["free"], kick=more["kick"], rub=own.uniform(*more["rub"]),
+                               holds=tuple(own.uniform(*between) for between in more["holds"]))
         self.shake = np.random.default_rng([seed, 5])               # the random numbers of everything that moves the camera or its clock
         mounted = CAMERAS.get(board.name) or sum(CAMERAS.values(), ())                      # one of the real drives lends its camera
         higher, share, *mount = mounted[seed % len(mounted)]
-        self.eye = dict(lens=(*LENS[:4], LENS[4] + higher + knock, LENS[5], LENS[6] * (1 + share)), mount=tuple(mount), look=look,
+        self.eye = dict(lens=(*LENS[:4], LENS[4] + higher + knock if sight is None else sight, LENS[5], LENS[6] * (1 + share)), mount=(*mount[:2], mount[2] + aside), look=look,
                         wall_zoom=WALL_ZOOM * (1 + WALL_ZOOM_VARIES * rng.normal()))
         self.view = "road"                                          # road: normal. floor: the road is gone from the picture. none: no pictures come
         self.t, self.clock = 0.0, 1000.0                            # seconds since the start; the driver's clock does not begin at 0
@@ -385,10 +392,10 @@ class Race:
         """Something hits the car: within HIT_S it is moved side cm to its left and turned by angle (radians, + = to the left), while it drives on."""
         self.hit = [round(HIT_S / STEP), side, angle]
 
-    def start(self) -> None:
-        """The car stands for a while and the driver looks (is the road bright or dark?), then G."""
+    def start(self, stand: float = STAND_S) -> None:
+        """The car stands for so many seconds and the driver looks (is the road bright or dark? how does the camera sit?), then G."""
         self.command, self.coming, self.newest, self.looking = (0x80, 0x80, "STOP"), [], None, None
-        for _ in range(int(STAND_S * 29)):
+        for _ in range(int(stand * 29)):
             self.driver.wait(self.shot(*self.pose(), self.walls.off), self.clock + self.t)
             self.clock += 1 / 29
         self.driver.start()
@@ -501,6 +508,14 @@ class Race:
         """Returns the picture that the driver gets from there. more: see Camera.picture."""
         far = 1e5 if self.view == "floor" else 0.0                  # so far away from the board there is nothing but floor
         return self.camera.picture(x + far, y, *more)
+
+    def tightest(self, steer: int, speed: float) -> float:
+        """Returns the bend (1/cm, + = left) that this car really drives at this speed (cm/s) when its wheels stand still at this steering byte. No test may take that number from the program."""
+        state = car_model.new(v=speed, pull=self.habits["pull"], bend=self.steer_left if steer < 0x80 else self.steer_right, grip=self.habits["grip"])
+        for _ in range(60):
+            state = car_model.step(dict(state, v=speed), steer, 0x80, STEP)
+        before = state["th"]
+        return (car_model.step(dict(state, v=speed, down=1e9, free=1e9), steer, 0x80, STEP)["th"] - before) / (speed * STEP) if speed > 0 else 0.0
 
     def middle(self) -> tuple[float, float]:
         """Returns where the middle of the car is (cm)."""
