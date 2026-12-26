@@ -474,6 +474,10 @@ class Lane:
             if len(q) < 2:
                 continue
             x, y = self.on_floor(q)
+            on = np.isfinite(x)                                                      # a dash at the horizon has no place on the floor: its nan would go into the whole road
+            if on.sum() < 2:
+                continue
+            q, x, y = q[on], x[on], y[on]
             k = min(2, len(q) - 1)
             a = abs(wrap(math.atan2(y[k] - y[0], x[k] - x[0]) - way)) + 0.03 * abs(math.hypot(x[0], y[0]) - 8.0) - 0.05 * min(len(q), 5)
             if best is None or a < best[0]:
