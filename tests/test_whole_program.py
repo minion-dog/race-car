@@ -3,10 +3,13 @@
 A film from the simulator takes the place of the camera and a fake car on 127.0.0.1 the place of the car. The window opens on a
 desktop that nobody sees. Every test looks at what the fake car heard: that is all that the real car would know.
 
-Run only this file:  python -m unittest discover -s tests -p test_whole_program.py -v
+These tests need the computing time of the whole laptop and open a window. So they only run when somebody asks for them, and never while the car drives:
+
+    PowerShell:  $env:EX4_WINDOW = 1; python -m unittest discover -s tests -p test_whole_program.py -v
 """
 
 import csv
+import os
 import tempfile
 import time
 import unittest
@@ -36,6 +39,7 @@ CLOSE_S = 8.0                       # so long the program may need to save the f
 # =====================================================================
 
 
+@unittest.skipUnless(os.environ.get("EX4_WINDOW"), "opens the window of the program: only with EX4_WINDOW=1")
 class WholeProgramTest(unittest.TestCase):
     """One drive for every way in which a drive can end."""
 
