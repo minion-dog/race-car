@@ -358,6 +358,7 @@ class Race:
         self.view = "road"                                          # road: normal. floor: the road is gone from the picture. none: no pictures come
         self.t, self.clock = 0.0, 1000.0                            # seconds since the start; the driver's clock does not begin at 0
         self.n_picture, self.next_picture, self.next_act = int(self.shake.integers(len(LATE_S))), 0.0, 0.0
+        self.sent = 0                                               # how many pictures arrived so far: the driver is told the number of every picture, some it never looks at
         self.t_looked, self.ready = 0.0, 0.0                        # when the last picture arrived that the driver has looked at; when it is done with the one it looks at now
         self.commands: list[tuple] = []                             # (time, steering byte, throttle byte, word)
         self.ages: list[float] = []                                 # and for every command: so old was the newest picture that the driver had looked at (s)
@@ -396,7 +397,8 @@ class Race:
         """The car stands for so many seconds and the driver looks (is the road bright or dark? how does the camera sit?), then G."""
         self.command, self.coming, self.newest, self.looking = (0x80, 0x80, "STOP"), [], None, None
         for _ in range(int(stand * 29)):
-            self.driver.wait(self.shot(*self.pose(), self.walls.off), self.clock + self.t)
+            self.sent += 1
+            self.driver.wait(self.shot(*self.pose(), self.walls.off), self.clock + self.t, self.sent)
             self.clock += 1 / 29
         self.driver.start()
 
@@ -438,18 +440,19 @@ class Race:
             self.nod = self.nod * same + math.sqrt(1 - same ** 2) * NOD * min(abs(self.car["v"]) / NOD_V, 1.0) * float(self.shake.normal())
             late, shake = LATE_S[self.n_picture % len(LATE_S)], float(self.shake.normal(0, SHAKE_S))
             if late is not None and self.view != "none":
-                self.coming.append((self.t + max(late + shake, 0.0), self.t, self.pose()))
+                self.sent += 1
+                self.coming.append((self.t + max(late + shake, 0.0), self.t, self.pose(), self.sent))
         while self.coming and self.t >= self.coming[0][0]:
             self.newest = self.coming.pop(0)
 
     def driver_step(self) -> None:
         """The driver looks at a picture (that takes a while) and gives a command right after it, and another one when no picture comes for a while.
 
-        Nobody tells it when a picture was taken. It only knows when it arrived.
+        Nobody tells it when a picture was taken. It only knows when it arrived, and its number.
         """
         if self.looking is not None and self.t >= self.ready:
-            arrived, taken, pose = self.looking
-            self.driver.see(self.shot(*pose, self.walls.see(*pose[:3])), self.clock + arrived)
+            arrived, taken, pose, number = self.looking
+            self.driver.see(self.shot(*pose, self.walls.see(*pose[:3])), self.clock + arrived, number)
             self.path.append((taken, *pose[:4]))
             self.looking, self.t_looked, self.next_act = None, arrived, self.t
         if self.looking is None and self.newest is not None:

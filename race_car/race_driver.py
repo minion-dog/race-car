@@ -27,6 +27,7 @@ import road
 from core import TOO_LONG, Core
 from line import GENTLY, MIDDLE, NEAR, OUT, Line
 from lane import AHEAD, BEND, BRAKE_S, DOWN_S, GAS, GAS_LATER, KEEP_BEND, LAG, LENS, PULL, ROLLS, SPEED, STEERS, TILTS, UP_S, WHEEL, WIDE_STEP, YAWS, Lane, floor, grip, wrap
+from beat import Beat
 from moved import Moved
 from place import Place, Ring
 from seen import line_points
@@ -55,7 +56,6 @@ MORE, MORE_BEND = 7.0, 22.0                 # the last known bend goes on for so
 CAREFUL = 0.28                              # so much slower it goes in the warm-up through a bend that needs all of the steering for long: slower it turns more tightly, and it goes less far before the pictures correct it
 HOLD_S, BLIND_CM = 0.22, 26.0               # no dash fits for this long = HOLD; more than this driven without any = NO LINE
 OLD_S = 0.30                                # no new picture for this long: throttle off
-GAP_S, LATE_S = 0.055, 0.037                # after a gap this long in the pictures the next one was taken so much earlier than it arrived
 STOP_S, NEVER_S = 4.0, 2.5                  # NO LINE for this long: stop; sooner when it never saw a road
 CHECK_CM = 15.0                             # so far it drives slowly after it found its place on the known road, until the pictures have proved it
 GONE_S = 0.7                                # no road for so long in the warm-up lap: forget it and begin again
@@ -261,11 +261,11 @@ class RaceDriver:
             self.lane, self.track, self.known, self.gap = Lane(), None, (None, None), None      # known: the closed road as place.py uses it; how far its dashes lay apart when it was learned
         else:
             self.lane.restart()
-        self.turned, self.moved, self.throttle = Turned(), Moved(), Throttle(self.push)
+        self.turned, self.moved, self.beat, self.throttle = Turned(), Moved(), Beat(), Throttle(self.push)
         self.note, self.t_way, self.t_first, self.t_none, self.goal, self.word = None, -9.0, None, None, 0.0, "STOP"
         self.bent, self.blind, self.k_now, self.t_go = 0.0, 0.0, None, None
         self.n_see, self.road, self.job, self.steer, self.sides = 0, None, None, 0x80, None
-        self.place, self.t_lost, self.walls, self.t_pic, self.t_seen, self.t_gone = None, None, None, None, None, None
+        self.place, self.t_lost, self.walls, self.t_seen, self.t_gone = None, None, None, None, None
         self.turns = deque(maxlen=1500)
         self.last_turn = -9.0, 0.0                                                    # when the last change of the steering was sent, and to which side
         self.dark = 0.0                                                              # cm driven on the known road without seeing anything of it
@@ -325,8 +325,9 @@ class RaceDriver:
             self.hope, self.none, self.searched = (LENS[4], LENS[5]), 0, True
         self.rowed[tilt] = self.none
 
-    def wait(self, img, t):
+    def wait(self, img, t, n=None):
         """The car stands: is it black ink on a bright board or bright ink on a dark road? The right one shows a row of dashes"""
+        self.beat.when(t, n)
         self.n_wait += 1
         flip = self.n_wait % 3 == 0
         look = 255 - img if flip != self.flip else img
@@ -368,24 +369,20 @@ class RaceDriver:
                 out.append([(c[2], c[3]) for c in q])
         return out
 
-    def taken(self, t):
-        """When was this picture taken? The camera takes 30 pictures a second and leaves out every 6th, and the first one after that comes LATE_S too late: the gaps are 71, 31, 29, 39, 30 ms,
-        the car drives for 33, 67, 33, 33, 33 ms. Trusting the arrival is a mistake of almost 2 cm at 50 cm/s, five times a second"""
-        gap, self.t_pic = 0.0 if self.t_pic is None else t - self.t_pic, t
-        return t - LATE_S if gap > GAP_S else t
-
-    def see(self, img, t):
+    def see(self, img, t, n=None):
+        """n = the number of the picture, counted where it arrived"""
         if self.circles:
             self.note = (t,)
             return
         if self.searched and not self.n_see and self.lane.track is None:             # the first pictures of a drive: before anything is seen with a wrong tilt
             self.usual_tilt(255 - img if self.flip else img)
-        before, t, X = self.t_seen, self.taken(t), self.lane.X
+        before, t, X = self.t_seen, self.beat.when(t, n), self.lane.X
         self.t_seen = t
         dt = 0.0 if before is None else t - before
         turn = self.turned.see(img) if self.turn_given == "look" else self.turn_given
         img = 255 - img if self.flip else img
         way = self.moved.see(img, float(X[4] * X[3]) * dt if turn is None else turn, dt, float(X[3]), X[3] < 6.0 or self.lane.car.back(t))
+        self.beat.learn(turn, None if way is None else float(way))
         found = eyes.dashes(img)
         self.picture = img
         look, eyes.dashes = eyes.dashes, lambda *_: (list(found[0]), found[1])       # chains() needs the same dashes: look only once
