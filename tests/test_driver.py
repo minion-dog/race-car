@@ -10,7 +10,8 @@ import unittest
 import helpers
 import race_driver
 from helpers import MOST_BACK, MOST_GAS, PROGRAM, STOP
-from simulations import background, drive_and_watch, drive_from_the_side, drive_without_a_road, drive_without_pictures, measure_delay
+from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
+from simulations import background, drive_from_the_side, drive_without_a_road, drive_without_pictures, throw_off
 
 # =====================================================================
 # CONSTANTS
@@ -21,13 +22,16 @@ NEVER_A_ROAD = background(drive_without_a_road, 5002, "rectangle", 0.0)
 ROAD_GONE = background(drive_without_a_road, 5003, "oval", 4.0)
 FROM_LEFT = background(drive_from_the_side, 5004, "rectangle", 1)
 FROM_RIGHT = background(drive_from_the_side, 5004, "rectangle", -1)
-DRIVE = background(drive_and_watch, 5005, "bean")
-DELAYS = {"quickest car": background(measure_delay, 5006, "oval", False), "slowest car": background(measure_delay, 5007, "L", True)}
+THROWN = {"to the left": background(throw_off, 5008, "oval", 1), "to the right": background(throw_off, 5009, "rectangle", -1)}
+DRIVE = NEW["rectangle"]                                            # the warm-up lap and a race
+DELAYS = {"slowest car": NEW["S"], "quickest car": NEW["free, against the clock"]}
+EVERY_RUN = {**LAB, **NEW, **KNOCKED, "pen runs on": PEN_RUNS_ON}
 
 OLD_S = 0.3                         # no new picture for this long: throttle off (R7)
 GIVE_UP_S = 6.0                     # nothing seen for this long: the car must have stopped for good (R7)
 CREEP_CM = 40.0                     # and it must not have gone further than this without ever seeing a road
 LET_GO = 0x88                       # with this much throttle or less the motor does nothing, and the car brakes hard
+BACK_AFTER_S = 6.0                  # so long after a hit from the side the car must be back on the road and race again
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
 PACKED = r"[A-Za-z0-9+/=]{60,}"     # packed data looks like this: 60 or more letters and digits without a space
@@ -85,15 +89,35 @@ class SteeringTest(unittest.TestCase):
     def test_tc_drv_6_limits(self) -> None:
         """TC-DRV-6: every command of a drive is a whole number inside the limits, and the throttle goes backwards only while the car says BACK.
 
-        Until Race Car 4 it never went backwards. The decision changed: the car may back up when it overshot or when a turn is tighter than it can drive.
+        Until Race Car 4 it never went backwards. The decision changed: the car may roll back when something threw it off the road or when it hangs on something.
         """
-        commands = DRIVE.result()["commands"]
-        self.assertGreater(len(commands), 200)
-        for steer, gas, word in commands:
-            self.assertIs(int, type(steer))
-            self.assertIs(int, type(gas))
-            least = MOST_BACK if word == "BACK" else STOP
-            self.assertTrue(0 <= steer <= 255 and least <= gas <= MOST_GAS, f"steering {steer}, throttle {gas} in {word}")
+        for name, run in EVERY_RUN.items():
+            commands = run.result()["commands"]
+            with self.subTest(name):
+                self.assertGreater(len(commands), 200)
+                for steer, gas, word in commands:
+                    self.assertIs(int, type(steer))
+                    self.assertIs(int, type(gas))
+                    least = MOST_BACK if word == "BACK" else STOP
+                    self.assertTrue(0 <= steer <= 255 and least <= gas <= MOST_GAS, f"steering {steer}, throttle {gas} in {word}")
+
+    def test_tc_drv_12_no_reverse_on_the_road(self) -> None:
+        """TC-DRV-12: the car never rolls back in a normal lap. Only when its middle was over a solid line in the last second it may."""
+        for name, run in EVERY_RUN.items():
+            with self.subTest(name):
+                self.assertEqual([], run.result()["needless"], "seconds: " + run.result()["story"])
+
+    def test_tc_drv_13_pulled_back_after_a_hit(self) -> None:
+        """TC-DRV-13: something throws the car off the road and turns it away from it: it rolls back, says BACK while it does, and races on soon."""
+        for name, drive in THROWN.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["raced"], drive["before"])
+                self.assertGreater(drive["most"], 1.0, "it was not even off the road")
+                self.assertIn("BACK", set(drive["words"]), drive["story"])
+                self.assertIsNotNone(drive["on_again"], drive["story"])
+                self.assertLess(drive["on_again"], BACK_AFTER_S, drive["story"])
+                self.assertLess(drive["beyond"], 0.0, drive["story"])
 
 
 class NothingStoredTest(unittest.TestCase):
@@ -126,7 +150,7 @@ class RacingTest(unittest.TestCase):
     def test_tc_drv_10_never_lets_go(self) -> None:
         """TC-DRV-10: from the first throttle on, in the warm-up lap and in the race, the car never lets go of it on the road, only when no picture comes or when it backs up.
 
-        Slowing down is gentle: less throttle, never none. Backing up is new since Race Car 5, that decision changed: in a tight place it may brake, and it says BACK then.
+        Slowing down is gentle: less throttle, never none. Rolling back is new since Race Car 5, and the car says BACK then.
         """
         drive = DRIVE.result()
         words = [word for _, _, word in drive["commands"]]
@@ -141,7 +165,7 @@ class RacingTest(unittest.TestCase):
         for name, drive in DELAYS.items():
             with self.subTest(name):
                 drive = drive.result()
-                self.assertAlmostEqual(drive["true"], drive["found"], delta=DELAY_ERROR_S, msg=drive["story"])
+                self.assertAlmostEqual(drive["true_delay"], drive["delay"], delta=DELAY_ERROR_S, msg=drive["story"])
 
 
 # =====================================================================
