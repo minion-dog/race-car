@@ -1,6 +1,7 @@
-"""Makes boards that nobody has seen before. Only for the tests: the program never gets anything from here.
+"""Makes boards that nobody has seen before, and reads the three boards of the lab. Only for the tests: the program never gets anything from here.
 
     board = make(seed, shape, tight)        the same seed gives the same board
+    board = real("pink")                    one of the boards of the lab, as it was measured in photos from above (maps/pink.npz)
     numbers(board)                          what the board is like: lap, width of the lane, tightest bends ...
 
 A board is a dictionary. All numbers are centimetres, x to the right, y up, driven clockwise:
@@ -10,11 +11,17 @@ A board is a dictionary. All numbers are centimetres, x to the right, y up, driv
     size                width and height of the board
 """
 
+from pathlib import Path
+
 import numpy as np
 
 # =====================================================================
 # CONSTANTS
 # =====================================================================
+
+MAPS = Path(__file__).resolve().parent / "maps"
+REAL = dict(long=1.035, pink=1.03, white1=1.03)                     # the boards of the lab. A photo from above is not exact: they are so much larger than on it
+LONGEST_DASH = 4.3                  # longer dashes on these maps are two that touch each other in the photo (cm)
 
 STEP = 0.5                          # cm between two points of a line
 INK = 1.2                           # widest pen (cm)
@@ -49,6 +56,19 @@ def make(seed: int, shape: str = "free", tight: bool = False, lane: tuple = (10,
         if board is not None:
             return board
     raise ValueError("no such board found")
+
+
+def real(name: str) -> dict:
+    """Reads one of the boards of the lab: long, pink or white1. Returns it like make does."""
+    with np.load(MAPS / f"{name}.npz") as stored:
+        mid, left, right, dash, size = (stored[q].astype(float) for q in ("mid", "left", "right", "dash", "size"))
+    larger = REAL[name]
+    after = np.roll(mid, -1, 0)
+    if (mid[:, 0] * after[:, 1] - after[:, 0] * mid[:, 1]).sum() > 0:                       # against the clock: turn it round
+        mid, left, right = mid[::-1], right[::-1], left[::-1]
+    dash = dash[:, :4] * (larger, larger, 1.0, larger)
+    dash[:, 3] = np.minimum(dash[:, 3], LONGEST_DASH)
+    return dict(mid=mid * larger, left=left * larger, right=right * larger, dash=dash, size=size * larger)
 
 
 def numbers(board: dict) -> dict:
