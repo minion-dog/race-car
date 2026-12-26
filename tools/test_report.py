@@ -3,6 +3,7 @@
 Run:  python tools/test_report.py        or double click "Run Tests.bat"
 
 The report says for every test if it passed and how long it took. No result is left out. The exit code is 1 when a test failed.
+The tests that open the window of the program are "not run", unless EX4_WINDOW is set (tests/test_whole_program.py).
 """
 
 import platform
@@ -42,25 +43,26 @@ class Notes(unittest.TextTestResult):
     def startTest(self, test: unittest.TestCase) -> None:
         """Remembers when a test began."""
         super().startTest(test)
-        self.begin, self.bad = time.perf_counter(), len(self.failures) + len(self.errors)
+        self.begin, self.bad, self.left_out = time.perf_counter(), len(self.failures) + len(self.errors), len(self.skipped)
 
     def stopTest(self, test: unittest.TestCase) -> None:
         """Writes one line of the table."""
         failed = len(self.failures) + len(self.errors) > self.bad
         name = test.id().split(".")[-1]
-        self.lines.append((name, test.shortDescription() or "", "FAILED" if failed else "passed", time.perf_counter() - self.begin))
+        result = "FAILED" if failed else "not run" if len(self.skipped) > self.left_out else "passed"
+        self.lines.append((name, test.shortDescription() or "", result, time.perf_counter() - self.begin))
         super().stopTest(test)
 
 
 def report(notes: Notes, planned: int, seconds: float) -> str:
     """Returns the text of the report. planned: so many tests there are. When the preparation of a class fails, its tests do not run at all."""
-    bad = [q for q in notes.lines if q[2] != "passed"]
+    count = {result: sum(q[2] == result for q in notes.lines) for result in ("passed", "FAILED", "not run")}
     title = title_of((PROGRAM / f"{FIRST_FILE}.py").read_text(encoding="utf-8"))
     text = [f"# Test report {time.strftime('%d.%m.%Y %H:%M')}", "",
-            f"**{planned} tests: {len(notes.lines) - len(bad)} passed, {len(bad)} failed, {planned - len(notes.lines)} did not run. {seconds:.0f} seconds.**", "", NOTE, "",
+            f"**{planned} tests: {count['passed']} passed, {count['FAILED']} failed, {planned - count['passed'] - count['FAILED']} did not run. {seconds:.0f} seconds.**", "", NOTE, "",
             f"Program: {title}. Python {platform.python_version()}, numpy {numpy.__version__}, OpenCV {cv2.__version__}, {platform.system()} {platform.release()}.", "",
             "| Test | What it checks | Result | Seconds |", "|---|---|---|---|"]
-    text += [f"| `{name}` | {what.replace('|', '/')} | {'**FAILED**' if result != 'passed' else result} | {t:.1f} |" for name, what, result, t in sorted(notes.lines, key=order)]
+    text += [f"| `{name}` | {what.replace('|', '/')} | {'**FAILED**' if result == 'FAILED' else result} | {t:.1f} |" for name, what, result, t in sorted(notes.lines, key=order)]
     for test, trace in notes.failures + notes.errors:
         text += ["", f"## {str(test).split(' ')[0]}", "", "```", reason(trace), "```"]
     return "\n".join(text) + "\n"
