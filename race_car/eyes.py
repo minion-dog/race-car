@@ -17,6 +17,7 @@ COS40 = float(np.cos(np.radians(40)))
 CLOCKWISE = True                       # a line that crosses in front of the car: go right. False = the other way round the track, go left
 LIMITS = (0.58, 0.72, 0.82)            # black ink first, then pale ink; the darker find wins
 DIM = 55                               # a board darker than this is no board
+PALE = 14.0                            # pale ink is only a line when it is so long (cm): two or three dashes may run together in it
 R = len(AREA) // 2                     # AREA reaches this far (19)
 
 
@@ -192,16 +193,19 @@ def on_board(img, x, y, w, h, horizon):
 def dashes(img, horizon=HORIZON):
     """[(u, v, scale, length cm, ink)] nearest first. scale = pixels per cm at that row. ink + 1 = the edge of the picture cuts this dash: only a part of it is seen."""
     top = horizon + 14                                     # above this row there is no floor
-    d, found, walls = desk(top), [], []                    # walls = long ink, the edge lines of the lanes
+    d, found, walls, pale = desk(top), [], [], set()       # walls = long ink, the edge lines of the lanes; pale = long only when paler ink counts too
     for k, i, x, y, w, h, a, u, v in d.pieces(img):
         v += top
         s = (v - horizon) / CAM_H                          # pixels per cm sideways at this row
         ahead = CAM_H * FOCAL / (max(y + top, horizon + 8) - horizon) - CAM_H * FOCAL / (y + top + h - horizon)
         length = hypot(ahead, w / s)                       # in cm, because the dashes of the long white board are big
         side = x <= 1 or x + w >= 639
-        if LIMITS[k] < 0.8 and ((side and a > 150 and length > 6.5) or (length > 9.0 and (w > 110 or a > 150))):
-            walls.append(i)
-            continue
+        if (side and a > 150 and length > 6.5) or (length > 9.0 and (w > 110 or a > 150)):
+            if LIMITS[k] < 0.8:
+                walls.append(i)
+                continue
+            if length > PALE:
+                pale.add(i)
         cut = side or y + h >= d.n - 1
         if (side and a < 150) or not 0.5 <= length <= 9.0 or a / s ** 2 > 14:
             continue
@@ -218,7 +222,9 @@ def dashes(img, horizon=HORIZON):
             left = (piece * np.arange(x, x + w)).sum(1) / np.maximum(per_row, 1)
             v = horizon + 1 / max((size / rows).sum() / size.sum(), 1e-6)
             u = 320 + (v - horizon) * (size * (left - 320) / rows).sum() / size.sum()
-            found.append((u, v, s, length, float(np.add.reduce(1 / d.times[0][y:y + h, x:x + w][piece])) / a + cut))
+            found.append((u, v, s, length, float(np.add.reduce(1 / d.times[0][y:y + h, x:x + w][piece])) / a + cut, k, y, x + 2 + int(piece[0].argmax())))
+    long = pale.union(walls)                               # a dark piece that goes on in paler ink on both sides: far away a solid line looks like dashes
+    found = [q[:5] for q in found if not any(int(d.lab[k * d.high + q[6], q[7]]) in long for k in range(q[5] + 1, len(LIMITS)))]
     return sorted(found, key=lambda q: -q[1]), d.draw(walls)
 
 

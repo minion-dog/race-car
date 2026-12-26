@@ -5,8 +5,8 @@ pointing there"). They move as far as the floor says the car drove, and turn as 
 lines it shows must lie on those of the ring. In every picture some guesses also hop one, two or three dashes on or back, with a small weight: so the
 neighbours are always looked at, and the first bend that comes into view decides.
 
-    ring = Ring(q, S, left, right, ghost)       q = places of the dashes (complex, cm) in driving order, S = lap (cm); left, right = distance to the solid lines at equal steps, nan = not seen there;
-                                                ghost = which of the dashes nobody ever saw (they only carry the road on): the ring waits for the real ones there
+    ring = Ring(q, size, S, line, left, right, ghost)      q = places of the dashes (complex, cm) in driving order, size = cm along the road of each, S = lap (cm); line = the middle line, points at equal steps;
+                                                left, right = distance to the solid lines at equal steps, nan = not seen there; ghost = which of the dashes nobody ever saw: the ring waits for the real ones there
     p = Place(ring, start)                      start = (x, y, direction, speed, strength left, strength right, trim, how sure along the road in cm), or None: somewhere on this road
     p.command(t, steer_byte, gas_byte)          every command that is sent
     p.see(t, dashes, lines, turn, way)          every picture: dashes [(u, v, scale, length, ink)], lines [(u, v)], turn = rad since the last picture (+ = left) or None, way = cm on the floor or None
@@ -27,8 +27,10 @@ HOLE, ONLINE, OUTSIDE = 253, 254, 255                                           
 LITTLE = {HOLE: 0.25, ONLINE: 0.35, OUTSIDE: 0.45}                                  # they say little: this share of the worst note
 N, N_HOP, N_ALL = 700, 250, 3600                                                    # guesses that stay, that hop, and that start all over the road
 HOP, HOP_VIEW = 0.002, 22.0                                                         # chance of a hop in one picture; the dashes up to so many cm ahead stay where they are in the picture
-NOD, NOD_S = 0.0, 0.25                                                              # the car nods when it speeds up or slows down (rad, for so long): then everything far away looks nearer or further than it is
+TWIST, TWIST_S = 0.06, 0.4                                                          # furniture near the board makes the walls turn more or less than the car, for a while: share of the turning, for so long
+TURN_ERR = 0.010, 0.04                                                              # what else is not known about the turning in one picture: rad, share of it
 SLIDE, BLIND, ASIDE = 0.9, 3.5, 0.6                                                  # what is not known about the way: along the road when the floor was read, when it was not, to the side (cm per root second)
+UNSURE, WIDER = 0.7, 4.0                                                            # ... and so much of what moved.py says about its own error; every 12th guess doubts so much more than the others
 BETA = 0.35                                                                         # which group is right: pictures one after the other make the same mistakes, so each one counts only so much
 GONE = 9.5                                                                          # so far beside the middle (cm) the car is not on this road any more
 KNEE = 1.5                                                                          # ... but a picture that speaks clearly (a bend in view) counts fully beyond this
@@ -36,17 +38,16 @@ POWER_D, POWER_L, FULL = 0.45, 0.16, 6.0                                        
 
 
 class Ring:
-    def __init__(self, q, S, left, right, ghost=None):
+    def __init__(self, q, size, S, line, left, right, ghost=None):
         self.q = q = np.asarray(q, complex)
         real = np.ones(len(q), bool) if ghost is None or np.sum(~np.asarray(ghost, bool)) < 8 else ~np.asarray(ghost, bool)
-        p = np.r_[q[-1], q]                                                          # cm 0 is the last dash
-        self.size = np.r_[0.0, np.cumsum(np.abs(np.diff(p)))]
-        self.S, self.gap, self.n = float(self.size[-1]), float(np.median(np.abs(np.diff(p)))), len(q)
+        self.size, self.line, self.S = np.r_[0.0, size], np.r_[line, line[:1]], float(S)          # cm 0 is the last dash
+        self.gap, self.n = float(np.median(np.diff(self.size))), len(q)
         self.m = int(round(self.S / 0.5))
         self.step = self.S / self.m
         g = np.arange(self.m) * self.step
         self.mid = self.point(g)
-        h = self.point(g + 0.6 * self.gap) - self.point(g - 0.6 * self.gap)
+        h = self.point(g + 1.0) - self.point(g - 1.0)
         self.head = h / np.abs(h)
         self.x0, self.y0 = self.mid.real.min() - EDGE, self.mid.imag.min() - EDGE
         self.w, self.h = int((np.ptp(self.mid.real) + 2 * EDGE) / G) + 1, int((np.ptp(self.mid.imag) + 2 * EDGE) / G) + 1
@@ -129,8 +130,9 @@ class Ring:
         return np.minimum(cv2.distanceTransform(m, cv2.DIST_L2, 5) * G / FINE, 250).astype(np.uint8).ravel()
 
     def point(self, s):
-        s, p = np.asarray(s) % self.S, np.r_[self.q[-1], self.q]
-        return np.interp(s, self.size, p.real) + 1j * np.interp(s, self.size, p.imag)
+        s = np.asarray(s) % self.S / self.S * (len(self.line) - 1)
+        i = np.minimum(s.astype(int), len(self.line) - 2)
+        return self.line[i] * (1 - s + i) + self.line[i + 1] * (s - i)
 
     def lane(self, z):
         """place (complex) -> cm along the ring, cm left of the middle, number of the fine point"""
@@ -168,9 +170,7 @@ def table():
             T[:, i] = q * np.log(OUTLIER)
         T = np.stack([T, T, T])                                                      # dash, line, middle line: [kind][distance class][cm]
         LUT["fit"] = T.astype(np.float32)
-        v, u = np.mgrid[0:360, 0:640]
-        LUT["floor"] = [q.astype(np.float32) for q in ln.floor(u, v)]
-    return LUT["fit"], LUT["floor"]
+    return LUT["fit"], ln.every()
 
 
 class Place:
@@ -197,7 +197,7 @@ class Place:
             self.found = True
             s, d, _ = ring.lane(np.array([x + 1j * y]))
             self.at, self.off = float(s[0]), float(d[0])
-        self.W, self.nod = np.zeros(len(self.z)), r.normal(0, NOD, len(self.z))
+        self.W, self.twist = np.zeros(len(self.z)), r.normal(0, TWIST, len(self.z))
 
     def _anywhere(self, k, like=None):
         r, R = self.r, self.ring
@@ -228,12 +228,14 @@ class Place:
         if turn is None:
             da = bent + r.normal(0, 0.12 * q * still + 0.12 * abs(bent), k)
         else:
-            da = turn + r.normal(0, 0.012 + 0.07 * abs(turn), k) * (0.3 + 0.7 * still)
-        far = gone + r.normal(0, (SLIDE if way is not None else BLIND) * q * still, k) + 1j * r.normal(0, ASIDE * q * still, k)
+            da = turn * (1 + self.twist) + r.normal(0, TURN_ERR[0] + TURN_ERR[1] * abs(turn), k) * (0.3 + 0.7 * still)
+        slide = r.normal(0, BLIND * q * still if way is None else math.hypot(SLIDE * q * still, UNSURE * getattr(way, "err", 0.0)), k)
+        slide[::12] *= WIDER
+        far = gone + slide + 1j * r.normal(0, ASIDE * q * still, k)
         self.z = self.z + far * np.exp(1j * (self.th + 0.5 * da))
         self.th = self.th + da
-        e = math.exp(-dt / NOD_S)
-        self.nod = self.nod * e + r.normal(0, NOD * math.sqrt(1 - e * e), k)
+        e = math.exp(-dt / TWIST_S)
+        self.twist = self.twist * e + r.normal(0, TWIST * math.sqrt(1 - e * e), k)
         self.t = self.car.t = t
         self.gone = way0 = gone
         if turn is not None and abs(way0) > 0.25:                                         # what the walls say about the bend now: strengths of the steering and trim
@@ -244,8 +246,8 @@ class Place:
             X[5:7], X[7] = np.clip(X[5:7], 0.6, 1.5), min(max(X[7], -0.012), 0.012)
 
     def points(self, dashes, lines):
-        """what is seen: cm ahead of the camera, cm left, class of distance, kind, weight, how much further it is (share) if the car nods by 1 rad"""
-        out, H = [], ln.LENS[6]
+        """what is seen: cm ahead of the camera, cm left, class of distance, kind, weight"""
+        out = []
         D = np.asarray(dashes, float).reshape(-1, 5) if len(dashes) else np.zeros((0, 5))
         cut = D[:, 4] >= 1.0
         for kind, P, most, p in ((0, D[~cut], 14, POWER_D), (2, D[cut], 4, POWER_D / 2), (1, np.asarray(lines, float).reshape(-1, 2) if len(lines) else D[:0], 24, POWER_L)):
@@ -259,24 +261,20 @@ class Place:
             if len(ok) > most:
                 ok = ok[:most] if kind == 0 else ok[np.linspace(0, len(ok) - 1, most).astype(int)]
             r, x, y = r[ok], x[ok], y[ok]
-            out.append(np.stack([x, y, np.searchsorted(R_AT, r), np.full(len(ok), kind), np.full(len(ok), p), x / H * (1 + H * H / (r * r))], 1))
-        Q = np.concatenate(out) if out else np.zeros((0, 6))
+            out.append(np.stack([x, y, np.searchsorted(R_AT, r), np.full(len(ok), kind), np.full(len(ok), p)], 1))
+        Q = np.concatenate(out) if out else np.zeros((0, 5))
         if len(Q) and Q[:, 4].sum() > FULL:
             Q[:, 4] *= FULL / Q[:, 4].sum()
         return Q
 
-    def score(self, z, th, Q, nod=None):
+    def score(self, z, th, Q):
         """log of how well the seen points lie on the ring: [guess][point]"""
         R, h = self.ring, np.exp(1j * th)
         c = (z + ln.AHEAD * h - (R.x0 + 1j * R.y0)) / G + (0.5 + 0.5j)
         h = h / G
         X, Y = Q[:, 0].astype(np.float32), Q[:, 1].astype(np.float32)
         hx, hy = h.real.astype(np.float32)[:, None], h.imag.astype(np.float32)[:, None]
-        a, b = hx * X - hy * Y, hy * X + hx * Y
-        if nod is not None:
-            f = 1 + np.asarray(nod, np.float32)[:, None] * Q[:, 5].astype(np.float32)
-            a, b = a * f, b * f
-        a, b = (a + c.real.astype(np.float32)[:, None]).astype(np.int32), (b + c.imag.astype(np.float32)[:, None]).astype(np.int32)
+        a, b = (hx * X - hy * Y + c.real.astype(np.float32)[:, None]).astype(np.int32), (hy * X + hx * Y + c.imag.astype(np.float32)[:, None]).astype(np.int32)
         np.clip(a, 0, R.w - 1, a)
         np.clip(b, 0, R.h - 1, b)
         k = Q[:, 3].astype(np.int32)
@@ -294,7 +292,7 @@ class Place:
             self.move(t, turn, way)
         if len(Q) >= 3:
             fresh = 0.15 + 0.85 * min(1.0, abs(self.gone) / 0.4)                          # a standing car shows the same picture again: little news
-            fit = self.score(self.z, self.th, Q, self.nod) @ (Q[:, 4] * fresh).astype(np.float32)
+            fit = self.score(self.z, self.th, Q) @ (Q[:, 4] * fresh).astype(np.float32)
         else:
             fit = np.zeros(len(self.z))
         s, d, i = self.ring.lane(self.z)
@@ -325,7 +323,7 @@ class Place:
         """Dashes seen in a hole of the ring: at the same place in four pictures, then the ring gets them"""
         R, X = self.ring, self.X
         q = Q[(Q[:, 3] == 0) & (Q[:, 2] < 4)]
-        z = X[0] + 1j * X[1] + np.exp(1j * X[2]) * (ln.AHEAD + (q[:, 0] + 1j * q[:, 1]) * (1 + self.nods * q[:, 5]))
+        z = X[0] + 1j * X[1] + np.exp(1j * X[2]) * (ln.AHEAD + q[:, 0] + 1j * q[:, 1])
         c = R._cells(z)
         for p in z[R.maps[0][c[:, 1] * R.w + c[:, 0]] == HOLE]:
             j = min(range(len(self.new)), key=lambda i: abs(self.new[i][0] - p), default=None)
@@ -360,7 +358,6 @@ class Place:
         q = w[k] / max(share, 1e-12)
         z, th0 = complex(q @ self.z[k]), float(self.th[k][0])
         th = th0 + float(q @ ln.wrap(self.th[k] - th0))
-        self.nods = float(q @ self.nod[k])
         X = self.X
         th = X[2] + ln.wrap(th - X[2])
         X[:3] = z.real, z.imag, th
@@ -374,7 +371,7 @@ class Place:
         near = Q[:, 2] < 5 if len(Q) else np.zeros(0, bool)
         self.near = bool(near.sum() >= 4)
         if self.near:
-            f = self.score(np.array([z]), np.array([th]), Q, [self.nods])[0][near] > -1.36
+            f = self.score(np.array([z]), np.array([th]), Q)[0][near] > -1.36
             real, out = self.cells[0][near] < HOLE, int((self.cells[0][near] == OUTSIDE).sum())
             f = float((f & real).sum() / max(real.sum() + 0.1 * out, 0.5))               # what lies where the road has never been fits nothing: a place far outside must not look good
             f = min(f, 0.3) if abs(self.off) > GONE else f
@@ -396,5 +393,5 @@ class Place:
         i = np.minimum(np.searchsorted(c, (np.arange(n) + self.r.random()) / n * c[-1]), len(w) - 1)
         j = np.minimum(np.searchsorted(c, (np.arange(N_HOP) + self.r.random()) / N_HOP * c[-1]), len(w) - 1)
         z, th = self.ring.hop(self.z[j], self.th[j], self.r.permutation(np.resize([-1, 1, -1, 1, -2, 2, -1, 1, -3, 3], N_HOP)), self.r.uniform(0.0, HOP_VIEW, N_HOP))
-        self.z, self.th, self.nod = np.r_[self.z[i], z], np.r_[self.th[i], th], np.r_[self.nod[i], self.nod[j]]
+        self.z, self.th, self.twist = np.r_[self.z[i], z], np.r_[self.th[i], th], np.r_[self.twist[i], self.twist[j]]
         self.W = np.r_[np.zeros(n), np.full(N_HOP, math.log(self.rate * n / N_HOP))]
