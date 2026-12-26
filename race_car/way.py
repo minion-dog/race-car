@@ -15,7 +15,7 @@ A = np.linspace(-1.1, 1.1, 19, dtype=np.float32)              # direction agains
 TIGHT = 0.07                                                  # the tightest bend the car can drive (1/cm)
 KN = 9                                                        # steering positions that are tried
 BODY, MIDDLE = 1.9, 1.9                                       # half the width of the car; from its rear axle to its middle (cm, as the camera measures)
-PRICE = dict(spare=0.5, bend=0.35, middle=0.004, edge=3.0, out=12.0, end_n=0.22, end_a=22.0, change=60.0)
+PRICE = dict(long=1.0, full=0.0, spare=0.5, bend=0.35, middle=0.004, edge=3.0, out=12.0, end_n=0.22, end_a=22.0, change=60.0)
 
 
 class Way:
@@ -45,7 +45,8 @@ class Way:
     def slow(self, k):
         """How much more a cm costs with bend k"""
         if self.pace is None:
-            return 1 + self.c["bend"] * (k / max(self.kl, self.kr)) ** 2
+            c, q = self.c, np.where(k > 0, k / self.kl, -k / self.kr)                 # full = the last 15 % of the steering are only for need: with them gone nothing can be put right any more
+            return c["long"] + c["bend"] * (k / max(self.kl, self.kr)) ** 2 + c["full"] * np.maximum(q - 0.85, 0) ** 2 / 0.0225
         return self.pace[1] / hold(k, *self.pace) + 0.1 * (k / max(self.kl, self.kr)) ** 2
 
     def move(self, n, a, k, i, h):

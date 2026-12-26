@@ -22,6 +22,7 @@ EDGE, EDGE_NEAR = 0.04, 0.6                                   # too near to the 
 TIGHT, TIGHTEST = 500.0, 5000.0                               # more than the share, more than the car can (for 1/cm2)
 TURNING, ROUGH = 5.0, 2.0                                     # turning the wheels; a bend, in the first rough path
 # steering
+WIDER, FIT = 95.0, 1.02                                       # the faster, the less it turns: at this speed (cm/s) only half as much as when it crawls; the limits are those at 20 cm/s, and it keeps 2 % of them
 OUT, AFTER = 1.2, 8.0                                         # a turn tighter than the car can: it may come out of the path by so many cm before it has to creep there; so many cm later it is back
 AHEAD, BLOCK = 16, 2                                          # looks so many steps ahead, a new bend every BLOCK steps
 FIRM, CALM = 8.0, 1200.0                                      # after how many cm it is back on the path, about; price of changing the bend
@@ -104,7 +105,10 @@ class Line:
         if self.rough:
             return np.full(m, top), float((d * (1 / top + ROUGH * k * k)).sum()), 2 * ROUGH * k * d
         q = np.maximum(np.abs(k), g / top ** 2)
-        cap = g / q                                                                  # speed squared that the bend allows
+        cap, slope, K = g / q, g / q ** 2, np.where(k > 0, self.kl, self.kr)         # speed squared that the bend allows
+        slip = np.maximum(WIDER ** 2 * (FIT * K / q - 1.0), self.crawl ** 2)         # and at which the wheels can still turn it so tightly
+        slope = np.where(slip < cap, np.where(slip > self.crawl ** 2, WIDER ** 2 * FIT * K / q ** 2, 0.0), slope)
+        cap = np.minimum(cap, slip)
         if self.creep:
             cap = np.where(self.out > OUT, np.minimum(cap, self.creep ** 2), cap)
         E, src, w, D, strong = cap.tolist(), list(range(m)), [1.0] * m, d.tolist(), (self.strong * np.interp(k, *self.keep)).tolist()
@@ -126,7 +130,7 @@ class Line:
         v = np.sqrt(E)
         cost = np.zeros(m)
         np.add.at(cost, np.array(src), 0.5 * d / (E * v) * np.array(w))              # every step belongs to the bend that holds it back
-        return v, float((2 * d / (v + np.roll(v, -1))).sum()), np.where(np.abs(k) > g / top ** 2, cost * g / q ** 2, 0.0) * np.sign(k)
+        return v, float((2 * d / (v + np.roll(v, -1))).sum()), np.where(np.abs(k) > g / top ** 2, cost * slope, 0.0) * np.sign(k)
 
     def price(self, z):
         k, d, mid = self.shape(z)

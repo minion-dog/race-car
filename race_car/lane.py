@@ -2,7 +2,7 @@
 
 The dashes are the landmarks. Every picture shows some of them. Those the car already knows tell it how it moved; new ones further along are added to the
 chain of dashes. So the car always knows the road behind it and as far ahead as it has seen, also when the line leaves the picture for a moment.
-When it comes round to the dashes it knows from the first lap, the chain is closed to a ring: from then on it knows the whole track.
+When the car has come round once, survey.py and road.py work out the whole road from everything it saw in that lap, and know() puts it here: from then on it is a ring.
 
     lane = Lane()
     lane.command(t, steer_byte, gas_byte)       every command that is sent
@@ -20,26 +20,33 @@ WHEEL = np.array([-50, 0, 12, 31, 50, 67, 83, 100, 149], float)                 
 BEND = np.array([0.0600, 0.0545, 0.0480, 0.0137, -0.0009, -0.0227, -0.0485, -0.0744, -0.0868])        # measured on seven real drives with the speed read from the floor, the same from 10 to 60 cm/s
 STRENGTH = 1.03, 1.03                                                               # from drive to drive the car turns up to 10 % more sharply than the table, left and right; it goes on learning this while it drives
 DELAY, LAG = 0.13, 0.04
-BRAKE_S = 0.10                                                                      # throttle against the way it rolls: it brakes (s; not measured yet, nobody ever drove this car backwards in a film)
+BRAKE_S, REVERSE_S, REVERSE = 0.20, 0.45, 0.55                                      # throttle backwards: it brakes until it stands and then rolls backwards: how slowly (s), and how fast compared with forwards (measured in 41 brakings on 25 Dec)
 GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.23, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower (s)
 GAS = np.array([0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4], float)
 SPEED = np.array([0, 2.0, 9.6, 14.6, 19.7, 25.2, 29.8, 35.0, 39.1, 42.3, 45.4, 51.4, 59.1, 66.1, 73.8, 83.8])                                                       # cm/s, straight ahead: measured from the floor on seven real drives of 25 Dec; from drive to drive 10 % more or less
 KEEP_BEND = np.array([-0.0868, -0.0744, -0.0485, -0.0227, 0.0, 0.0137, 0.0480, 0.0545, 0.0600])
 KEEP_V = np.array([0.50, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.57])                                                                                             # share of the speed that is left in a bend: at full steering the car loses half of it
-LENS = [290.0, 0.50, 322.0, 180.0, 0.0210, -0.0170, 3.75]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm)
+LENS = [290.0, 0.50, 322.0, 180.0, 0.0370, -0.0050, 3.38]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm). The tilt is only where the search begins: it changes when somebody
+                                                                                    # touches the camera (1.4 degrees between two drives on 25 Dec), so it is measured in every drive: Survey.tilt()
 AHEAD = 3.0                                                                         # the lens is this far ahead of the rear axle (cm)
 NOISE = np.array([0.8, 0.8, 0.10, 0.0, 0.01, 0.025, 0.025, 0.002]) ** 2               # what the movement model does not know, per second
-SPEED_NOISE, FLOOR_ERR = 30.0, 0.32                                                    # what the commands do not say about the speed (cm/s per root second); how exactly the way is read from the floor (cm)
+SPEED_NOISE, FLOOR_ERR, FLOOR_GATE = 30.0, 0.32, 4.0                                  # what the commands do not say about the speed (cm/s per root second); how exactly the way is read from the floor (cm); further off than so many times this: a wrong reading
 TURN_ERR = (0.008, 0.06)                                                            # the turning read from the walls: rad a picture, and share of it
+TILTS = -0.06, 0.14                                                                 # it is never tilted further than this (rad)
 PITCH_ERR = 0.006                                                                   # the car nods: one error for all distances in a picture (rad)
 KEEP = 0.85
 WIDE_STEP, WIDE_N = 3.0, 1024                                                       # the width of the road is kept for every 3 cm of it
 SEE_NEW, SEE_OLD = 32.0, 36.0                                                       # new dashes up to this far away, known ones up to this far (cm)
 CELL, NEAR, SIDE, GX, GY = 0.25, 3.0, 34.0, 160, 272                                # the floor in front of the camera from above, to follow the solid lines: cells of 2.5 mm, first row (cm ahead), cm to each side, rows, columns
-CLOSE = ((40.0, 0.85), (60.0, 1.0), (80.0, 1.25))                                   # the lap is closed when so many cm of road fit on the road from before, with this middle error (cm)
 FINE = 3.2                                                                          # the road is smoothed over so many cm where a solid line shows its shape
 FORE_N, FORE_S = 512, 2.5                                                           # the middle of the road as the solid lines say it: one place for every cm; so long it is kept (s)
 HALF = 5.8                                                                          # half a lane before the solid lines were measured (cm)
+BESIDE = 17.0                                                                       # a dash that was seen from nearer than this is surely one, also when it lies at the side: in a U-turn they all do (cm)
+BACK_CM = 15.0                                                                      # past the last dash the middle comes back to where the solid lines say it is within so many cm
+WELL = 0.8                                                                          # so well the next dash must carry the chain on (0 = in the usual distance and direction, 0.8 = turned by 45 degrees)
+NEIGHBOUR = 11.0                                                                    # dashes nearer to each other than this need no solid line to show the road between them (cm)
+TIGHTEST = 7.5                                                                      # radius of the tightest bend the middle of a road has (cm)
+WIDEST = 14.5                                                                       # in a corner a solid line may run so far beside the dashes (cm)
 FAN = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)
 ZIG = np.array(FAN)                                                                    # cells across a line, the nearest first
 
@@ -70,6 +77,17 @@ def picture(x, y, q=LENS):
     return cx + c * du - s * dv, cy + s * du + c * dv
 
 
+EVERY = {}                                                                          # the floor for every pixel, for the tilt of now
+
+
+def every():
+    """floor() for every pixel of the picture"""
+    if EVERY.get("tilt") != LENS[4]:
+        v, u = np.mgrid[0:360, 0:640]
+        EVERY.update(tilt=LENS[4], floor=[q.astype(np.float32) for q in floor(u, v)])
+    return EVERY["floor"]
+
+
 def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -84,7 +102,8 @@ class Car:
 
     def reset(self):
         self.t, self.power, self.rub, self.roll = None, 1.0, 1.0, 0.0                # power = how fast the car is just now compared with the table (battery, floor); rub = how much a bend costs, compared with the table
-        self.way, self.gone, self.unsure = 0.0, 0.0, np.diag([0.09, 100.0])          # cm read from the floor and not yet believed; cm driven in the last picture; how unsure way and speed are
+        self.way, self.gone, self.bent, self.unsure = 0.0, 0.0, 0.0, np.diag([0.09, 100.0])     # cm read from the floor and not yet believed; cm driven and rad turned in the last picture; how unsure way and speed are
+        self.odd = 0                                                                 # so many readings of the floor in a row that cannot be
         self.X = np.array([0, 0, 0, 0, 0, *STRENGTH, 0], float)
         self.P = np.diag([1e-6, 1e-6, 1e-6, 1.0, 1e-5, 0.08 ** 2, 0.08 ** 2, 0.002 ** 2])
 
@@ -104,13 +123,21 @@ class Car:
 
     def push(self, v, bend, gas, dt):
         """The speed after dt, and how much of the old one is still in it"""
-        push = gas if gas >= 0x80 else 0x100 - gas                                   # under 0x80 it drives backwards
-        goal = 0.0 if push <= 0x88 else self.power * float(np.interp(push, GAS, SPEED)) * self.left(bend) * (1 if gas >= 0x80 else -1)
-        if v * goal < 0:
-            e = math.exp(-dt / BRAKE_S) if abs(v) > 2.0 else 0.0
-            return v * e, e
-        e = math.exp(-dt / (UP_S if abs(goal) > abs(v) else DOWN_S if push > 0x88 else FREE_S))
+        if gas < 0x78:                                                               # backwards: it brakes, then it rolls back
+            goal, e = -REVERSE * self.power * float(np.interp(0x100 - gas, GAS, SPEED)), math.exp(-dt / (BRAKE_S if v > 0 else REVERSE_S))
+            return goal + (v - goal) * e, e
+        goal = 0.0 if gas <= 0x88 else self.power * float(np.interp(gas, GAS, SPEED)) * self.left(bend)
+        e = math.exp(-dt / (UP_S if abs(goal) > abs(v) else DOWN_S if gas > 0x88 else FREE_S))
         return goal + (v - goal) * e, e
+
+    def back(self, t):
+        """Was it told to roll backwards a moment ago?"""
+        for q in reversed(self.cmd):
+            if q[2] < 0x78 and q[0] <= t:
+                return True
+            if q[0] < t - 0.6:
+                return False
+        return False
 
     def left(self, bend):
         """Share of the speed that is left in this bend (1/cm)"""
@@ -125,14 +152,15 @@ class Car:
             went, v = went + 0.5 * (v + new) * dt, new
             P = F @ P @ F.T
             P[0, 0], P[1, 1] = P[0, 0] + 0.02 * dt, P[1, 1] + SPEED_NOISE ** 2 * dt
-        if way is None:
+        self.odd = self.odd + 1 if way is not None and self.odd < 2 and abs(way - went) > FLOOR_GATE * math.sqrt(P[0, 0] + FLOOR_ERR ** 2 + getattr(way, "err", 0.0) ** 2) else 0
+        if way is None or self.odd:
             self.way, P[0, 0], P[0, 1], P[1, 0] = 0.0, 0.09, 0.0, 0.0                # nothing read: from here on it counts anew
         else:
             off = self.way + way - went                                              # the nodding of the car moves the floor to and fro: only what adds up over some pictures counts
-            K = P[:, 0] / (P[0, 0] + FLOOR_ERR ** 2)
+            K = P[:, 0] / (P[0, 0] + FLOOR_ERR ** 2 + getattr(way, "err", 0.0) ** 2)
             dv = float(np.clip(K[1] * off, -15.0, 15.0))
             went, v = went + K[0] * off, v + dv
-            if v < 0 and self.cmd[-1][2] >= 0x80 and gas >= 0x80:                    # nobody told it to roll backwards
+            if v < 0 and not self.back(t):                                           # nobody told it to roll backwards
                 v = 0.0
             P, self.way = P - np.outer(K, P[0]), off - K[0] * off
             self.learn(dv, bend, gas, v)
@@ -155,7 +183,7 @@ class Car:
             self.t = t
         if t <= self.t:
             return
-        X, P = self.X, self.P
+        X, P, th = self.X, self.P, self.X[2]
         P[3], P[:, 3] = 0.0, 0.0                                                     # the speed comes from the floor and the commands, not from the dashes
         whole, rest = t - self.t, None
         (gone, speed), way = self.drive(X[3], t, way), 0.0
@@ -198,7 +226,7 @@ class Car:
         X[3] = min(max(speed, -60.0), 95.0)
         X[5:7] = np.clip(X[5:7], 0.6, 1.5)
         X[7] = min(max(X[7], -0.012), 0.012)
-        self.P, self.t = 0.5 * (P + P.T), t
+        self.P, self.t, self.bent = 0.5 * (P + P.T), t, float(X[2] - th)
         if turn is not None and abs(way) > 0.25:                                     # the walls also say how much the car bends now
             H = np.zeros((1, 8))
             H[0, 4] = 1.0
@@ -237,12 +265,46 @@ def heading(x, y):
 class Lane:
     def __init__(self, delay=DELAY, table=BEND):
         self.car = Car(delay, table)
-        v, u = np.mgrid[0:360, 0:640]
-        self.FX, self.FY = (q.astype(np.float32) for q in floor(u, v))
+        self.tables()
+        self.reset()
+
+    def tables(self):
+        self.FX, self.FY = every()
         a, b = np.mgrid[0:GX, 0:GY]
         u, v = (q.astype(int) for q in picture(NEAR + a * CELL, SIDE - b * CELL))
         self.cells = np.where((u >= 0) & (u < 640) & (v >= 0) & (v < 360), v * 640 + u, 0)        # pixel 0 is above the floor: never ink
-        self.reset()
+
+    def tilted(self, up, scale=1.0):
+        """The camera looks up more than was believed (rad): every dash lies further away. What is in the picture goes where it is seen now, what is behind the car is as much further as the way was longer"""
+        old = list(LENS)
+        LENS[4] = min(max(LENS[4] + up, TILTS[0]), TILTS[1])
+        self.tables()
+        if len(self.p) < 2 or self.ring is not None:
+            return
+
+        def move(q):
+            a, b = self.to_car(np.asarray(q, float).reshape(-1, 2).T)
+            a = a - AHEAD
+            x, y = floor(*picture(np.maximum(a, 3.0), b, old))
+            front = np.isfinite(x)
+            x, y = np.where(front, x, a * scale), np.where(front, y, b * scale)
+            back = np.minimum(a - 3.0, 0.0)
+            y = y * (1 + (scale - 1) * np.minimum(-back / 10, 1.0))
+            return np.stack(self.car.world(np.minimum(x, 90.0) + back * scale, y), 1)
+
+        p, s = move(self.p), np.r_[0.0, np.diff(self.s)]
+        s[1:] *= np.hypot(*np.diff(p, axis=0).T) / np.maximum(np.hypot(*np.diff(self.p, axis=0).T), 0.1)
+        self.trail = [(float(a), float(b)) for a, b in move(self.trail)] if self.trail else []
+        self.rim = [None if q is None else (move(q[0]), q[1]) for q in self.rim]
+        self.p, self.s, self.L = p, self.s[0] * scale + np.cumsum(s), 0.3 * self.L
+        self.gap = float(np.clip(np.median(np.hypot(*np.diff(p, axis=0).T)), 2.0, 11.0))
+        self.maybe, self.edge, self.half, self.now, self.wide[:], self.fore[:] = [], [[], []], [None, None], [None, None], 0.0, 0.0
+        X, P = self.car.X, self.car.P
+        X[3], X[4], self.car.power = X[3] * scale, X[4] / scale, self.car.power * scale
+        X[5:7] = np.clip(X[5:7] / scale, 0.6, 1.5)
+        P[3, 3] += 25.0
+        P[5, 5], P[6, 6] = P[5, 5] + 0.05 ** 2, P[6, 6] + 0.05 ** 2
+        self.where()
 
     def reset(self):
         self.car.reset()
@@ -260,7 +322,7 @@ class Lane:
         self.now = [None, None]                                                     # distance to them just here
         self.fore, self.trace = np.zeros((FORE_N, 5)), [None, None]                 # the middle as the solid lines say it: x, y, how sure, when, cm along the road; the lines as followed in this picture
         self.rim, self.t_line = [None, None], -9.0                                  # the solid lines near the car: places in the map, when; when one was followed last
-        self.ghost = None                                                           # which dashes of the track nobody ever saw
+        self.ghost, self.fine = None, None                                          # which dashes of the track nobody ever saw; its middle line, finely: places (complex), direction, bend
         self.ring = None
         self.t_near, self.lost, self.looked, self.bad, self.track, self.track_wide = None, 0, 0, 0.0, None, None
         self.maybe = []                                                             # dashes that are not in the chain: place, seen in how many pictures, when
@@ -273,10 +335,10 @@ class Lane:
         """The next drive: the track it made itself stays known, but the car may stand anywhere now"""
         if self.ring is not None:
             self.track_wide = self.wide.copy()
-        strength, keep = self.X[5:8].copy(), (self.car.power, self.track, self.track_wide, self.edge, self.half, self.ghost)
+        strength, keep = self.X[5:8].copy(), (self.car.power, self.track, self.track_wide, self.edge, self.half, self.ghost, self.fine)
         self.reset()
         self.X[5:8] = strength
-        self.car.power, self.track, self.track_wide, self.edge, self.half, self.ghost = keep
+        self.car.power, self.track, self.track_wide, self.edge, self.half, self.ghost, self.fine = keep
 
     def fresh(self):
         """Forget the chain, not the closed track and not the way driven"""
@@ -348,12 +410,9 @@ class Lane:
         self.seen = int((mine >= 0).sum())
         if self.seen:
             self.t_seen = t
-        if self.ring is None and len(self.p) >= 12 and self.sure[-1] + self.n[-1] and len(self.p) != self.looked:
+        if self.ring is None and self.track is not None and len(self.p) >= 12 and self.sure[-1] + self.n[-1] and len(self.p) != self.looked:
             self.looked = len(self.p)
-            if self.track is not None:
-                self.find()
-            if self.ring is None:
-                self.close()
+            self.find()
 
     def choose(self, chain, way):
         """Of the chains of dashes that the eyes offer (list of pixel arrays): the one that leads most the way the road goes"""
@@ -540,6 +599,17 @@ class Lane:
                     mine[mine >= j] = -1
                     free = [i for i in np.argsort(r) if mine[i] < 0 and r[i] < SEE_NEW and D[i, 4] < 0.75]
                     break
+        for _ in range(8):                                                          # the next dash lies about where the road goes on by itself: that says more than the solid lines, in a corner they run further out
+            q = [i for i in free if self.between[i] >= 0]
+            if not q:
+                break
+            cost, d = self.goes_on(len(self.p) - 1, W[q])
+            i = int(np.argmin(cost))
+            if cost[i] > WELL or d[i] > 1.35 * self.gap or times[q[i]] < 2 or self.crosses(walls, *self.to_car(self.p[-1]), D[q[i]]):
+                break
+            f = q[i]
+            free.remove(f)
+            self.add(len(self.p), W[f], self.info(far[f:f + 1], side[f:f + 1], look[f:f + 1])[0], self.s[-1] + d[i])
         S, P = self.road(self.s[-1] - 0.1, self.at + 50.0)
         on = None
         if len(S) > 3 and free:                                                      # the solid lines show how the road goes on: a dash lies in the middle between them, everything else is a piece of a line or another lane
@@ -556,8 +626,10 @@ class Lane:
                 if times[f] < (2 if sf[f] - self.s[-1] < 1.35 * self.gap else 3):
                     break
                 free.remove(f)
-                self.bridge(float(sf[f]), S, P)
-                self.add(len(self.p), W[f], self.info(far[f:f + 1], side[f:f + 1], look[f:f + 1])[0], float(sf[f]))
+                d = float(np.hypot(*(W[f] - self.p[-1])))
+                if d > NEIGHBOUR:
+                    self.bridge(float(sf[f]), S, P)
+                self.add(len(self.p), W[f], self.info(far[f:f + 1], side[f:f + 1], look[f:f + 1])[0], float(sf[f]) if d > NEIGHBOUR else self.s[-1] + min(float(sf[f]) - self.s[-1], 1.12 * d))
                 continue
             ex, ey = self.to_car(self.p[-1])
             cost, d = self.goes_on(len(self.p) - 1, W[free])
@@ -588,9 +660,14 @@ class Lane:
                         self.add(b, W[f], self.info(far[f:f + 1], side[f:f + 1], look[f:f + 1])[0], self.s[a] + (self.s[b] - self.s[a]) * z / G)
                         break
         self.tidy()
-        if len(self.p) >= 4:
-            d = np.hypot(*np.diff(self.p[-25:], axis=0).T)
+        real = np.nonzero(self.n > 0)[0][-18:]                                       # made-up places say nothing about how far the dashes lie apart
+        if len(real) >= 4:
+            d = np.hypot(*np.diff(self.p[real], axis=0).T)
             self.gap = float(np.clip(np.median(d), 2.0, 11.0))
+            for a, b, q in list(zip(real[:-1], real[1:], d))[::-1]:                  # and between two neighbours there is none
+                if b - a > 1 and q < 1.45 * self.gap:
+                    for j in range(b - 1, a, -1):
+                        self.cut(j)
 
     def tidy(self):
         """A dash for which the road would have to turn back is none. Nor is one that was only seen from far and makes a zigzag, or lies close beside another one, when the car has passed it"""
@@ -670,10 +747,8 @@ class Lane:
         seen = np.isin(np.arange(base, len(self.p)), mine)
         if len(cx):                                                                  # half of it is still in the picture
             seen |= np.hypot(a[:, None] - cx[None], b[:, None] - cy[None]).min(1) < 0.7 * self.gap
-        for i in np.nonzero(inside)[0]:
-            j = base + i
-            self.hit[j] += ((1.0 if seen[i] else 0.0) - self.hit[j]) * 0.2
-            self.sure[j] += int(seen[i])
+        self.hit[base:] += np.where(inside, seen - self.hit[base:], 0.0) * 0.2
+        self.sure[base:] += seen & real & (a > 4.0) & (np.hypot(a, b) < BESIDE)
         view = real & (a > 6.0) & (np.hypot(a, b) < 27.0) & (np.abs(b) < 1.2 * a)             # further away: in the picture, but not always found
         self.miss[base:] = np.where(seen, 0, self.miss[base:] + (view & seen.any()))
         for i in np.nonzero(view)[0]:                                                # only known from far and now not there: the wrong way on
@@ -713,16 +788,17 @@ class Lane:
         return c * dx + s * dy, -s * dx + c * dy
 
     def crosses(self, walls, ex, ey, d):
-        """Is there a solid line between the end of the chain and this dash? Then it belongs to another lane."""
+        """Is there a solid line between the end of the chain and this dash, or between the car and it when the chain ends under the car? Then it belongs to another lane."""
         if walls is None:
             return False
-        if ex - AHEAD < 5.0:
-            ex, ey = AHEAD + 5.0, ey * 0.5
-        u, v = picture(ex - AHEAD, ey)
         k = np.linspace(0.08, 0.92, 40)
-        a, b = (u + k * (d[0] - u)).astype(int), (v + k * (d[1] - v)).astype(int)
-        ok = (a >= 0) & (a < 640) & (b >= 0) & (b < 360)
-        return bool(walls[b[ok], a[ok]].any())
+        for x, y in ((ex, ey),) if ex - AHEAD >= 5.0 else ((AHEAD + 5.0, 0.5 * ey), (AHEAD + 5.0, 0.0)):
+            u, v = picture(x - AHEAD, y)
+            a, b = (u + k * (d[0] - u)).astype(int), (v + k * (d[1] - v)).astype(int)
+            ok = (a >= 0) & (a < 640) & (b >= 0) & (b < 360)
+            if walls[b[ok], a[ok]].any():
+                return True
+        return False
 
     def end_way(self, bend=True, i=None):
         """Where the chain leads at its end (or at dash i), with the bend it has there or without"""
@@ -778,11 +854,30 @@ class Lane:
                     self.fix_side(x[m], y[m], sign * self.half[k], 1.0, 1.8)
 
     def known(self, a, b):
-        """The middle as the solid lines say it between cm a and b: cm, places, unsureness (cm2)"""
-        q = np.arange(max(int(math.ceil(a)), 0), int(b) + 1)
+        """The middle as the solid lines say it between cm a and b: cm, places, unsureness (cm2). The road is not equally wide everywhere, in a corner its solid line runs further out:
+        the dashes are the middle, the lines only show how it goes on between them. So this middle is moved sideways until it goes through the dashes"""
+        q = np.arange(max(int(math.ceil(a)) - 9, 0), int(b) + 10)
         F = self.fore[q % FORE_N]
         ok = (F[:, 2] > 0) & (np.abs(F[:, 4] - q) < 0.5) & (self.car.t - F[:, 3] < FORE_S)
-        return q[ok].astype(float), F[ok, :2], 1.0 / F[ok, 2]
+        q, P, v = q[ok].astype(float), F[ok, :2], 1.0 / F[ok, 2]
+        k = np.nonzero((self.n > 0) & (self.s > a - 9) & (self.s < b + 9))[0]
+        if len(q) > 3 and len(k):
+            s, d, i, _, _ = self.beside(self.p[k, 0], self.p[k, 1], q, P)
+            i &= (np.abs(d) < 7.0) & (np.abs(s - self.s[k]) < 8.0) & (s > np.r_[-9e9, np.maximum.accumulate(s)[:-1]])
+            if i.any():
+                s, D, real = s[i], self.p[k][i], self.s[k][i]
+                D = D - np.stack([np.interp(s, q, P[:, 0]), np.interp(s, q, P[:, 1])], 1)      # from the line's middle to the dash: the whole piece moves with it, not each place to its own side - round a corner that would make a loop
+                D = np.stack([np.interp(q, s, D[:, 0]), np.interp(q, s, D[:, 1])], 1) * np.exp(-np.maximum(q - s[-1], 0.0) / BACK_CM)[:, None]
+                P, q = P + D, q + np.interp(q, s, real - s)                          # along the road too: round a corner the solid line is longer
+            if len(k) > 1:                                                           # between two dashes it cannot bulge out further than the tightest bend does
+                s = self.s[k]
+                j = np.clip(np.searchsorted(s, q), 1, len(k) - 1)
+                C, L = np.stack([np.interp(q, s, self.p[k, 0]), np.interp(q, s, self.p[k, 1])], 1), s[j] - s[j - 1]
+                d = P - C
+                n = np.where((q > s[0]) & (q < s[-1]), TIGHTEST * (1 - np.cos(np.minimum(L / (2 * TIGHTEST), 1.5))), 99.0) / np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-6)
+                P = C + d * np.minimum(n, 1.0)[:, None]
+        i = (q >= a) & (q <= b)
+        return q[i], P[i], v[i]
 
     def road(self, a, b):
         """The dashes, and past the last one the middle between the solid lines, as far as it goes on without a hole"""
@@ -905,10 +1000,12 @@ class Lane:
                 j = (q ** 2).sum(2).argmin(1)
                 d = sign * (q[np.arange(len(j)), j] * N[j]).sum(1)
                 i = (j > 0) & (j < len(T) - 1) & (r < 30)
-                ok = i & (d > 3.0) & (d < 9.8)
-                if (i & (mine >= 0)).sum() > 1 and not (ok & (mine >= 0)).any():     # this is not the line of this lane
+                ok, sure = i & (d > 3.0) & (d < 9.8), i & (mine >= 0)
+                wide = sure & (d > 3.0) & (d < WIDEST) if fresh or (ok & sure).any() else ok & sure     # a wide corner: the line that was followed until here goes further out, the dashes do not
+                if sure.sum() > 1 and not wide.any():                                # this is not the line of this lane
                     self.rim[k] = None
                     continue
+                ok |= wide
                 self.between[ok & (self.between == 0)] = 1
                 self.between[i & (d < 2.6)] = -1
                 ok &= self.between > 0
@@ -916,32 +1013,38 @@ class Lane:
                     K = np.exp(-np.abs(np.arange(len(T))[:, None] - j[ok]) / 8.0) / (0.3 + 0.03 * r[ok]) ** 2
                     h = (K @ d[ok] + 0.5 * h) / (K.sum(1) + 0.5)
                     self.now[k] = (self.now[k] or float(h.mean())) * 0.8 + 0.2 * float(np.median(d[ok]))
+                    self.between[i & (self.between == 0) & (np.abs(d - h[j]) < 2.5)] = 1
             if blind and fresh:
                 self.fix_line(T, old[0])
-            found.append((k, sign, T, N, T - sign * h[:, None] * N))
+            found.append((k, sign, T, N, T - sign * h[:, None] * N, h))
         j = len(self.p)                                                              # the last dashes of the chain, only seen from far: do they lie between the lines?
         while j > 4 and self.sure[j - 1] < 3 and self.n[j - 1] > 0:
             j -= 1
-        for k, sign, T, N, M in found:
+        for k, sign, T, N, M, h in found:
             if j < len(self.p):
                 u, v = self.to_car(self.p[j:].T)
                 q = T[None] - np.stack([u - AHEAD, v], 1)[:, None]
                 i = (q ** 2).sum(2).argmin(1)
                 d = sign * (q[np.arange(len(i)), i] * N[i]).sum(1)
-                bad = np.nonzero((i > 0) & (i < len(T) - 1) & ((d < 2.6) | (d > 10.5)))[0]
+                bad = np.nonzero((i > 0) & (i < len(T) - 1) & ((d < 2.6) | (d > np.maximum(10.5, h[i] + 4.0))))[0]
                 if len(bad):
                     for q in range(len(self.p) - 1, j + int(bad[0]) - 1, -1):
                         self.cut(q)
                     mine[mine >= j + int(bad[0])] = -1
-        for k, _, T, _, M in found:
+        for k, _, T, _, M, h in found:
             S, P = self.road(self.at - 12.0, self.at + 45.0)
             if len(S) < 2:
                 break
+            q = np.sqrt(((M[:, None] - T[None]) ** 2).sum(2).min(1)) > h - 0.6      # round a sharp corner of the outer line the middle would run in a loop: the points inside it are nearer to the line than half a lane
+            if q.sum() < 6:
+                continue
+            M = M[q]
             wx, wy = self.car.world(M[:, 0], M[:, 1])
             z, d, i, _, _ = self.beside(wx, wy, S, P)
             c = np.r_[0.0, np.cumsum(np.hypot(np.diff(wx), np.diff(wy)))]
             on = np.nonzero(i & (np.abs(d) < 2.5))[0]
-            on = on[:1 + int(np.r_[np.diff(on) > 4, True].argmax())] if len(on) else on
+            if len(on):                                                              # as far as it goes on without a hole, and without a jump along the road: that would pull many cm of road together to one place
+                on = on[:1 + int(np.r_[(np.diff(on) > 4) | (np.diff(z[on]) > 2.0 * np.diff(c[on]) + 2.0), True].argmax())]
             if len(on) > 1:                                                          # beside the road that was known before
                 a, last = float(np.median((z - c)[on][-6:])), int(on[-1])
             else:                                                                    # it begins only past its end
@@ -1042,102 +1145,13 @@ class Lane:
         d = np.unwrap(np.angle(np.gradient(z)))
         return s, z, d
 
-    def close(self):
-        """Has the car come round? The last piece of road is laid on the road from before: where it fits, and only there, the lap is closed.
-        After one lap the car's own map is wrong by a few cm only: so the old road must also lie near the new one, in the same direction. Then a short piece with a bend in it is enough."""
-        e = len(self.p) - 1
-        while e > 0 and self.sure[e] < 4:                                            # only dashes that were seen well
-            e -= 1
-        if e < 16 or self.s[e] - self.s[0] < 160:
-            return
-        s, z, d = self.even(self.s[0], self.s[e])
-        far = max(int(0.8 * self.gap / 2.5), 2)                                      # one dash earlier or later must fit clearly worse, on both sides
-        for piece, most in CLOSE:
-            m = int(piece / 2.5)
-            P = z[-m:] - z[-m:].mean()
-            ends = np.arange(m, len(z) - int(110 / 2.5))
-            if len(ends) < 2 * far + 6:
-                return
-            W = np.lib.stride_tricks.sliding_window_view(z, m)[ends - m]
-            C = W.mean(1)
-            W = W - C[:, None]
-            c = (np.conj(W) * P).sum(1)                                              # turning that lays the old piece on the new one
-            off = np.sqrt(np.maximum(((np.abs(P) ** 2).sum() + (np.abs(W) ** 2).sum(1) - 2 * np.abs(c)) / m, 0))
-            once = np.abs(np.abs(d[-m // 2] - d[ends - m // 2]) - 2 * math.pi) < 0.9   # one full turn between them
-            near = once & (np.abs(np.angle(c)) < 0.35) & (np.abs(C - z[-m:].mean()) < 0.08 * (s[-1] - s[ends - 1]))
-            if not near.any():
-                continue
-            j = int(np.where(near, off, 99.0).argmin())
-            others = once & (np.abs(np.arange(len(off)) - j) > far)
-            if off[j] > most or j < far + 2 or len(off) - j < far + 3 or off[others].min(initial=99.0) < max(1.6 * off[j], off[j] + 0.35):
-                continue
-            t = c[j] / abs(c[j])
-            self.join(e, s[-1] - s[ends[j] - 1], t, z[-m:].mean() - t * C[j], piece)
-            if self.ring is not None:
-                return
-
-    def join(self, e, lap, turn, shift, piece):
-        """The piece fits: which dash is which, spread the small error over the lap, close the ring"""
-        Z = self.p[:, 0] + 1j * self.p[:, 1]
-        new = np.nonzero((self.s > self.s[e] - piece) & (np.arange(len(Z)) <= e) & (self.n > 0))[0]
-        old = np.nonzero((self.s < self.s[e] - 0.6 * lap) & (self.n > 0))[0]
-        for _ in range(2):
-            D = np.abs(Z[new][:, None] - (turn * Z[old] + shift)[None])
-            k = D.argmin(1)
-            ok = D[np.arange(len(new)), k] < 0.42 * self.gap
-            if ok.mean() < 0.6 or ok.sum() < (6 if piece > 60 else 4):
-                return
-            a, b = Z[old[k[ok]]], Z[new[ok]]
-            c = (np.conj(a - a.mean()) * (b - b.mean())).sum()
-            turn = c / abs(c)
-            shift = b.mean() - turn * a.mean()
-        i1, i0 = int(new[ok][-1]), int(old[k[ok]][-1])                               # the same dash, one lap apart
-        i = self.clean(Z, i0, i1)
-        Z, s = Z[i], self.s[i]
-        g = np.diff(Z)
-        f = (np.cumsum(np.abs(g)) - np.abs(g) / 2) / np.abs(g).sum()
-        g = g * np.exp(-1j * np.angle(turn) * f)
-        g = g - g.sum() * np.abs(g) / np.abs(g).sum()
-        q = Z[0] + np.cumsum(g)
-        size = np.cumsum(np.abs(g))
-        S = float(size[-1])
-        j = min(max(int(np.searchsorted(s, self.at)), 1), len(s) - 1)                # where the car is now: the same place beside the same dashes
-        a, b = Z[j] - Z[j - 1], g[j - 1]
-        self.carry(Z[j], q[j - 1], b / abs(b) / (a / abs(a)))
-        self.track, self.ghost = (q, size, S), self.n[i[1:]] == 0
-        c = (np.arange(WIDE_N) + 0.5) * WIDE_STEP                                    # the widths now belong to the ring
-        k, new = np.nonzero((c > s[0]) & (c < s[-1]))[0], np.zeros_like(self.wide)
-        b = (np.interp(c[k], s, np.r_[0.0, size]) % S / WIDE_STEP).astype(int)
-        new[:, b] = self.wide[:, k]
-        self.wide = new
-        self.lap_no = round((s[-1] - s[0]) / S)
-        self.at = float(size[j - 1] + self.at - s[j])
-        self.lay(q, size, S)
-
-    def clean(self, Z, i0, i1):
-        """The dashes of one lap without other ink (the number on the board) and without dashes that were counted twice: which of i0 .. i1 stay"""
-        i = np.arange(i0, i1 + 1)
-        for _ in range(len(i) // 5):
-            z = Z[i]
-            u = np.r_[0.0, np.cumsum(np.abs(np.diff(z)))]
-            d, own = np.zeros(len(i)), np.zeros(len(i))
-            for j in range(2, len(i) - 2):                                           # how far beside the curve through two neighbours on both sides?
-                k = [j - 2, j - 1, j + 1, j + 2]
-                a = np.stack([np.ones(4), u[k] - u[j], (u[k] - u[j]) ** 2], 1)
-                c = np.linalg.lstsq(a, z[k], rcond=None)[0]
-                d[j], own[j] = abs(((z[j] - c[0]) * np.conj(c[1])).imag) / max(abs(c[1]), 1e-6), np.abs(z[k] - a @ c).max()
-            g = np.diff(u)
-            d[(own > 0.45) | (np.r_[9e9, np.abs(z[2:] - z[:-2]), 9e9] > 2.3 * self.gap)] = 0.0       # only if its neighbours agree with each other, and no large hole is left
-            two = np.r_[9e9, g[1:-1] + np.minimum(g[:-2], g[2:]), 9e9][:len(g)] if len(g) > 3 else np.full(len(g), 9e9)
-            near = np.nonzero((g < 0.55 * self.gap) & (two < 1.5 * self.gap))[0]     # two that are too near to each other, and the next one is where it should be
-            j = int(d.argmax())
-            if d[j] < 1.1:
-                near = [q for q in near if 1 < q < len(i) - 3]
-                if not near:
-                    break
-                j = max(((q, q + 1)[int(d[q + 1] > d[q] or d[q + 1] == d[q] and self.n[i[q + 1]] < self.n[i[q]])] for q in near), key=lambda q: d[q])
-            i = np.delete(i, j)
-        return i
+    def know(self, road):
+        """The whole road, as road.py worked it out: from here on the car drives on it"""
+        self.fresh()
+        self.track, self.ghost, self.half, self.fine = (road["q"], road["size"], road["S"]), road["ghost"], list(road["half"]), (road["z"], road["th"], road["k"])
+        self.lay(*self.track)
+        self.wide = road["wide"].copy()
+        self.track_wide = self.wide.copy()
 
     def carry(self, old, new, turn):
         """The car keeps its place beside the dash old when the map is moved so that this dash comes to new"""
@@ -1329,13 +1343,29 @@ class Lane:
     def path(self, back=14.0, ahead=60.0, step=0.5, smooth=2.6, at=None):
         """The middle line around the car (or around cm at) as a smooth curve: x, y, direction, bend, and up to which cm ahead of the car the road was really seen"""
         at = self.at if at is None else at
+        if self.ring is not None and self.fine is not None:
+            z, th, k = self.fine
+            g = (np.arange(at - back, at + ahead + step / 2, step) % self.ring) / self.ring * len(z)
+            i, f = np.floor(g).astype(int) % len(z), g % 1
+            j = (i + 1) % len(z)
+            p, h = z[i] * (1 - f) + z[j] * f, np.exp(1j * th[i]) * (1 - f) + np.exp(1j * th[j]) * f
+            return (p.real, p.imag, np.unwrap(np.angle(h)), k[i] * (1 - f) + k[j] * f), 2 * self.ring
         k = np.nonzero((self.s > at - back - 22) & (self.s < at + ahead + 10))[0]
         s, p = self.s[k], self.p[k]
         w = np.trace(np.linalg.inv(self.L[k] + np.eye(2) * 1e-3), axis1=1, axis2=2) + 0.05          # unsure places count less
         h = max(smooth, 1.15 * self.gap)
-        if self.ring is None and len(self.s):                                        # the solid lines: beside the dashes they say where a bend begins, past the last dash they carry the road on
+        if self.ring is None and len(self.s):                                        # the solid lines: in a hole between the dashes and past the last one they carry the road on
             e = self.road(self.s[-1] - 1.0, at + ahead + 10)[0]
             q, f, v = self.known(at - back - 10, e[-1] if len(e) else self.s[-1])
+            real = self.n[k] > 0
+            if real.sum() > 1:                                                       # between two dashes that are not far apart: a smooth curve from one to the other
+                a, g = between(s[real], p[real], NEIGHBOUR)
+                f, v = np.vstack([g, f]), np.r_[np.interp(a, s[real], w[real]), v]
+                free = np.abs(q[:, None] - a[None]).min(1) > 1.0 if len(a) else np.ones(len(q), bool)
+                near = real | (np.abs(s[:, None] - a[None]).min(1) > 1.0 if len(a) else True)
+                s, p, w = s[near], p[near], w[near]
+                q, free = np.r_[a, q], np.r_[np.ones(len(a), bool), free]
+                q, f, v = q[free], f[free], v[free]
             if len(q) > 5:
                 near = (np.abs(at - back + np.arange(int((back + ahead) / step) + 1) * step - q[:, None]) < 3.2).sum(0)
                 s, p, w = np.r_[s, q], np.vstack([p, f]), np.r_[w, 3.0 * v]
@@ -1348,6 +1378,21 @@ class Lane:
         skip = int(round((at - back - a) / step))
         h = np.r_[np.full(skip, h[0]), h] if np.ndim(h) else h
         return tuple(q[skip:] for q in curve(s, p, w, at - back - skip * step, at + ahead, step, h)), float(s[-1] - at)
+
+
+def between(s, p, most):
+    """Places every cm on a smooth curve through the points p (at cm s), only between neighbours not further apart than most: cm, places"""
+    L = np.maximum(np.diff(s), 1e-3)
+    d = np.diff(p, axis=0) / L[:, None]                                              # direction from one to the next; at each point a mean of both sides, the nearer one counts more
+    m = np.vstack([d[:1], (d[:-1] * L[1:, None] + d[1:] * L[:-1, None]) / (L[1:] + L[:-1])[:, None], d[-1:]])
+    if len(d) > 1:
+        m[0], m[-1] = 1.5 * d[0] - 0.5 * m[1], 1.5 * d[-1] - 0.5 * m[-2]
+    q = np.arange(math.ceil(s[0]), s[-1], 1.0)
+    i = np.clip(np.searchsorted(s, q, "right") - 1, 0, len(L) - 1)
+    near = np.hypot(*np.diff(p, axis=0).T)[i] < most
+    i, q = i[near], q[near]
+    u, n = ((q - s[i]) / L[i])[:, None], L[i][:, None]
+    return q, (1 + 2 * u) * (1 - u) ** 2 * p[i] + u * (1 - u) ** 2 * n * m[i] + u * u * (3 - 2 * u) * p[i + 1] + u * u * (u - 1) * n * m[i + 1]
 
 
 def curve(s, p, w, a, b, step, h):
