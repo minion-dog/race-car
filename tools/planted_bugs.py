@@ -23,7 +23,7 @@ from typing import NamedTuple
 # =====================================================================
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ("race_car", "sim", "tests")                                # what the tests need
+PARTS = ("race_car", "sim", "tests", "tools")                       # what the tests need
 LONGEST_S = 400                     # no test needs longer than this
 AT_ONCE, DRIVES = 3, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 6 processes that compute
 WINDOW = bool(os.environ.get("EX4_WINDOW"))
@@ -39,6 +39,11 @@ class Bug(NamedTuple):
     finder: str                     # the test that must fail
 
 
+SLOPE = [                           # the throttle of Race Car 8: it looked at how quickly the plan gets slower, not at the speed that the plan wants soon
+    ("self.late += (soon - v - self.late)", "self.late += (goal - v - self.late)"),
+    ("aim = soon + (self.push * min(MOST_LATE, self.late)", "aim = goal + min(soon - goal, 0.0) / LEAD_S * 0.48 + (self.push * min(12.0, self.late)"),
+]
+
 BUGS = [
     # ---- mistakes that really happened while Race Car 7 was made
     Bug("A second start throws away what was learned about the road, but not the road", "race_driver.py",
@@ -53,11 +58,11 @@ BUGS = [
         [("            if i.any():\n                s, D, real = ", "            if False:\n                s, D, real = ")], "TC-MEM-9"),
     Bug("A road that is known is never replaced by another one", "race_driver.py", [("elif V.far_enough():", "elif V.far_enough() and lane.track is None:")], "TC-MEM-8"),
     Bug("On another road the car goes on in its high gear", "race_driver.py",
-        [("        if self.auto:\n            self.set_gear(FIRST)\n        self.place", "        self.place")], "TC-MEM-8"),
+        [("self.set_gear(FIRST if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
     Bug("The strengths of the steering are carried on when the tilt is corrected", "lane.py",
         [("X[5:7], X[7] = STRENGTH, X[7] / scale", "X[7] = X[7] / scale")], "TC-TLT-2"),
     Bug("The tilt of the camera is not measured", "race_driver.py",
-        [("if err < TILT_ERR:", "if err < -1.0:"), ("self.tilted(q[\"up\"])", "pass")], "TC-TLT-1"),
+        [("if err < TILT_ERR and max(much) > 1", "if False"), ("self.tilted(q[\"tilt\"], q[\"roll\"], yaw=q[\"yaw\"])", "pass")], "TC-TLT-1"),
     Bug("Dark pieces of a pale line are taken for dashes", "eyes.py", [("long = pale.union(walls)", "long = set()")], "TC-EYE-7"),
     # ---- other typical mistakes
     Bug("The checksum forgets one byte", "race_car.py",
@@ -76,11 +81,19 @@ BUGS = [
     Bug("The shortest path is taken for the fastest one", "line.py",
         [("((0.02, True), (0.02, False), (0.15, False), (1.0, False))", "((0.02, True), (0.02, True), (0.15, True), (1.0, True))")], "TC-LIN-3"),
     Bug("The throttle is let go when the car is too fast", "race_driver.py",
-        [("return min(max(gas, 0x80), 0xB4)", "return min(max(gas if v < goal + 2.0 else 0x80, 0x80), 0xB4)")], "TC-DRV-10"),
+        [("return 0x80 if v - goal > CUT and self.over > 0.5 * CUT and now > CUT else", "return 0x80 if v - goal > 2.0 else")], "TC-DRV-10"),
     Bug("The car rolls back although it is on the road", "race_driver.py",
         [("OFF, OFF_N = 1.0, 3", "OFF, OFF_N = -4.0, 3"), ("if way.min() > 0.0 or way.max() > out[0] + FURTHER:", "if True:")], "TC-DRV-12"),
     Bug("Nothing pulls the car back on the road", "race_driver.py",
         [("self.back = dict(t=t, turn=-side, at=None, stuck=False)", "self.back = None")], "TC-DRV-13"),
+    # ---- mistakes that Race Car 8 had on 26 Dec, found in the films of the real car
+    Bug("Before a bend the throttle stays low although the car is already slower than planned (drive 200600)", "race_driver.py",
+        SLOPE, "TC-DRV-14"),
+    Bug("The same mistake, found without a drive", "race_driver.py", SLOPE, "TC-DRV-17"),
+    Bug("A turn that does not fit in one go: the car never backs up before the line", "race_driver.py", [("if self.n_lock >= LOCKED_N and", "if False and")], "TC-DRV-15"),
+    Bug("The pictures stay away in the race and the throttle stays on", "race_driver.py", [("if t - note[0] > OLD_S:", "if t - note[0] > 99.0:")], "TC-DRV-16"),
+    Bug("No other tilt of the camera is tried (drive 210445: the car stood for 12 seconds)", "race_driver.py", [("tilt = OTHERS[self.none % len(OTHERS)]", "tilt = LENS[4]")], "TC-TLT-5"),
+    Bug("Somebody carried the car, and the tilt that the search had found stays", "race_driver.py", [("if self.searched and self.even_row(img, TILT):", "if False:")], "TC-TLT-6"),
     # ---- the window
     Bug("SPACE does nothing during a drive", "race_car.py", [('(key == ord(" ") or clock(now) < 0 or', "(clock(now) < 0 or")], "TC-E2E-1"),
     Bug("The X of the window does not end the drive", "race_car.py", [("or shut or leave.is_set()", "or leave.is_set()")], "TC-E2E-4"),
