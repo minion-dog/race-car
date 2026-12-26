@@ -2,9 +2,7 @@
 
 <div dir="rtl">
 
-> המסמך והתוצאות הם של Race Car 5, 25.12.2026.
->
-> הבדיקות שלפני Race Car 5, ובדיקה על תמונות של הלוחות שלנו: [`TESTING_HISTORY.md`](TESTING_HISTORY.md).
+המסמך מתאר את הבדיקות של **Race Car 9**. שום מספר כאן הוא לא תוצאה של הרכב, חוץ מהטבלאות בחלק ב.11.
 
 # חלק א: התוכנית
 
@@ -14,20 +12,22 @@
 
 ## א.2 מטרות:
 
-1. לכל דרישה (R1 עד R8, ראו [`DESIGN.md`](DESIGN.md)) יש לפחות בדיקה אחת שמוכיחה אותה.
+1. לכל דרישה (R1 עד R8, ראו [`DESIGN.md`](DESIGN.md)) יש לפחות בדיקה אחת. מה שאין לו בדיקה כתוב ב-[`SRS.md`](SRS.md), חלק 8.
 2. הרכב נוסע על לוחות שאף אחד לא ראה, גם לא מי שכתב את התוכנה.
 3. כל דרך שבה נסיעה יכולה להיגמר עוצרת את הרכב.
 4. הבדיקות מוצאות באג שתול, ואומרות איפה הוא.
+5. כל טעות שראינו בסרטון של הרכב האמיתי מקבלת בדיקה, כדי שהיא לא תחזור.
 
 ## א.3 רמות וכלים:
 
 | רמה | הבדיקות | במה |
 |---|---|---|
-| יחידה | `TC-EYE`, `TC-WAY`, `TC-LIN` | תמונות מצוירות וחישוב בלבד |
+| יחידה | `TC-EYE`, `TC-WAY`, `TC-LIN`, `TC-WIN`, `TC-COD`, `TC-TLT-2` עד `TC-TLT-4`, `TC-DRV-17` | תמונות מצוירות, חישוב, וקריאה של הקוד |
 | חיבור | `TC-LNK` | תהליך הנהיגה האמיתי, מול רכב מזויף ב-`127.0.0.1` |
-| מערכת | `TC-DRV`, `TC-MEM`, `TC-NEW` | **סימולציה:** הנהג האמיתי, תמונות מצוירות, רכב מחושב, זמן מדומה |
+| חיבור | `TC-PHN` | הדף לטלפון ב-`127.0.0.1`, מול תוכנה מדומה קטנה: [`PHONE.md`](PHONE.md), חלק 5 |
+| מערכת | `TC-DRV`, `TC-MEM`, `TC-NEW`, `TC-TLT-1`, `TC-TLT-5`, `TC-TLT-6` | **סימולציה:** הנהג האמיתי, תמונות מצוירות, רכב מחושב, זמן מדומה |
 | מקצה לקצה | `TC-E2E` | התוכנה השלמה בחלון מוסתר. סרטון במקום המצלמה, רכב מזויף במקום הרכב |
-| ידני | M1 עד M6, בחלק ב.9 | הרכב האמיתי |
+| ידני | M1 עד M6, בחלק ב.11 | הרכב האמיתי |
 
 הכל ב-`unittest` של Python. אין מה להתקין חוץ מ-OpenCV ו-numpy.
 
@@ -35,201 +35,318 @@
 
 | מקור האמת | מה בודקים איתו |
 |---|---|
-| הלוח המצויר: הבדיקה יודעת איפה כל פס באמת | העיניים והזיכרון |
+| הלוח המצויר: הבדיקה יודעת איפה הכביש באמת | העיניים והזיכרון |
 | המבנה של הפקודה, כתוב בבדיקה מחדש ולא לקוח מהתוכנה | הקשר לרכב |
-| חוק המטלה: חצי מהרכב מחוץ לקו הרציף = יציאה | המרוצים |
+| המרצה אמר: חצי מהרכב מחוץ לקו הרציף = יציאה | המרוצים |
 | מה שהרכב המזויף שמע. זה כל מה שגם הרכב האמיתי היה יודע | התוכנה השלמה |
 
 ## א.5 הכללים:
 
 - מספרי הלוחות (seeds) נבחרו לפני המרוץ הראשון. לא מחליפים מספר כי המרוץ שלו נכשל.
-- לא מחלישים בדיקה, לא מדלגים עליה ולא מתאימים אותה כדי שתעבור. נכשלה בגלל התוכנה: היא נשארת אדומה.
+- לא מחלישים בדיקה ולא מתאימים אותה כדי שתעבור. נכשלה בגלל התוכנה: היא נשארת אדומה.
+- כששינינו בדיקה אחרי שראינו תוצאה, זה כתוב בחלק ב.13, עם הסיבה.
 - שום בדיקה לא שולחת משהו לרכב אמיתי.
 
 ## א.6 מתי מתחילים ומתי גמרנו:
 
 - **מתחילים:** `Run Tests.bat` רץ במחשב, ואין חלון רכב פתוח.
-- **גמרנו:** כל הבדיקות ירוקות, כל הבאגים השתולים נתפסו, והבדיקות הידניות עברו על הרכב האמיתי.
+- **גמרנו:** כל הבדיקות ירוקות, כל הבאגים השתולים נתפסו, והבדיקות הידניות עברו על הרכב האמיתי. **כרגע זה עוד לא ככה.** מה אדום ולמה: חלק ב.12. מה עבר על הרכב: חלק ב.11.
 
 ## א.7 סיכונים:
 
-- הסימולטור קל מהמציאות: אין בו תמונות מרוחות, השתקפויות ורצפה לא ישרה. לכן רק נסיעה של הרכב האמיתי סוגרת דרישה.
-- מחשב עמוס מאט את בדיקות החלון, ואז בדיקה של זמן יכולה להיכשל בלי באג.
+- הסימולטור דומה לרכב, אבל הוא לא הרכב: אין בו השתקפויות, אנשים ונתק ב-WiFi. לכן רק נסיעה של הרכב האמיתי סוגרת דרישה.
+- מחשב עמוס מאט את הבדיקות. הזמן בסימולציה מדומה, ולכן התוצאה לא משתנה.
 - הבדיקות רצות רק על Windows. גם את התוכנה ניסינו רק שם.
 
 ## א.8 איך מריצים:
 
-לחיצה כפולה על `Run Tests.bat`. לוקח כמה דקות. הדוח נשמר ב-`docs/test-reports/`, ודוחות ישנים נשארים.
+לחיצה כפולה על `Run Tests.bat`. זה לוקח כמה דקות. כשהמחשב עושה עוד דברים זה לוקח יותר, ולכן בדוח כתוב כמה זמן כל בדיקה לקחה. 6 נסיעות מחושבות באותו זמן. הדוח נשמר ב-`docs/test-reports/`, ודוחות ישנים נשארים.
 
-קובץ בדיקות אחד, או הבאגים השתולים:
+קובץ בדיקות אחד, הבאגים השתולים, או גרסה חדשה של התוכנה ומיד כל הבדיקות:
 
 </div>
 
 ```
 python -m unittest discover -s tests -p test_eyes.py -v
 python tools/planted_bugs.py
+python tools/refresh_program.py <folder of the new version> test
+```
+
+<div dir="rtl">
+
+הבדיקות של הדף לטלפון:
+
+</div>
+
+```
+python -m unittest discover -s phone -v
+```
+
+<div dir="rtl">
+
+הבדיקות של `TC-E2E` פותחות חלון, ולכן הן רצות רק כשמבקשים, ואף פעם לא בזמן שהרכב נוסע:
+
+</div>
+
+```
+$env:EX4_WINDOW = 1; python -m unittest discover -s tests -p test_whole_program.py -v
 ```
 
 <div dir="rtl">
 
 # חלק ב: הבדיקות
 
-## ב.1 הרשימה והתוצאות:
+## ב.1 הקשר לרכב: `test_link.py`
 
-- כל 63 הבדיקות רצו על Race Car 5 ב-GitHub: **61 עברו, 2 נכשלו**. [הדוח](test-reports/2026-12-25-race-car-5-github.md), [הריצה](https://github.com/minion-dog/race-car/actions/runs/51764314186).
-- במחשב שלנו הרצנו 57 בלי 6 בדיקות החלון, כי חלון של הרכב היה פתוח. התוצאות של ה-57 היו אותו דבר.
-- הכל סימולציה או חישוב. אף שורה כאן היא לא תוצאה של הרכב.
-
-</div>
-
-### `test_link.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-LNK-1` | stop_car() sends the stop command of the protocol, more than once because a packet can get lost. | passed |
-| `TC-LNK-2` | every packet has 16 bytes, the right beginning and end, and a checksum over steering, throttle and byte 11. | passed |
-| `TC-LNK-3` | what the driver decides is what the car hears: the same steering, the same throttle, in the same order. | passed |
-| `TC-LNK-4` | from the first command to the last the car hears something all the time, also while the program only stands ready. | passed |
-| `TC-LNK-5` | the window program dies in the middle of a drive: the driving process stops the car and ends (R7). | passed |
-
-### `test_eyes.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-EYE-1` | nearly all dashes near the car are found, at the right place. | passed |
-| `TC-EYE-2` | what the eyes take for a dash near the car really is one. | passed |
-| `TC-EYE-3` | on a road without any dashes, only with the two solid lines, the eyes find no dash near the car and nowhere a mark longer than a dash. | passed |
-| `TC-EYE-4` | bright dashes on a dark road: the driver notices it while the car stands, and then finds the dashes as well. | passed |
-| `TC-EYE-5` | on a normal board the driver does not take the road for a dark one. | passed |
-| `TC-EYE-6` | a black, a white and a grey picture have no dashes, and nothing crashes, also when they come during a drive. | passed |
-
-### `test_memory.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-MEM-1` | after less than two laps the car has noticed that it came round, on every board. | passed |
-| `TC-MEM-2` | the remembered lap is as long as the true one, not half of it and not two laps. | passed |
-| `TC-MEM-3` | the remembered road lies on the true road. | passed |
-| `TC-MEM-4` | after the key N nothing of the old road is left: no dash, no lap, no map. | passed |
-| `TC-MEM-5` | a driver that has driven on another board before gives, after the key N, exactly the same commands as a new one. | passed |
-| `TC-MEM-6` | a car that a hand puts half a lap further on, in the middle of a drive, finds out by itself where it is. | **failed** |
-| `TC-MEM-7` | stopped, put down somewhere else and started again without the key N, the car races again without a new warm-up lap and knows its place. | passed |
-| `TC-MEM-8` | another board lies there, but nobody pressed the key N: the car stays on the road for 60 seconds all the same. | **failed** |
-| `TC-MEM-9` | the car knows how far the solid lines are from the middle of the road, left and right, at every place of the lap. | passed |
-
-### `test_way.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-WAY-1` | the middle of the car stays inside the two solid lines, all the way round (R4). | passed |
-| `TC-WAY-2` | the way never asks for a tighter bend than the car can drive. | passed |
-| `TC-WAY-3` | the way does not follow the dashes, a lap on it is shorter than a lap along them (R6). | passed |
-| `TC-WAY-4` | a car that stands too far to one side and looks out of the road is led back, and not over the line. | passed |
-| `TC-WAY-5` | fast on the straight, slow in the tight bend, and it brakes before the bend and not harder than it may. | passed |
-
-### `test_line.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-LIN-1` | on the path the whole width of the car stays between the solid lines, all along the lap. | passed |
-| `TC-LIN-2` | no bend of the path is tighter than the car can turn, to the left and to the right. | passed |
-| `TC-LIN-3` | the path is longer than the shortest one that this car can drive, and a lap on it takes less time all the same. | passed |
-| `TC-LIN-4` | a lap on the path takes less time than a lap along the dashes, and it takes as long as line.py says. | passed |
-| `TC-LIN-5` | the planned speeds are possible: getting slower gently, getting faster not more than the car can, no bend too fast for the tyres. | passed |
-| `TC-LIN-6` | a car that is 2 cm beside the path and looks 10 degrees away from it is steered back onto it, wherever that happens, and never too tightly. | passed |
-
-### `test_driver.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-DRV-1` | before G and after stop() the command is always: wheels straight, throttle off. | passed |
-| `TC-DRV-2` | 0.3 seconds after the last picture the throttle goes off and stays off. | passed |
-| `TC-DRV-3` | G without a road in the picture: the car creeps a little way, because then the dashes may show, and stops. | passed |
-| `TC-DRV-4` | the road disappears during a drive: the car says so and stops after some seconds. | passed |
-| `TC-DRV-5` | a car that stands too far left and looks left steers to the right, and the other way round. | passed |
-| `TC-DRV-6` | every command of a drive is a whole number inside the limits, and the throttle goes backwards only while the car says BACK. | passed |
-| `TC-DRV-7` | the program folder has only code, and in the code there is no long table of numbers and no packed data. | passed |
-| `TC-DRV-8` | the driver opens no file while it drives. | passed |
-| `TC-DRV-9` | the files that decide how to drive do not even contain a call that could read a file or a picture. | passed |
-| `TC-DRV-10` | from the first throttle on, in the warm-up lap and in the race, the car never lets go of it on the road, only when no picture comes or when it backs up. | passed |
-| `TC-DRV-11` | after the warm-up lap the driver knows how late this car answers to the steering today. | passed |
-
-### `test_new_boards.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-NEW-1` | an easy oval, with the clock. | passed |
-| `TC-NEW-2` | an easy rectangle, against the clock. | passed |
-| `TC-NEW-3` | a long road with one dip. | passed |
-| `TC-NEW-4` | an L, against the clock. | passed |
-| `TC-NEW-5` | a road that changes from left to right and back. | passed |
-| `TC-NEW-6` | a free shape, against the clock. | passed |
-| `TC-NEW-7` | a dip with a tight left bend. | passed |
-| `TC-NEW-8` | an L with a tight bend, against the clock. | passed |
-| `TC-NEW-9` | bright lines on a dark road, the board around it is bright. | passed |
-| `TC-NEW-10` | bright lines on a dark board, against the clock. | passed |
-| `TC-NEW-11` | blue pen on a grey board, with a shadow and a sign beside the road. | passed |
-| `TC-NEW-12` | blue pen on a grey board, with a shadow and a tight bend. | passed |
-| `TC-NEW-13` | the car stays on the road for a whole run: the warm-up lap and the race of 60 seconds. | passed |
-| `TC-NEW-14` | when the car knows the road, its laps take less time than the first one, in the middle of the whole race (R3, R6). | passed |
-| `TC-NEW-15` | the car is put down where the road is straight for only about 6 cm, then the first bend begins. | passed |
-
-### `test_whole_program.py`
-
-| Test | What it checks | Result |
-|---|---|---|
-| `TC-E2E-1` | stands until G, drives, SPACE stops it at once, G drives again, Q closes everything. The recording says what the car heard. | passed |
-| `TC-E2E-2` | a warm-up lap that does not come to an end is over by itself, without a key (R5, R7). At most 120 seconds; in this test 4, to save time. | passed |
-| `TC-E2E-3` | the pictures stop in the middle of a drive: the throttle goes off, although nobody presses a key (R7). | passed |
-| `TC-E2E-4` | somebody closes the window with its X in the middle of a drive: the car stops and the program ends (R7). | passed |
-| `TC-E2E-5` | a second program is started while the first one drives: the first one stops and closes itself (R8). | passed |
-| `TC-E2E-6` | after the warm-up lap the race begins by itself and ends by itself: 60 seconds, in this test 4. At the next G the car still knows the road, after the key N it learns again (R3, R5). | passed |
-
-<div dir="rtl">
-
-## ב.2 באגים שתולים:
-
-`tools/planted_bugs.py` מכניס כל פעם באג אחד לעותק של התוכנה, ומריץ את הבדיקה שצריכה למצוא אותו. ריצה של 25.12.2026 על Race Car 5: **11 מתוך 11 נתפסו**. באגים 10 ו-11 צריכים את בדיקות החלון, ולכן לא רצו הפעם. ב-Race Car 2 שניהם נתפסו.
-
-</div>
-
-| # | Bug | Planted in | Found by | Also red |
-|---|---|---|---|---|
-| 1 | The checksum forgets one byte | `race_car.py` | TC-LNK-2 | TC-LNK-5 |
-| 2 | Left and right are swapped | `race_driver.py` | TC-DRV-5 | TC-DRV-10, TC-DRV-11, TC-DRV-4, TC-DRV-6 |
-| 3 | The throttle stays on when no pictures come | `race_driver.py` | TC-DRV-2 | - |
-| 4 | A board is stored in the program | `race_driver.py` | TC-DRV-7 | - |
-| 5 | The key N does not forget the road | `race_driver.py` | TC-MEM-4 | TC-MEM-5 |
-| 6 | The lap is closed after half a round | `lane.py` | TC-MEM-2 | TC-MEM-3, TC-MEM-7 |
-| 7 | Lengths ten times too big: a solid line is taken for a dash | `eyes.py` | TC-EYE-3 | - |
-| 8 | The planned way ignores the solid lines | `way.py` | TC-WAY-1 | - |
-| 9 | It begins to brake too late | `way.py` | TC-WAY-5 | - |
-| 12 | The shortest path is taken for the fastest one | `line.py` | TC-LIN-3 | TC-LIN-5 |
-| 13 | The throttle is let go when the car is too fast | `race_driver.py` | TC-DRV-10 | - |
-
-<div dir="rtl">
-
-## ב.3 בדיקות ידניות על הרכב האמיתי:
-
-רק הטבלה הזאת מראה תוצאות של הרכב.
-
-| מס' | מה עושים | מה חייב לקרות | תוצאה של Race Car 5, 25.12.2026 |
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
 |---|---|---|---|
-| M1 | הלוח הלבן הארוך, G, חימום ומרוץ | לפחות הקפה שלמה ב-60 שניות בלי לצאת | **עבר**: בערך 9.4 הקפות, הכי מהירה 5.77 שניות. יציאה אחת במהלך המרוץ |
-| M2 | לוח לבן 1 | אותו דבר | **חלקי**: בערך 5 הקפות, רחב מדי בפנייה החדה שמאלה ברוב ההקפות |
-| M3 | הלוח הוורוד | אותו דבר | **לא עבר**: בערך 3.3 הקפות, יצא מהכביש, נסע אחורה בערך 18 פעמים |
-| M4 | לוח ורוד שני, שלא נבדק קודם | אותו דבר | **לא עבר**: למד את הכביש ב-20.7 שניות, ואז יצא. בערך הקפה אחת |
-| M5 | לוח בכיוון ההפוך | אותו דבר | אין עוד תוצאה |
-| M6 | באמצע נסיעה: רווח. בנסיעה אחרת: X של החלון | הרכב עוצר מיד | אין עוד תוצאה רשומה |
-| M7 | מרימים את הרכב באמצע נסיעה ומניחים במקום אחר | מוצא את הכביש וממשיך | אין עוד תוצאה |
+| `TC-LNK-1` | עצירה | R7 | `stop_car()`: לפחות 3 פעמים, בדיוק פקודת העצירה |
+| `TC-LNK-2` | כל פקודה תקינה | הפקודה | כל מה שהרכב המזויף שמע: 16 בתים, התחלה, סוף וסכום ביקורת נכונים |
+| `TC-LNK-3` | הפקודה מגיעה בלי שינוי | הפקודה | 52 פקודות על כל טווח ההיגוי: אותו היגוי, אותו גז, באותו סדר |
+| `TC-LNK-4` | אין שקט | R7 | מהפקודה הראשונה עד האחרונה: אף פעם לא רבע שנייה בלי פקודה |
+| `TC-LNK-5` | החלון מת | R7 | החלון נעלם באמצע נסיעה: עצירה תוך 0.15 שנייה, והתהליך נסגר |
 
-## ב.4 מה עוד אדום:
+## ב.2 העיניים: `test_eyes.py`
 
-| בדיקה | מה קורה |
-|---|---|
-| `TC-MEM-6` | מרימים את הרכב באמצע נסיעה: הוא לא מוצא איפה הוא, ויוצא מהכביש |
-| `TC-MEM-8` | שמים לוח אחר בלי ללחוץ `N`: הוא ממשיך לפי הכביש הישן, ויוצא |
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-EYE-1` | מוצאים את הפסים | R2 | 3 לוחות, נייר נקי ונייר מלוכלך: לפחות 90% מהפסים הקרובים, עד 1.5 ס"מ מהמקום האמיתי |
+| `TC-EYE-2` | מוצאים רק פסים | R2 | נייר נקי: לפחות 95% מהסימנים הקרובים הם פסים אמיתיים |
+| `TC-EYE-3` | קו רציף הוא לא פס | R2 | כביש בלי פסים: אין סימן ליד הרכב, ובשום מקום אין סימן ארוך מ-10 ס"מ |
+| `TC-EYE-4` | כביש כהה | R2 | פסים בהירים על כביש כהה: הנהג שם לב כשהרכב עומד, ומוצא את הפסים |
+| `TC-EYE-5` | כביש בהיר | R2 | לוח רגיל: הנהג לא חושב שהכביש כהה |
+| `TC-EYE-6` | תמונה ריקה | R2, R7 | שחור, לבן, אפור: אין פסים, אין קריסה, המצב `NO LINE` |
+| `TC-EYE-7` | קו בדיו חלש | R2 | חתיכות כהות בשורה הן פסים. אותן חתיכות על קו ארוך בדיו חלש יותר הן לא פסים |
 
-הבדיקות האלה נשארות אדומות עד שהתוכנה מתוקנת.
+## ב.3 הזיכרון: `test_memory.py` (סימולציה)
+
+הכביש שהרכב למד מונח על הכביש האמיתי. בודקים כל קטע של 60 ס"מ לבד, כי זה מה שהרכב רואה ונוסע בשנייה אחת. מותר לטעות ב-1.8 ס"מ: הרכב שומר 2.8 ס"מ מהקו הרציף, ואת המקום שלו הוא יודע עד 1 ס"מ.
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-MEM-1` | הכביש המדויק, לוחות המעבדה | R3 | 3 לוחות, הקפת חימום אחת: הכביש שלם, כל קטע עד 1.8 ס"מ |
+| `TC-MEM-2` | הכביש המדויק, לוחות מומצאים | R2, R3 | אותו דבר על 8 לוחות שאף אחד לא ראה |
+| `TC-MEM-3` | הכביש המדויק, מצלמה שזזה | R3 | אותו דבר כשהמצלמה מסתכלת כמעט 2 מעלות גבוה או נמוך |
+| `TC-MEM-4` | N שוכח הכל | R1, R3 | אחרי N: אין פסים, אין הקפה, אין מפה, אין דרך |
+| `TC-MEM-5` | אין השפעה של לוח קודם | R3 | נהג שכבר נסע על לוח אחר ולחצו N, ונהג חדש: בדיוק אותן פקודות |
+| `TC-MEM-6` | הרימו את הרכב באמצע מרוץ | R3 | יד מעבירה את הרכב חצי הקפה: הוא מוצא לבד איפה הוא, עד 4 ס"מ |
+| `TC-MEM-7` | התחלה שנייה על כביש מוכר | R3, R7 | עצירה, הרכב מונח במקום אחר, G: אין קריסה, מרוץ תוך פחות מהקפה, המקום נכון |
+| `TC-MEM-8` | לוח אחר בלי N | R2, R3 | הרכב שם לב לבד, לומד את הכביש החדש, ומתחיל שם שוב בהילוך הראשון |
+| `TC-MEM-9` | העט המשיך ישר | R3 | שני קווים ממשיכים ישר אחרי פינה, אחד מהם חוצה את הכביש: הכביש הולך אחרי הפסים |
+
+## ב.4 מצלמה שזזה: `test_tilt.py`
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-TLT-1` | מוצאים את ההטיה | R3 | סימולציה, המצלמה זזה 0.03 רדיאן למעלה או למטה: הרכב מודד את זה עד 0.01 |
+| `TC-TLT-2` | ההיגוי נלמד מחדש | R3 | אחרי כל תיקון, גם השני: מה שנלמד על ההיגוי ממרחקים לא נכונים נשכח |
+| `TC-TLT-3` | המשיכה לצד | R3 | אחרי תיקון היא נשארת, במידה החדשה |
+| `TC-TLT-4` | תיקון קטן | R3 | תיקון שלא משנה מרחקים לא מוחק כלום |
+| `TC-TLT-5` | המצלמה נמוכה בהרבה | R3 | סימולציה, 3 מעלות נמוך מהרגיל, כמו בנסיעה 210445: הרכב רואה את הכביש תוך שנייה אחרי G, ונוסע |
+| `TC-TLT-6` | המצלמה חזרה למקום | R3 | נמצאה הטיה אחרת, ואז מישהו הרים את הרכב והמצלמה חזרה לרגיל: תוך שנייה הנהג מאמין שוב להטיה הרגילה |
+
+## ב.5 הדרך: `test_way.py`, `test_line.py`
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-WAY-1` | בתוך הקווים | R4 | 4 לוחות: אמצע הרכב תמיד לפחות 1 ס"מ בתוך הקווים |
+| `TC-WAY-2` | הרכב מסוגל לזה | R6 | אותם לוחות: אף פעם לא עיקול חד יותר ממה שהרכב יכול |
+| `TC-WAY-3` | קצר מהקו המקווקו | R6 | אותם לוחות: ההקפה קצרה לפחות באחוז אחד מהקו המקווקו |
+| `TC-WAY-4` | חזרה לכביש | R4 | רכב בצד שמסתכל החוצה: חוזר לאמצע ולא עובר את הקו |
+| `TC-WAY-5` | בולמים בזמן | R6 | ישר ואז עיקול חד: מהר בישר, לאט בעיקול, ובלימה לא חזקה מדי |
+| `TC-LIN-1` | כל הרכב בתוך הקווים | R4 | הדרך של המרוץ, 4 לוחות: כל הרוחב של הרכב בין הקווים |
+| `TC-LIN-2` | הרכב מסוגל לזה | R6 | אף עיקול לא חד יותר ממה שנמדד ברכב |
+| `TC-LIN-3` | מהיר ולא קצר | R6 | הדרך ארוכה מהקצרה ביותר, ובכל זאת ההקפה לוקחת פחות זמן |
+| `TC-LIN-4` | מהיר מהקו המקווקו | R6 | פחות זמן מהקפה על הפסים, והזמן הוא מה ש-`line.py` אומר |
+| `TC-LIN-5` | מהירות אפשרית | R6 | האצה, האטה ואחיזה בעיקול: לא יותר ממה שהרכב יכול |
+| `TC-LIN-6` | חזרה לדרך | R4 | רכב 2 ס"מ ליד הדרך: חוזר אליה מכל מקום |
+
+## ב.6 ההחלטות: `test_driver.py` (סימולציה)
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-DRV-1` | עומד לפני ואחרי | R7 | לפני G ואחרי עצירה: היגוי ישר, גז כבוי |
+| `TC-DRV-2` | אין תמונות, אין גז | R7 | המצלמה מתה באמצע נסיעה: אחרי 0.3 שנייה הגז כבוי ונשאר כבוי |
+| `TC-DRV-3` | לא היה כביש | R7 | G על רצפה ריקה: זוחל פחות מ-40 ס"מ ועוצר |
+| `TC-DRV-4` | הכביש נעלם | R7 | הכביש נעלם באמצע נסיעה: `NO LINE`, ועצירה תוך 6 שניות |
+| `TC-DRV-5` | מתקן לכיוון הנכון | R2 | רכב בצד שמאל שמסתכל שמאלה: היגוי ימינה, וגם להפך |
+| `TC-DRV-6` | גבולות | הפקודה | כל פקודה בכל נסיעה: מספר שלם, גז עד `0xB4`, אחורה רק במצב `BACK` |
+| `TC-DRV-7` | רק קוד בתיקייה | R1 | אין קבצים אחרים, אין טבלה של יותר מ-30 מספרים, אין מידע ארוז |
+| `TC-DRV-8` | לא פותחים קבצים | R1 | הקפת חימום ומרוץ: אף קובץ לא נפתח |
+| `TC-DRV-9` | אי אפשר לקרוא קבצים | R1 | בקבצים שמחליטים איך לנסוע אין שום קריאה שפותחת קובץ או תמונה |
+| `TC-DRV-10` | לא עוזבים את הגז | R6 | על הכביש יש תמיד קצת גז. מאטים בעדינות |
+| `TC-DRV-11` | האיחור של ההיגוי | R6 | רכב מהיר ורכב איטי: הנהג מודד את האיחור עד 0.02 שנייה |
+| `TC-DRV-12` | אין רוורס סתם | R6 | כל הנסיעות: אחורה רק אם הרכב היה מעל קו רציף בשנייה האחרונה |
+| `TC-DRV-13` | מכה מהצד | R4 | מכה מזיזה את הרכב 10 ס"מ ומסובבת 34 מעלות: הוא נמשך אחורה (`BACK`) וחוזר למרוץ תוך 6 שניות |
+| `TC-DRV-14` | לא כמעט עוצרים לפני פנייה | R6 | בכל מקום שהתוכנית מאטה, משהו מחזיק את הרכב לרגע, כמו בסרטון 200600: הוא חוזר מהר למהירות שתוכננה, ולא רק אחרי הפנייה |
+| `TC-DRV-15` | פנייה שלא נכנסת | R4 | בחימום יש פנייה חדה מדי לרכב הזה: הוא נמשך אחורה לפני שאמצע הרכב עבר את הקו, מסתובב, ולומד את כל הכביש |
+| `TC-DRV-16` | התמונות נעלמות וחוזרות | R7 | במרוץ, שנייה וחצי בלי תמונה: הרכב נעצר מהר. התמונות חוזרות: הוא מוצא את המקום שלו ונוסע לבד |
+| `TC-DRV-17` | הגז לפני האטה | R6 | התוכנית יורדת מ-35 ל-25 ס"מ לשנייה: רכב איטי מקבל יותר גז, ורכב מהיר פחות |
+
+## ב.7 הקוד והחלון: `test_code.py`, `test_window.py`
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-COD-1` | קבוע אחד, ערך אחד | הקוד | באף קובץ אין קבוע שמקבל ערך פעמיים |
+| `TC-COD-2` | פונקציה אחת, הגדרה אחת | הקוד | באף קובץ אין פונקציה שמוגדרת פעמיים |
+| `TC-COD-3` | הדוח לא מגלה תיקיות | הקוד | בדוח של בדיקה שנכשלה כתוב באיזה קובץ ובאיזו שורה, אבל לא באיזו תיקייה במחשב |
+| `TC-COD-4` | אין פרטים אישיים | הקוד | באף קובץ טקסט בפרויקט, גם לא בדוחות ישנים, אין תיקייה אישית או כתובת מייל |
+| `TC-WIN-1` | כל החלון על המסך | R7 | חלון שנפתח בחוץ, מסך אחד או שניים: אחרי `on_screen()` כולו על המסך |
+| `TC-WIN-2` | לא מזיזים סתם | R7 | חלון שכבר כולו על המסך נשאר במקום |
+| `TC-WIN-3` | זה באמת קורה | R7 | `main()` קורא ל-`on_screen()` אחרי שהחלון נפתח |
+
+בבדיקות האלה לא נפתח חלון אמיתי.
+
+## ב.8 לוחות שלמים: `test_new_boards.py` (סימולציה)
+
+הלוח נוצר בזמן הבדיקה, ומקום ההתחלה אקראי. **עובר:** הקפה שלמה אחת בפחות מ-60 שניות בלי לצאת (R2, R4, R5).
+
+| בדיקה | מספר | צורה | הקפה | מה מיוחד |
+|---|---|---|---|---|
+| `TC-NEW-1` | 4113 | מלבן | 250 ס"מ | קל |
+| `TC-NEW-2` | 4114 | שעועית | 367 ס"מ | נגד השעון |
+| `TC-NEW-3` | 4105 | S | 356 ס"מ | רכב שעונה לאט להיגוי |
+| `TC-NEW-4` | 4106 | חופשית | 246 ס"מ | נגד השעון, רכב שעונה מהר |
+| `TC-NEW-5` | 4108 | L | 375 ס"מ | עיקול חד, רדיוס 14 ס"מ, נגד השעון |
+| `TC-NEW-6` | 4112 | S | 326 ס"מ | לוח אפור, עט כחול, צל, עיקול חד |
+| `TC-NEW-7` | 4109 | משולש | 219 ס"מ | כביש כהה |
+| `TC-NEW-8` | 4117 | S | 388 ס"מ | מתחילים 6 ס"מ לפני עיקול |
+| `TC-NEW-9` | אין | 3 לוחות המעבדה | 316 עד 336 ס"מ | כמו שהסימולטור מכיר אותם |
+
+| בדיקה | מה בודקים | דרישה | קלט ומה חייב לקרות |
+|---|---|---|---|
+| `TC-NEW-10` | מרוץ אחרי החימום | R4, R5 | 3 לוחות המעבדה, 4113 ו-4114: המרוץ מתחיל לבד, ו-20 שניות בלי לצאת |
+| `TC-NEW-11` | הזיכרון עוזר | R3 | אותן נסיעות: הקפה במרוץ לוקחת פחות זמן מההקפה הראשונה |
+| `TC-NEW-12` | רכב קשה | R4 | 3 לוחות המעבדה, עם רכב כמו זה שראינו ב-26.12.2026: המהירות קופצת לבד, וגלגלים שפונים עד הסוף מאטים אותו |
+
+## ב.9 התוכנה השלמה: `test_whole_program.py`
+
+הבדיקות האלה פותחות חלון, ולכן הן רצות רק כשמבקשים. **עם Race Car 9 הן עוד לא רצו.** בדוח כתוב לידן `not run`.
+
+| בדיקה | מה בודקים | דרישה |
+|---|---|---|
+| `TC-E2E-1` | נסיעה שלמה: G, רווח, G, Q | R7 |
+| `TC-E2E-2` | הנסיעה נגמרת לבד | R5, R7 |
+| `TC-E2E-3` | המצלמה מתה באמצע נסיעה | R7 |
+| `TC-E2E-4` | ה-X של החלון | R7 |
+| `TC-E2E-5` | רק תוכנה אחת מדברת עם הרכב | R8 |
+| `TC-E2E-6` | המרוץ מתחיל לבד אחרי החימום | R5 |
+
+## ב.10 באגים שתולים:
+
+`tools/planted_bugs.py` מכניס כל פעם באג אחד לעותק של התוכנה, ומריץ את הבדיקה שצריכה למצוא אותו. קודם היא רצה בלי באג. בדיקה שאדומה כבר בלי הבאג לא מוכיחה כלום, וזה כתוב בטבלה.
+
+| מס' | הבאג | איפה | מי מצאה אותו |
+|---|---|---|---|
+| 1 | התחלה שנייה מוחקת מה שנלמד על הכביש, אבל לא את הכביש | `race_driver.py` | `TC-MEM-7` |
+| 2 | החלון יכול להיפתח חצי מחוץ למסך | `race_car.py` | `TC-WIN-1` |
+| 3 | אף אחד לא בודק איפה החלון נפתח | `race_car.py` | `TC-WIN-3` |
+| 4 | קבוע מקבל ערך פעמיים | `race_driver.py` | `TC-COD-1` |
+| 5 | פונקציה כתובה פעמיים | `race_driver.py` | `TC-COD-2` |
+| 6 | הכביש הולך אחרי הקווים הרציפים ולא אחרי הפסים | `lane.py` | `TC-MEM-9` |
+| 7 | כביש מוכר אף פעם לא מוחלף בכביש אחר | `race_driver.py` | `TC-MEM-8` |
+| 8 | על כביש אחר הרכב ממשיך בהילוך הגבוה | `race_driver.py` | `TC-MEM-8` |
+| 9 | עוצמת ההיגוי עוברת מתיקון הטיה אחד לשני | `lane.py` | `TC-TLT-2` |
+| 10 | ההטיה של המצלמה לא נמדדת | `race_driver.py` | `TC-TLT-1` |
+| 11 | חתיכות כהות של קו בדיו חלש נחשבות לפסים | `eyes.py` | `TC-EYE-7` |
+| 12 | סכום הביקורת שוכח בית אחד | `race_car.py` | `TC-LNK-2` |
+| 13 | שמאל וימין הפוכים | `race_driver.py` | `TC-DRV-5` |
+| 14 | הגז נשאר כשאין תמונות | `race_driver.py` | `TC-DRV-2` |
+| 15 | לוח שמור בתוכנה | `race_driver.py` | `TC-DRV-7` |
+| 16 | N לא מוחק את הכביש | `race_driver.py` | `TC-MEM-5` |
+| 17 | אורכים פי 10: קו רציף נחשב לפס | `eyes.py` | `TC-EYE-3` |
+| 18 | הדרך לא מתחשבת בקווים הרציפים | `way.py` | `TC-WAY-1` |
+| 19 | בולמים מאוחר מדי | `way.py` | `TC-WAY-5` |
+| 20 | הדרך הקצרה נחשבת למהירה | `line.py` | `TC-LIN-3` |
+| 21 | עוזבים את הגז כשהרכב מהיר מדי | `race_driver.py` | `TC-DRV-10` |
+| 22 | הרכב נמשך אחורה גם כשהוא על הכביש | `race_driver.py` | `TC-DRV-12`, נבדק רק על נסיעה אחת: 13 פעמים אחורה סתם. על כל 14 הנסיעות זה עוד לא רץ |
+| 23 | שום דבר לא מחזיר את הרכב לכביש | `race_driver.py` | `TC-DRV-13` אדומה גם בלי הבאג, ולכן זה לא מוכיח כלום |
+| 24 | לפני פנייה הגז נשאר חלש גם כשהרכב כבר איטי מהתוכנית (נסיעה 200600) | `race_driver.py` | `TC-DRV-14`, חדש |
+| 25 | פנייה שלא נכנסת: הרכב לא נמשך אחורה לפני הקו | `race_driver.py` | `TC-DRV-15`, חדש |
+| 26 | התמונות נעלמות במרוץ והגז נשאר | `race_driver.py` | `TC-DRV-16`, חדש |
+| 27 | לא מנסים הטיה אחרת של המצלמה (נסיעה 210445) | `race_driver.py` | `TC-TLT-5`, חדש |
+| 28 | מישהו הרים את הרכב, וההטיה שהחיפוש מצא נשארת | `race_driver.py` | `TC-TLT-6`, חדש |
+| 29 | רווח לא עושה כלום בזמן נסיעה | `race_car.py` | לא נוסה, צריך חלון (`TC-E2E-1`) |
+| 30 | ה-X של החלון לא עוצר את הנסיעה | `race_car.py` | לא נוסה, צריך חלון (`TC-E2E-4`) |
+
+הטבלה, חוץ מהבאגים שכתוב לידם "חדש", היא מההרצה עם Race Car 7: 21 מ-25 נתפסו. **את הבאגים החדשים עוד לא הרצנו עם כל השאר.**
+
+את באג 6 שתלנו קודם ב-`road.py`: הפסים לא נחשבו שם בכלל. `TC-MEM-9` לא תפסה את זה, גם לא בשלוש גרסאות נוספות שניסינו שם. עכשיו הוא שתול ב-`lane.py`, במקום שבו הוא באמת היה בגרסה קודמת. **זה חור בבדיקות:** אם `road.py` יפסיק להסתכל על הפסים, `TC-MEM-9` לא תשים לב.
+
+גם באג 22 היה קודם חלש מדי: תנאי שני בקוד הסתיר אותו, והרכב לא נמשך אחורה בכלל. עכשיו הבאג מוריד גם את התנאי הזה.
+
+## ב.11 בדיקות ידניות על הרכב האמיתי:
+
+רק הטבלאות בחלק הזה מראות תוצאות של הרכב. כל השאר הוא מחשב. בכל שורה: המרוץ הכי טוב של הגרסה, הקפות ב-60 שניות.
+
+| גרסה | הלוח הלבן הארוך | לוח לבן 1 | הלוח הוורוד | לוח G |
+|---|---|---|---|---|
+| Race Car 2, הילוך 1 | בערך 3.8 | יצא מהכביש | לא נוסה | לא נוסה |
+| Race Car 3, הילוך 3 | 7.3 | יצא מהכביש | יצא מהכביש | לא נוסה |
+| Race Car 4 | 8.4 | יצא מהכביש | יצא מהכביש | לא נוסה |
+| Race Car 5, אוטומטי | 9.4, הקפה הכי טובה 5.8 שניות, יציאה אחת | 5.0, נסע הרבה אחורה | 3.3, נסע הרבה אחורה | בערך הקפה אחת |
+| Race Car 6, אוטומטי | 9.6, הקפה הכי טובה 5.1 שניות | יצא מהכביש | 4.5 | אין תוצאה |
+| Race Car 7, אוטומטי | **11.4**, הקפה הכי טובה 4.9 שניות | לא סיים את החימום | לא סיים את החימום | לא נוסה |
+| Race Car 8, אוטומטי | **10.9**, הקפה הכי טובה 5.1 שניות | לא סיים את החימום | לא נוסה | לא נוסה |
+| Race Car 9, אוטומטי | עוד לא נסע | עוד לא נסע | עוד לא נסע | עוד לא נסע |
+
+שני לוחות חדשים מ-26.12.2026:
+
+| גרסה | לוח הגמל | הלוח הכחול הקשה |
+|---|---|---|
+| Race Car 7 | לא נוסה | 2.1 הקפות ב-34 שניות, בלי הקפה נקייה (180928) |
+| Race Car 8 | **7.4** עם רכב של חבר (195219), **6.3** עם הרכב שלנו (200600) | לא הגיע למרוץ (200821) |
+| Race Car 9 | **8.4**, הקפה הכי טובה 6.6 שניות (213432) | עוד לא נסע |
+
+המספרים בסוגריים הם מספרי נסיעה. כל הנסיעות, אחת אחת: [`README.md`](../README.md).
+
+הבדיקות הידניות. בכל שורה: הגרסה האחרונה שנסעה, ומה קרה.
+
+| מס' | מה עושים | מה חייב לקרות | תוצאה |
+|---|---|---|---|
+| M1 | הלוח הלבן הארוך, G, הקפת חימום ומרוץ של 60 שניות | לפחות הקפה שלמה בלי לצאת | Race Car 8: 10.9 הקפות, 210445 |
+| M2 | לוח לבן 1, אותו דבר | לפחות הקפה שלמה בלי לצאת | **לא עבר.** Race Car 8 יצא בחימום, 200939 |
+| M3 | הלוח הוורוד, אותו דבר | לפחות הקפה שלמה בלי לצאת | **לא עבר** עם Race Car 7, 174446. מאז לא נוסה |
+| M4 | לוח אחר, שהוא לא אחד משלושת הראשונים | לפחות הקפה שלמה בלי לצאת | לוח הגמל: Race Car 9, 8.4 הקפות, 213432. הכחול הקשה: **לא עבר** עם Race Car 8, 200821 |
+| M5 | באמצע נסיעה: רווח. בנסיעה אחרת: X של החלון | הרכב עוצר מיד | {לבדוק עם Race Car 9} |
+| M6 | עוצרים, מניחים את הרכב במקום אחר, G | מוצא את המקום וממשיך במרוץ | {לבדוק עם Race Car 9} |
+
+## ב.12 מה עוד אדום:
+
+ההרצה הראשונה עם Race Car 9, 26.12.2026, לפני שהוספנו 9 בדיקות: 71 בדיקות, 45 עברו, 20 נכשלו, 6 לא רצו (הן צריכות חלון).
+
+- 11 מה-20 היו בדיקות שלא התאימו לגרסה החדשה. שינינו אותן, וכתבנו למה בחלק ב.13.
+- 9 מה-20 הן טעויות של התוכנה בסימולציה, לא של הבדיקה. הן בטבלה כאן.
+- **הרצה מלאה אחרי השינויים עוד לא הייתה.** בהרצה חלקית כבר ירוקות: `TC-LIN-1` עד `TC-LIN-4`, `TC-LIN-6`, `TC-TLT-2` עד `TC-TLT-4`, `TC-MEM-5` ו-`TC-DRV-17`. על `TC-LIN-5`, `TC-TLT-1` ו-`TC-DRV-12` אחרי השינוי עוד אין תוצאה.
+
+| בדיקה | מה קורה | הסיבה |
+|---|---|---|
+| `TC-TLT-5`, חדשה | **קריסה בהתחלה:** המצלמה מסתכלת ישר (0.00 רדיאן) ולוחצים G מיד: `ValueError` ב-`lane.py`, והרכב נעצר. על הסרטון של נסיעה 210445: ב-1 מ-11 התחלות, ובבדיקה נוספת ב-2 מ-17 | פס רחוק שיושב על קו האופק מקבל מקום שהוא לא מספר. תיקון במקום אחד, `Lane.choose()`, נוסה בעותק: אותה התחלה בלי קריסה. הוא עוד לא בתוכנה שכאן. לפי הקוד זה יכול לקרות גם באמצע נסיעה, וגם ב-Race Car 8 יש אותן שורות |
+| `TC-MEM-1`, `TC-NEW-9`, `TC-NEW-10`, `TC-NEW-11`, `TC-DRV-6` | כולן בגלל נסיעה אחת, על הלוח הוורוד של המעבדה: הרכב יוצא מהכביש בחימום, אחרי 4.3 שניות ו-0.2 הקפה | עוד לא ידועה. עם הרכב הקשה יותר של הסימולטור אותו לוח עבר, 4 הקפות |
+| `TC-NEW-8`, `TC-MEM-2` (לוח 4117) | הרכב יוצא מיד אחרי שההקפה נסגרת, אחרי 20 שניות. על המסך `HOLD` ואז `FIND` | הוא לא מוצא את המקום שלו על הכביש החדש מספיק מהר |
+| `TC-MEM-2` (לוחות 4112 ו-4114) | הכביש שהרכב למד לא מדויק: פעם אחת טעות של 7.3 ס"מ בקטע אחד (מותר 1.8), ופעם אחת הקפה שאורכה 0.84 מהאמיתית | עוד לא ידועה |
+| `TC-DRV-13` | מכה של 10 ס"מ ו-34 מעלות: ב-2 מ-2 נסיעות אין `BACK`. אמצע הרכב מגיע 8 עד 35 ס"מ מעבר לקו הרציף | הרכב ממשיך להאמין שהוא על הכביש. את חוזק המכה בחרנו אנחנו, לא מדדנו אותו |
+| `TC-MEM-6` | מעבירים את הרכב חצי הקפה באמצע מרוץ: הוא יוצא מהכביש אחרי 0.1 הקפה | הוא לא שם לב בזמן. אם קודם עוצרים, מניחים במקום אחר ולוחצים G, זה עובד (`TC-MEM-7`) |
+
+`TC-DRV-3` הייתה אדומה עם Race Car 7: G בלי כביש בתמונה, והתוכנה קרסה. עם Race Car 9 היא ירוקה. עם Race Car 8 לא הרצנו אותה.
+
+## ב.13 מה שינינו בבדיקות אחרי שראינו תוצאה (26.12.2026):
+
+| בדיקה | מה היה קודם | מה עכשיו | למה |
+|---|---|---|---|
+| `TC-MEM-1` עד `TC-MEM-3`, `TC-MEM-9` | טיוטה ראשונה: כל המפה מונחת בבת אחת, ממוצע עד 1.5 ס"מ ומקסימום 5 ס"מ. 5 מ-14 נסיעות היו מעל הגבול: 1.52 עד 1.85 ס"מ בממוצע, ו-5.16 ס"מ במקסימום | כל קטע של 60 ס"מ לבד, עד 1.8 ס"מ | הרכב מוצא את המקום שלו לפי מה שהוא רואה סביבו. מפה שמתעקמת קצת לאורך כל ההקפה לא מפריעה לו. את הגבול החדש קבענו לפני שראינו מספרים, ושני לוחות עדיין לא עומדים בו |
+| `TC-EYE-2`, `TC-EYE-3` | בטעות הן רצו על הנייר המלוכלך של הסימולטור החדש | נייר נקי, כמו בגרסאות הקודמות | הלכלוך מצויר בכוונה. על נייר מלוכלך כל 78 הפסים נמצאו, אבל 17 מ-105 סימנים היו לכלוך |
+| `TC-TLT-2` עד `TC-TLT-4` | הן בנו רק חצי נהג, והבדיקה עצמה קרסה | נהג שנסע 2 שניות בסימולציה | זו הייתה טעות של הבדיקה, לא של התוכנה |
+
+אחרי המעבר מ-Race Car 7 ל-Race Car 9:
+
+| בדיקה | מה היה קודם | מה עכשיו | למה |
+|---|---|---|---|
+| `TC-LIN-1` עד `TC-LIN-6` | הן קראו טבלה קבועה מהתוכנה | אותה נוסחה כמו בתוכנה, עם רכב חדש | מאז Race Car 8 הרכב לומד בעצמו כמה מהירות עולה לו עיקול, והטבלה לא קיימת |
+| `TC-LIN-5` | הרכב של הבדיקה איבד בעיקול כל כך הרבה מהירות כמו בטבלה הישנה. הבדיקה הייתה אדומה: האצה של 1.14 עד 1.36 ממה שהוא יכול, מותר 1.05 | הוא מאבד 0.3 מזה | בשישה מרוצים אמיתיים מדדנו 0.1 עד 0.5 מהטבלה הישנה, וגם התוכנה מתחילה מ-0.3. הגבול 1.05 לא השתנה |
+| `TC-TLT-1` | ההטיה בבדיקה הייתה רחוקה לפחות 0.015 ממה שהתוכנה מאמינה בהתחלה | רחוקה יותר מ-0.01, שזה גם הגבול לתוצאה | התוכנה מתחילה עכשיו מ-0.05. הגבול של התוצאה לא השתנה |
+| `TC-TLT-2`, `TC-TLT-3` | הן נתנו לתוכנה את ההפרש בהטיה | הן נותנות את כל ההטיה | הפונקציה השתנתה. מה שנבדק לא השתנה |
+| `TC-MEM-5` | שני הנהגים התחילו מאמונה קצת אחרת על המצלמה | שניהם מתחילים מאותה אמונה | גם N וגם הפעלה חדשה מחזירים את המצלמה חצי מהדרך לרגיל. הבדיקה עשתה את זה פעם אחת לאחד ופעמיים לשני |
+| `TC-DRV-12` | אחורה רק אם הרכב היה מעל קו בשנייה האחרונה | בחימום מותר גם לפני פנייה שלא נכנסת. הבדיקה מחשבת מהלוח האמיתי אם היא באמת לא נכנסה | החלטה D14 ב-[`DESIGN.md`](DESIGN.md) |
 
 </div>
