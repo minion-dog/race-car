@@ -16,20 +16,27 @@ import cv2
 import numpy as np
 
 # this car: steering table (1/cm, + = left), time from command to effect; the lens and where it sits on the car
-WHEEL = np.array([-50, 0, 12, 31, 50, 67, 83, 100, 149], float)                    # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
-BEND = np.array([0.0600, 0.0545, 0.0480, 0.0137, -0.0009, -0.0227, -0.0485, -0.0744, -0.0868])        # measured on seven real drives with the speed read from the floor, the same from 10 to 60 cm/s
-STRENGTH = 1.03, 1.03                                                               # from drive to drive the car turns up to 10 % more sharply than the table, left and right; it goes on learning this while it drives
+WHEEL = np.array([-50, -10, 5, 15, 25, 32, 38, 43, 47, 53, 57, 62, 68, 75, 83, 91, 100, 112, 126, 149], float)      # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
+BEND = np.array([0.0690, 0.0688, 0.0575, 0.0410, 0.0300, 0.0200, 0.0125, 0.0015, -0.0010, -0.0012, -0.0050, -0.0235, -0.0315, -0.0410, -0.0520, -0.0655, -0.0770, -0.0850, -0.0875, -0.0910])     # so sharply it turns at 20 cm/s: fitted to how far
+                                                                                    # the walls turned in 11 real drives of 25 Dec. From 43 to 57 the wheels hardly follow: there is play around straight
+PULL = np.array([0.37, 0.40, 0.63, 0.65, 0.74, 0.80, 0.94, 0.40, 0.23, 0.20, 0.34, 1.05, 1.00, 1.05, 1.07, 1.05, 1.06, 1.22, 1.17, 1.00])       # a bump can leave the wheels crooked: then it pulls to one side (since 25 Dec 11:50 to the right,
+                                                                                    # -0.0175), and that changes the bend by so much at every place of the wheels (6 real drives)
+FAST = 95.0                                                                         # the faster, the less it turns: half as much at this speed as when it crawls
+STRENGTH = 1.0, 1.0                                                                 # today's strength of the steering, left and right: from drive to drive it is within 5 % of the table; it learns that and the pull in the first metres
+STEERS = np.array([0.85, 0.85, -0.03]), np.array([1.2, 1.2, 0.03])                  # it is never further off than this
+PULLS = -0.009                                                                      # with this pull it begins: between the car before the bump (0) and after it (-0.0175), so it is never far off in the first 40 cm
+UNSURE = np.array([0.05, 0.05, 0.010]) ** 2                                         # how much strength left, strength right and pull (1/cm) can be off before it drove
 DELAY, LAG = 0.13, 0.04
 BRAKE_S, REVERSE_S, REVERSE = 0.20, 0.45, 0.55                                      # throttle backwards: it brakes until it stands and then rolls backwards: how slowly (s), and how fast compared with forwards (measured in 41 brakings on 25 Dec)
 GAS_LATER, UP_S, DOWN_S, FREE_S = 0.02, 0.37, 0.23, 0.13                                          # the throttle works a little later than the steering; so slowly the car gets faster, slower (s)
 GAS = np.array([0x88, 0x89, 0x8D, 0x8F, 0x91, 0x93, 0x95, 0x97, 0x99, 0x9B, 0x9D, 0x9F, 0xA2, 0xA6, 0xAC, 0xB4], float)
 SPEED = np.array([0, 2.0, 9.6, 14.6, 19.7, 25.2, 29.8, 35.0, 39.1, 42.3, 45.4, 51.4, 59.1, 66.1, 73.8, 83.8])                                                       # cm/s, straight ahead: measured from the floor on seven real drives of 25 Dec; from drive to drive 10 % more or less
-KEEP_BEND = np.array([-0.0868, -0.0744, -0.0485, -0.0227, 0.0, 0.0137, 0.0480, 0.0545, 0.0600])
+KEEP_BEND = np.array([-0.0910, -0.0770, -0.0520, -0.0302, 0.0, 0.0214, 0.0460, 0.0613, 0.0690])
 KEEP_V = np.array([0.50, 0.66, 0.76, 0.87, 1.0, 0.90, 0.80, 0.74, 0.57])                                                                                             # share of the speed that is left in a bend: at full steering the car loses half of it
 LENS = [290.0, 0.50, 322.0, 180.0, 0.0370, -0.0050, 3.38]                           # zoom, bend, middle column and row, tilt up, roll (rad), height (cm). The tilt is only where the search begins: it changes when somebody
                                                                                     # touches the camera (1.4 degrees between two drives on 25 Dec), so it is measured in every drive: Survey.tilt()
 AHEAD = 3.0                                                                         # the lens is this far ahead of the rear axle (cm)
-NOISE = np.array([0.8, 0.8, 0.10, 0.0, 0.01, 0.025, 0.025, 0.002]) ** 2               # what the movement model does not know, per second
+NOISE = np.array([0.8, 0.8, 0.10, 0.0, 0.01, 0.004, 0.004, 0.0006]) ** 2              # what the movement model does not know, per second. Strength and pull stay the same in a drive
 SPEED_NOISE, FLOOR_ERR, FLOOR_GATE = 30.0, 0.32, 4.0                                  # what the commands do not say about the speed (cm/s per root second); how exactly the way is read from the floor (cm); further off than so many times this: a wrong reading
 TURN_ERR = (0.008, 0.06)                                                            # the turning read from the walls: rad a picture, and share of it
 TILTS = -0.06, 0.14                                                                 # it is never tilted further than this (rad)
@@ -92,8 +99,13 @@ def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
+def grip(v):
+    """Share of the bend that is left at speed v; 1 at 20 cm/s"""
+    return (1 + (20.0 / FAST) ** 2) / (1 + (v / FAST) ** 2)
+
+
 class Car:
-    """x, y, direction, speed, bend now, strength of left steering, of right steering, trim - and how sure all that is (Kalman filter)."""
+    """x, y, direction, speed, bend now, strength of left steering, of right steering, pull to one side - and how sure all that is (Kalman filter)."""
 
     def __init__(self, delay=DELAY, table=BEND):
         self.delay, self.table = delay, np.asarray(table, float)
@@ -104,11 +116,11 @@ class Car:
         self.t, self.power, self.rub, self.roll = None, 1.0, 1.0, 0.0                # power = how fast the car is just now compared with the table (battery, floor); rub = how much a bend costs, compared with the table
         self.way, self.gone, self.bent, self.unsure = 0.0, 0.0, 0.0, np.diag([0.09, 100.0])     # cm read from the floor and not yet believed; cm driven and rad turned in the last picture; how unsure way and speed are
         self.odd = 0                                                                 # so many readings of the floor in a row that cannot be
-        self.X = np.array([0, 0, 0, 0, 0, *STRENGTH, 0], float)
-        self.P = np.diag([1e-6, 1e-6, 1e-6, 1.0, 1e-5, 0.08 ** 2, 0.08 ** 2, 0.002 ** 2])
+        self.X = np.array([0, 0, 0, 0, 0, *STRENGTH, PULLS], float)
+        self.P = np.diag([1e-6, 1e-6, 1e-6, 1.0, 1e-5, *UNSURE])
 
     def plan(self, a, b):
-        """The bend (1/cm) and throttle that work between a and b, in pieces of about 20 ms: [(dt, bend, gas)]"""
+        """What works between a and b, in pieces of about 20 ms: [(dt, bend of the table (1/cm), throttle, how much a pull of 1 changes this bend)]"""
         k = max(1, int(math.ceil((b - a) / 0.02 - 1e-6)))
         dt, out, j = (b - a) / k, [], len(self.cmd) - 1
         i = j
@@ -118,7 +130,8 @@ class Car:
                 j -= 1
             while i > 0 and self.cmd[i][0] > t - GAS_LATER:
                 i -= 1
-            out.append((dt, float(np.interp((self.cmd[j][1] - 64) / 1.28, WHEEL, self.table)), self.cmd[i][2]))
+            wheel = (self.cmd[j][1] - 64) / 1.28
+            out.append((dt, float(np.interp(wheel, WHEEL, self.table)), self.cmd[i][2], float(np.interp(wheel, WHEEL, PULL))))
         return out[::-1]
 
     def push(self, v, bend, gas, dt):
@@ -146,7 +159,8 @@ class Car:
     def drive(self, v, t, way):
         """How far the car drove since the last picture and how fast it is now: what the commands make of the speed v, put right by the way that was read from the floor (cm, or None)"""
         went, P = 0.0, self.unsure
-        for dt, bend, gas in self.plan(self.t, t):
+        for dt, bend, gas, side in self.plan(self.t, t):
+            bend += side * self.X[7]
             new, e = self.push(v, bend, gas, dt)
             F = np.array([[1.0, 0.5 * dt * (1 + e)], [0.0, e]])
             went, v = went + 0.5 * (v + new) * dt, new
@@ -190,20 +204,21 @@ class Car:
         X[3] = gone / whole
         if turn is not None and whole > 0.1:
             k, bent = X[4], 0.0
-            for dt, bend, gas in self.plan(self.t, t):
-                k += (bend * X[5 if bend > 0 else 6] + X[7] - k) * min(dt / LAG, 1.0)
+            for dt, bend, gas, side in self.plan(self.t, t):
+                k += ((bend * X[5 if bend > 0 else 6] + side * X[7]) * grip(X[3]) - k) * min(dt / LAG, 1.0)
                 bent += k * X[3] * dt
             rest = turn - bent
-        for dt, bend, gas in self.plan(self.t, t):
+        for dt, bend, gas, side in self.plan(self.t, t):
             a = min(dt / LAG, 1.0)
             g = 5 if bend > 0 else 6
-            k = X[4] + (bend * X[g] + X[7] - X[4]) * a
+            bend, side = bend * grip(X[3]), side * grip(X[3])
+            k = X[4] + (bend * X[g] + side * X[7] - X[4]) * a
             d = X[3] * dt
             da = k * d if turn is None else turn * dt / whole if rest is None else k * d + rest * dt / whole
             m = X[2] + 0.5 * da
             c, s = math.cos(m), math.sin(m)
             F = np.eye(8)
-            F[4, 4], F[4, g], F[4, 7] = 1 - a, a * bend, a
+            F[4, 4], F[4, g], F[4, 7] = 1 - a, a * bend, a * side
             F[0, 2], F[1, 2] = -d * s, d * c
             if turn is None:
                 hk = 0.5 * d * d
@@ -224,14 +239,17 @@ class Car:
                 N[2] = (TURN_ERR[0] ** 2 + (TURN_ERR[1] * turn) ** 2) * dt / whole
             P[range(8), range(8)] += N
         X[3] = min(max(speed, -60.0), 95.0)
-        X[5:7] = np.clip(X[5:7], 0.6, 1.5)
-        X[7] = min(max(X[7], -0.012), 0.012)
+        X[5:8] = np.clip(X[5:8], *STEERS)
         self.P, self.t, self.bent = 0.5 * (P + P.T), t, float(X[2] - th)
-        if turn is not None and abs(way) > 0.25:                                     # the walls also say how much the car bends now
+        if turn is not None and self.steers(way, turn / way - X[4] if abs(way) > 0.25 else 0.0, P[4, 4]):             # the walls also say how much the car bends now
             H = np.zeros((1, 8))
             H[0, 4] = 1.0
             r = (TURN_ERR[0] + TURN_ERR[1] * abs(turn)) / abs(way) + 0.004
             self.correct(H, np.array([turn / way - X[4]]), np.array([[r * r]]))
+
+    def steers(self, way, off, sure):
+        """Does this picture say anything about the steering? Not while the car hangs, slides, is pulled back or is carried"""
+        return abs(way) > 0.25 and self.X[3] > 7.0 and self.cmd[-1][2] > 0x88 and abs(off) < 0.012 + 3.0 * math.sqrt(sure + 0.012 ** 2)
 
     def world(self, x, y):
         """points in cm ahead of the camera / left -> map"""
@@ -244,7 +262,7 @@ class Car:
         self.X += K @ r
         self.P = self.P - K @ S @ K.T
         self.P = 0.5 * (self.P + self.P.T)
-        self.X[5:7] = np.clip(self.X[5:7], 0.6, 1.5)
+        self.X[5:8] = np.clip(self.X[5:8], *STEERS)
 
 
 def spread(x, y):
@@ -301,9 +319,11 @@ class Lane:
         self.maybe, self.edge, self.half, self.now, self.wide[:], self.fore[:] = [], [[], []], [None, None], [None, None], 0.0, 0.0
         X, P = self.car.X, self.car.P
         X[3], X[4], self.car.power = X[3] * scale, X[4] / scale, self.car.power * scale
-        X[5:7] = np.clip(X[5:7] / scale, 0.6, 1.5)
         P[3, 3] += 25.0
-        P[5, 5], P[6, 6] = P[5, 5] + 0.05 ** 2, P[6, 6] + 0.05 ** 2
+        if abs(scale - 1) > 0.02:                                                    # what it learned about the steering came from wrong distances
+            X[5:7], X[7] = STRENGTH, X[7] / scale
+            P[5:8], P[:, 5:8] = 0.0, 0.0
+            P[range(5, 8), range(5, 8)] = UNSURE
         self.where()
 
     def reset(self):
