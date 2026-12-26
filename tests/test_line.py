@@ -30,6 +30,7 @@ NO_LIMIT = 1e9                      # tyres that hold at any speed
 LEFT, RIGHT = 1 / 16.2, 1 / 11.2    # the tightest bends of the real car (1/cm): measured, a radius of 16.2 cm to the left and 11.2 cm to the right
 POWER = sum(sim.POWER) / 2          # battery and floor of an average drive
 RUB = sum(car_model.ROUGH["rub"]) / 2                               # so much of what the table car_model.KEEP says a bend really costs the car: the middle of six real races
+MOST_RUB = max(car_model.ROUGH["rub"])                              # and the most in one of them
 HALF_CAR = 1.65                     # half the width of the car (cm)
 AXLE_TO_MIDDLE = 1.9                # the path is the one of the rear axle, the middle of the car is so far ahead of it (cm)
 CLOSE = 1.05                        # 5 % for the difference between a smooth path and one with a point every 2 cm
@@ -74,14 +75,18 @@ class LineTest(unittest.TestCase):
                 self.assertAlmostEqual(1.0, lap_time(path(name)) / path(name).time, delta=0.02)
 
     def test_tc_lin_5_speeds_of_this_car(self) -> None:
-        """TC-LIN-5: the planned speeds are possible: getting slower gently, getting faster not more than the car can, no bend too fast for the tyres."""
+        """TC-LIN-5: the planned speeds are possible: getting slower gently, getting faster not more than the car can, no bend too fast for the tyres.
+
+        Until 26 Dec a bend cost the car of this test as much as the table says. The races of 25 and 26 Dec show 0.1 to 0.5 of that, and since Race Car 8 the program begins with
+        0.3 and not with 1: the test then called speeds impossible that the real car drives. Now the plan must be possible for the weakest car of these races.
+        """
         for name in BOARDS:
             with self.subTest(name):
                 v = path(name).v
                 step, bend = steps_and_bends(path(name))
                 change = (np.roll(v, -1) ** 2 - v ** 2) / (2 * step)                        # from every point to the next one (cm/s2)
                 self.assertLess(-change.min(), CLOSE * line.GENTLY)
-                self.assertLess((change / speeding_up(v, bend)).max(), CLOSE)
+                self.assertLess((change / speeding_up(v, bend, MOST_RUB)).max(), CLOSE)
                 self.assertLess((v ** 2 * np.abs(bend)).max(), CLOSE * GRIP)
                 self.assertLessEqual(v.max(), TOP)
 
@@ -148,13 +153,9 @@ def steps_and_bends(way: line.Line | np.ndarray) -> tuple[np.ndarray, np.ndarray
     return np.abs(step), np.angle(step / before) / (0.5 * (np.abs(step) + np.abs(before)))
 
 
-def speeding_up(v: np.ndarray, bend: np.ndarray) -> np.ndarray:
-    """Returns how quickly the real car gets faster at full throttle when it drives v cm/s in these bends (cm/s2), as it was measured: a bend makes it weaker.
-
-    Until 26 Dec a bend cost here as much as the table says. The races of 25 and 26 Dec show 0.1 to 0.5 of that, and since Race Car 8 the program begins with 0.3 and not with 1:
-    TC-LIN-5 then called speeds impossible that the real car drives.
-    """
-    return (np.array([POWER * car_model.top_speed(helpers.MOST_GAS, q, RUB) for q in bend]) - v) / car_model.UP
+def speeding_up(v: np.ndarray, bend: np.ndarray, rub: float = RUB) -> np.ndarray:
+    """Returns how quickly the real car gets faster at full throttle when it drives v cm/s in these bends (cm/s2), as it was measured: a bend makes it weaker. rub: how much, see RUB."""
+    return (np.array([POWER * car_model.top_speed(helpers.MOST_GAS, q, rub) for q in bend]) - v) / car_model.UP
 
 
 def lap_time(way: line.Line | np.ndarray) -> float:
