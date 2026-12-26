@@ -4,3 +4,4 @@
 *.png binary
 *.mp4 binary
 *.zip binary
+*.npz binary

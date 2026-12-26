@@ -1,16 +1,21 @@
 # Secrets: keys and names of the team never go into git
 *.local.*
 .env
+*.pem
+*.key
 
-# Recordings of drives: big, and they show a board (rule R1: no board data in the project)
+# Recordings of drives: big, and they show a board (rule R1: no board data in the program)
 Drives/
 *.mp4
 *.npz
+# These three are only for the simulator, the program never reads them (docs/DESIGN.md, part 10)
+!sim/maps/*.npz
 
 # Python
 __pycache__/
 *.pyc
 .venv/
+venv/
 
 # System and editors
 .DS_Store
