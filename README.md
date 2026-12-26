@@ -138,8 +138,8 @@ python race_car.py <video file> 127.0.0.1
 
 | מה | איך | תוצאה |
 |---|---|---|
-| 80 בדיקות אוטומטיות | `Run Tests.bat`, בסימולציה | הרצה ראשונה עם Race Car 9, 71 בדיקות: 45 עברו, 20 נכשלו, 6 לא רצו. 9 מה-20 הן טעויות של התוכנה: [`docs/TESTING.md`](docs/TESTING.md), חלק ב.12 |
-| 13 בדיקות של הדף לטלפון | `phone/test_phone.py` | [`docs/PHONE.md`](docs/PHONE.md), חלק 5 |
+| 80 בדיקות אוטומטיות | `Run Tests.bat`, בסימולציה | Race Car 9: 62 עברו, 12 נכשלו, 6 לא רצו (הן פותחות חלון). [הדוח](docs/test-reports/2026-12-26_230109.md). מה אדום: [`docs/TESTING.md`](docs/TESTING.md), חלק ב.12 |
+| 13 בדיקות של הדף לטלפון | `phone/test_phone.py` | 12 עברו, אחת לא רצה. [`docs/PHONE.md`](docs/PHONE.md), חלק 5 |
 | 30 באגים שתולים | `tools/planted_bugs.py` | עם Race Car 7: 21 מ-25 נתפסו. 5 הבאגים החדשים: [`docs/TESTING.md`](docs/TESTING.md), חלק ב.10 |
 | הרכב האמיתי | 6 בדיקות ידניות, M1 עד M6 | M1 הגיע למרוץ מלא. M2 הגיע למרוץ מלא. M4 הגיע למרוץ מלא על לוח הגמל, ולא עבר על הכחול הקשה. M3 לא עבר. M5 ו-M6 עוד לא נבדקו עם Race Car 9. [`docs/TESTING.md`](docs/TESTING.md), חלק ב.11 |
 
