@@ -14,7 +14,7 @@ import numpy as np
 
 BODY, MIDDLE = 1.65, 1.9                                      # half the width of the car, from its rear axle to its middle (cm)
 STRONG, UP, GENTLY = 76.0, 0.37, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
-SPARE, NEAR = 1.2, 2.3                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
+SPARE, NEAR = 1.7, 2.8                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
 KNOT = 7.0                                                    # the path has a handle every so many cm of road
 SHARE = 0.9                                                   # so much of the tightest bend is planned, the rest is for corrections
 # prices in seconds, for every cm of road
@@ -221,8 +221,10 @@ class Line:
         i, f = int(q) % self.m, q - int(q)
         return q, side, turn_back(th - self.H[i] - f * turn_back(self.H[(i + 1) % self.m] - self.H[i]))
 
-    def steer(self, i, x, y, th, now=None):
+    def steer(self, i, x, y, th, now=None, aside=0.0):
+        """The bend for now. aside: so many cm more to the left it is taken to be, because it came out so far there in the laps before"""
         q, side, a = self.off(i, x, y, th)
+        side += aside
         i = int(round(q)) % self.m
         plan, c = self.plan[i], AHEAD // BLOCK
         g = -self.Q[i] @ np.array([max(-4.0, min(4.0, side)), max(-0.6, min(0.6, a))])

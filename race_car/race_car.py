@@ -1,4 +1,4 @@
-"""Race Car 6: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
+"""Race Car 7: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
 G = go, SPACE = stop, A = automatic speed (one gear faster after every clean lap), 1-6 = fixed speed, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
@@ -26,13 +26,14 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
+from core import serve  # noqa: E402
 from race_driver import GEARS, RaceDriver  # noqa: E402
 
 SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1"     # arguments: only for testing
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 6", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 7", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 HERE = Path(__file__).resolve().parent
 GREEN, RED, WHITE, YELLOW, BLUE = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255), (255, 190, 40)
@@ -227,7 +228,14 @@ def thin(P):
     return None if P is None or len(P) < 2 else np.asarray(P, np.float32)[::len(P) // 200 + 1, :2]
 
 
-def drive(orders, out, ring_name, source, is_file, car):
+def think(pipe):
+    """A third process: it works out the road while the car drives on."""
+    first_in_line(False)
+    cv2.setNumThreads(1)
+    serve(pipe)
+
+
+def drive(orders, out, ring_name, source, is_file, car, core):
     """The driving process. The window lives in another process and can never hold it up. Two threads: this one looks at the pictures,
     "hands" listens to the window and keeps the commands going when a picture takes long."""
     first_in_line()
@@ -236,7 +244,7 @@ def drive(orders, out, ring_name, source, is_file, car):
     ring = shared_memory.SharedMemory(name=ring_name)
     shots = np.ndarray((RING, 360, 640, 3), np.uint8, ring.buf)
     camera, sock = Camera(source, is_file), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    brain, lock, todo, log = RaceDriver(auto=True), threading.Lock(), queue.SimpleQueue(), deque()
+    brain, lock, todo, log = RaceDriver(auto=True, core=core), threading.Lock(), queue.SimpleQueue(), deque()
     go, driving, last, t_look, n_look, t_send, errors, cmd, error = False, False, 0, 0.0, 0, 0.0, 0, (0x80, 0x80, "STOP"), None
 
     def send(steer, gas):
@@ -340,7 +348,7 @@ def drive(orders, out, ring_name, source, is_file, car):
         t_look, n_look, took = t, last, time.perf_counter() - t
         steer_now()
         m = brain.seen_map() or {}
-        road = thin(m.get("mid")), m.get("line"), m.get("car"), bool(m.get("closed")), [q for q in map(thin, m.get("edges") or ()) if q is not None]
+        road = thin(m.get("mid")), m.get("line"), m.get("car"), bool(m.get("closed")), [q for q in map(thin, m.get("edges") or ()) if q is not None], m.get("dots"), m.get("pieces")
         return driving, ([q[:2] for q in brain.marks], outlines(brain.walls)), float(brain.laps), facts(), road, took * 1e3
 
     keep = when_black_window_closes(halts)  # noqa: F841
@@ -426,10 +434,11 @@ def write(out, y, size, thick, *parts):
 
 
 def draw_road(out, road):
-    """What the car has learned so far: the middle of the road yellow, its edges blue, the car a dot with a nose. The planned path is green where it is fast, orange where it is slow. Always scaled to fit."""
+    """What the car has learned so far: the middle of the road yellow (in the first lap every dash), its edges blue, the car a dot with a nose. The planned path is green where it is fast, orange where it is slow. Always scaled to fit."""
     out[:] = 35
-    mid, line, car, closed, edges = road or (None, None, None, False, [])
-    P = [q for q in (mid, None if line is None else line[:, :2], None if car is None else np.array([car[:2]], np.float32), *edges) if q is not None]
+    mid, line, car, closed, edges, dashes, pieces = road or (None, None, None, False, [], None, None)
+    flat = None if pieces is None else pieces.reshape(-1, 2)
+    P = [q for q in (mid, None if line is None else line[:, :2], None if car is None else np.array([car[:2]], np.float32), dashes, flat, *edges) if q is not None and len(q)]
     if not P or not all(np.isfinite(q).all() for q in P):
         return
     P, h, w = np.concatenate(P), out.shape[0], out.shape[1]
@@ -439,6 +448,10 @@ def draw_road(out, road):
     dots = lambda Q: np.stack([x0 + k * Q[:, 0], y0 - k * Q[:, 1]], 1).round().astype(np.int32)
     for Q in edges:
         cv2.polylines(out, [dots(Q)], closed, BLUE, 2, cv2.LINE_AA)
+    if flat is not None and len(flat):
+        cv2.polylines(out, list(dots(flat).reshape(-1, 2, 2)), False, BLUE, 2, cv2.LINE_AA)
+    for q in dots(dashes).tolist() if dashes is not None and len(dashes) else ():
+        cv2.circle(out, q, 3, YELLOW, -1, cv2.LINE_AA)
     if mid is not None:
         cv2.polylines(out, [dots(mid)], closed, YELLOW, 1 if line is not None else 2, cv2.LINE_AA)
     if line is not None:
@@ -467,6 +480,14 @@ def draw(img, head, color, second, third="", marks=(), road=None):
     return out
 
 
+def on_screen():
+    """The window opens where it was closed the last time. When a part of it would be outside the screen, it goes back to the top left corner"""
+    x, y, w, h = cv2.getWindowImageRect(TITLE)
+    left, top, wide, high = (ctypes.windll.user32.GetSystemMetrics(k) for k in (76, 77, 78, 79))      # all screens together
+    if x < left or y < top or x + w > left + wide or y + h > top + high:
+        cv2.moveWindow(TITLE, 0, 0)
+
+
 def last_commands(notes):
     """What the driving part still sends until it has stopped."""
     out, t = [], time.perf_counter()
@@ -489,7 +510,9 @@ def main():
     shots = np.ndarray((RING, 360, 640, 3), np.uint8, ring.buf)
     orders, ears = mp.Pipe()
     notes = mp.Queue()
-    worker = mp.Process(target=drive, args=(ears, notes, ring.name, SOURCE, IS_FILE, CAR), daemon=True)
+    ask, work = mp.Pipe()
+    mp.Process(target=think, args=(work,), daemon=True).start()
+    worker = mp.Process(target=drive, args=(ears, notes, ring.name, SOURCE, IS_FILE, CAR, ask), daemon=True)
     worker.start()
     seen = Seen()
     doctor = Doctor(seen)
@@ -498,6 +521,7 @@ def main():
     rec, start, race, note, lap_t, laps, laps0, problem, closing, done, gear, t_dashes, known = None, None, None, "", [], 0.0, 0.0, None, None, False, 0, -9.0, False      # gear 0 = automatic
     clock = lambda now: RACE_S - (now - race) if race else WARM_S - (now - start)                                         # seconds left of the race, or of the warm-up
     cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
+    on_screen()
     while True:
         key = cv2.waitKey(1) & 0xFF
         now = time.perf_counter()
@@ -557,7 +581,7 @@ def main():
                 if start is None:
                     ok = t - t_dashes < 0.3
                     known = bool(info.get("known"))
-                    hint = "It knows this road from its own drive. The car may stand anywhere. Another board: press N first." if known else "The car may stand anywhere on the road. First a warm-up lap, then the race of 60 s starts by itself."
+                    hint = "It knows this road from its own drive. The car may stand anywhere. Another board: it notices that by itself (or press N)." if known else "The car may stand anywhere on the road. First a warm-up lap, then the race of 60 s starts by itself."
                     shown = draw(img, ("READY: press G   (it knows this road)" if known else "READY: press G   (warm-up lap first)") if ok else "Put the car on the road, dashes in front of it", GREEN if ok else RED, (speed, (KEYS, WHITE)),
                                  "ERROR " + problem if problem else (note + "    " if note else "") + hint, marks, road)
                 if start is None or not racing:

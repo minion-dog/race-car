@@ -29,6 +29,7 @@ N, N_HOP, N_ALL = 700, 250, 3600                                                
 HOP, HOP_VIEW = 0.002, 22.0                                                         # chance of a hop in one picture; the dashes up to so many cm ahead stay where they are in the picture
 TWIST, TWIST_S = 0.06, 0.4                                                          # furniture near the board makes the walls turn more or less than the car, for a while: share of the turning, for so long
 TURN_ERR = 0.010, 0.04                                                              # what else is not known about the turning in one picture: rad, share of it
+ODD, ODD_ERR = 0.08, 0.05                                                            # now and then one picture of the walls is quite wrong (up to 15 degrees): so far from what the steering makes of it (rad), every third guess does not believe it, and what these are unsure of
 SLIDE, BLIND, ASIDE = 0.9, 3.5, 0.6                                                  # what is not known about the way: along the road when the floor was read, when it was not, to the side (cm per root second)
 UNSURE, WIDER = 0.7, 4.0                                                            # ... and so much of what moved.py says about its own error; every 12th guess doubts so much more than the others
 BETA = 0.35                                                                         # which group is right: pictures one after the other make the same mistakes, so each one counts only so much
@@ -181,9 +182,10 @@ class Place:
         self.car = ln.Car() if car is None else car                                  # its commands, delay and strength, and how the speed follows from them; lane.car may be shared
         self.cmd = self.car.cmd = self.car.cmd if cmd is None else cmd
         self.X = np.array([0, 0, 0, 0, 0, 1, 1, 0], float)
-        self.C = np.diag([1e-5, 0.08 ** 2, 0.08 ** 2, 0.002 ** 2])                   # bend now, strengths, trim: the same for all guesses, one small Kalman filter
+        self.C = np.diag([1e-5, 0.03 ** 2, 0.03 ** 2, 0.003 ** 2])                   # bend now, strengths, pull: the same for all guesses, one small Kalman filter
         self.at, self.off, self.sure, self.lost, self.quality, self.share, self.wide, self.way = 0.0, 0.0, 0.0, start is None, 0.7, 0.0, 9.0, 0.0
         self.bad, self.good, self.new, self.added, self.front, self.back, self.gone = 0.0, 0.0, [], 0, 0.0, 0.0, 0.0
+        self.test, self.t_found = np.zeros(7), None                                  # since the place was found: cm driven, dashes that fit, dashes that do not, points of solid lines that fit, that do not, dashes of the known road that are seen, that are missing (each counted per cm driven)
         r = self.r
         if start is None:
             self.z, self.th = self._anywhere(N_ALL, like)
@@ -215,13 +217,14 @@ class Place:
         dt, X, r, k, bent = t - self.t, self.X, self.r, len(self.z), 0.0
         self.car.t = self.t
         gone, X[3] = self.car.drive(X[3], t, way)
-        for d, bend, gas in self.car.plan(self.t, t):
+        for d, bend, gas, side in self.car.plan(self.t, t):
             a = min(d / ln.LAG, 1.0)
             g = 1 if bend > 0 else 2
+            bend, side = bend * ln.grip(X[3]), side * ln.grip(X[3])
             F = np.eye(4)
-            F[0, 0], F[0, g], F[0, 3] = 1 - a, a * bend, a
-            X[4] += (bend * X[4 + g] + X[7] - X[4]) * a
-            self.C = F @ self.C @ F.T + np.diag([0.01, 0.025, 0.025, 0.002]) ** 2 * d
+            F[0, 0], F[0, g], F[0, 3] = 1 - a, a * bend, a * side
+            X[4] += (bend * X[4 + g] + side * X[7] - X[4]) * a
+            self.C = F @ self.C @ F.T + np.diag(ln.NOISE[4:]) * d
             bent += X[4] * gone * d / dt
         q = math.sqrt(min(dt, 0.5))
         still = 0.15 if abs(X[3]) < 2.0 and abs(gone) < 0.15 else 1.0
@@ -229,6 +232,8 @@ class Place:
             da = bent + r.normal(0, 0.12 * q * still + 0.12 * abs(bent), k)
         else:
             da = turn * (1 + self.twist) + r.normal(0, TURN_ERR[0] + TURN_ERR[1] * abs(turn), k) * (0.3 + 0.7 * still)
+            if abs(turn - bent) > ODD:
+                da[::3] = bent + r.normal(0, ODD_ERR, len(da[::3]))
         slide = r.normal(0, BLIND * q * still if way is None else math.hypot(SLIDE * q * still, UNSURE * getattr(way, "err", 0.0)), k)
         slide[::12] *= WIDER
         far = gone + slide + 1j * r.normal(0, ASIDE * q * still, k)
@@ -238,12 +243,12 @@ class Place:
         self.twist = self.twist * e + r.normal(0, TWIST * math.sqrt(1 - e * e), k)
         self.t = self.car.t = t
         self.gone = way0 = gone
-        if turn is not None and abs(way0) > 0.25:                                         # what the walls say about the bend now: strengths of the steering and trim
+        if turn is not None and self.car.steers(way0, turn / way0 - X[4] if abs(way0) > 0.25 else 0.0, self.C[0, 0]):       # what the walls say about the bend now: strengths of the steering and pull
             s = (ln.TURN_ERR[0] + ln.TURN_ERR[1] * abs(turn)) / abs(way0) + 0.004
             H = self.C[0] / (self.C[0, 0] + s * s)
             X[4:8] += H * (turn / way0 - X[4])
             self.C = self.C - np.outer(H, self.C[0])
-            X[5:7], X[7] = np.clip(X[5:7], 0.6, 1.5), min(max(X[7], -0.012), 0.012)
+            X[5:8] = np.clip(X[5:8], *ln.STEERS)
 
     def points(self, dashes, lines):
         """what is seen: cm ahead of the camera, cm left, class of distance, kind, weight"""
@@ -372,6 +377,7 @@ class Place:
         self.near = bool(near.sum() >= 4)
         if self.near:
             f = self.score(np.array([z]), np.array([th]), Q)[0][near] > -1.36
+            self._test(f, Q, near, z, th)
             real, out = self.cells[0][near] < HOLE, int((self.cells[0][near] == OUTSIDE).sum())
             f = float((f & real).sum() / max(real.sum() + 0.1 * out, 0.5))               # what lies where the road has never been fits nothing: a place far outside must not look good
             f = min(f, 0.3) if abs(self.off) > GONE else f
@@ -381,9 +387,26 @@ class Place:
             self.good = self.good + dt if share > 0.9 and self.quality > 0.6 else 0.0
             self.found = self.good > 0.2
             self.lost = not self.found
+            if self.found:
+                self.t_found = self.t
         else:
             self.bad = min(self.bad + dt, 0.6) if self.quality < 0.42 else max(self.bad - 2 * dt, 0.0)
             self.lost = self.bad > 0.3 if not self.lost else self.bad > 0.05
+
+    def _test(self, f, Q, near, z, th):
+        """The place was found, but is it this road at all? What lies near the car in this picture, for and against it. A standing car sees nothing new"""
+        if self.t_found is not None:
+            c, cm, kind = self.cells[0][near], min(abs(self.gone), 3.0), Q[near, 3]
+            q, P = (self.ring.q - z) * np.exp(-1j * th) - ln.AHEAD, Q[Q[:, 3] != 1]
+            q = q[(q.real > 7.5) & (q.real < 17.0) & (np.abs(q.imag) < 0.5 * q.real)]      # these dashes of the known road must be in the picture
+            seen = (np.abs(q[:, None] - P[:, 0] - 1j * P[:, 1]).min(1) < 1.5).sum() if len(q) and len(P) else 0
+            dash, line = (kind == 0) & (c != HOLE) & (c != ONLINE), (kind == 1) & (c != OUTSIDE)
+            self.test += cm, cm * (f & dash).sum(), cm * (~f & dash).sum(), cm * (f & line).sum(), cm * (~f & line).sum(), cm * seen, cm * (len(q) - seen)
+
+    def bend(self, back, ahead):
+        """How much does the direction of the road change between so many cm behind the car and so many ahead (rad)?"""
+        i = np.arange(int((self.at - back) / self.ring.step), int((self.at + ahead) / self.ring.step) + 1, 2) % self.ring.m
+        return float(np.ptp(np.unwrap(np.angle(self.ring.head[i]))))
 
     def _next(self, w):
         """Copy the good guesses, drop the bad ones; some copies hop to the neighbour dashes with a small weight"""

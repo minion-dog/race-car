@@ -12,6 +12,7 @@ what the car saw before and after it. In a tight bend no dash is in the picture;
 import copy
 import math
 
+import cv2
 import numpy as np
 
 from lane import AHEAD, LENS, floor, picture, wrap
@@ -26,6 +27,27 @@ LINE, LINE_SEE, ACROSS = 2.5, 17.0, 1.8                                         
 LINE_KEEP, LINE_W = 25.0, 0.3                                                       # a piece that was not seen for so many cm of way is not looked for any more, until the lap closes; the points of one picture err together: each counts only so much
 
 
+AGAIN, BEFORE, GRID = 65.0, 100.0, 0.4                                               # has it come round? What was seen first in the last so many cm is laid on what was seen last so many cm ago; cm per cell of the quick look
+EDGE = 0.35                                                                         # a piece of an edge counts so much, a dash 1: there are many of them, and on a straight they do not say where along the road it is
+ENOUGH, SHARE, CLEAR = 8.0, 0.62, 2.6                                               # so much must fit, so much of everything seen lately, and so much more than at any other place
+
+def fits(d, much):
+    return np.exp(-0.5 * (d / much) ** 2)
+
+
+def far(P, box, size, ends=None):
+    """A map of the old things: how far is it from every cell to the nearest one (cm)"""
+    m = np.full((size, size), 255, np.uint8)
+    q = lambda z: np.stack([(z.real - box[0]) / GRID, (z.imag - box[1]) / GRID], 1).round().astype(np.int32)
+    if ends is None:
+        p = q(P)
+        p = p[((p >= 0) & (p < size)).all(1)]
+        m[p[:, 1], p[:, 0]] = 0
+    else:
+        cv2.polylines(m, np.stack([q(P), q(ends)], 1).reshape(-1, 2, 1, 2), False, 0)
+    return np.minimum(cv2.distanceTransform(m, cv2.DIST_L2, 3) * GRID, 9.0)
+
+
 def spread(r):
     """How exactly a dash is seen at this distance (cm)"""
     return 0.30 + 0.010 * r + 0.0011 * r * r
@@ -33,6 +55,7 @@ def spread(r):
 
 class Survey:
     free = SCALE_ERR, TILT
+    report = None                                                                   # how well the last look for the start of the lap fitted, for the log
 
     def __init__(self, gap=5.5):
         self.t, self.way, self.turn, self.how, self.pose, self.obs, self.lines = [], [], [], [], [], [], []
@@ -167,6 +190,13 @@ class Survey:
     def along(self, w):
         return np.sqrt(self.D2[w] / np.abs(self.D2[w]))
 
+    def drawn(self):
+        """The pieces of the edges as short lines on the board, for the window: (number, 2 ends, x y)"""
+        w = np.nonzero(self.ZW > 25)[0]
+        d = 0.5 * LINE * self.along(w)
+        q = np.stack([self.Z[w] - d, self.Z[w] + d], 1)
+        return np.stack([q.real, q.imag], 2).astype(np.float32)
+
     def doubt(self, Q):
         """How exactly a point on a line is known across the line (cm)"""
         if not len(Q):
@@ -211,10 +241,92 @@ class Survey:
             self.ink.append((k, i, near[-1]))
 
     # ---- has the car come round?
+    def far_enough(self):
+        return abs(self.bent) >= 5.2 and self.gone >= 120
+
+    def light(self):
+        """Only what round() needs, for the other process"""
+        V = Survey(self.gap)
+        V.way, V.pose, V.gone, V.bent = np.array(self.way), np.array(self.pose), self.gone, self.bent
+        V.L, V.N, V.last, V.near, V.Z, V.D2, V.ZW, V.zlast, V.zway = self.L, self.N, self.last, self.near, self.Z, self.D2, self.ZW, self.zlast, self.zway
+        return V
+
     def round(self):
-        """The dashes seen lately are laid on those from one lap ago. Gives [(dash now, dash then)], or None"""
-        if abs(self.bent) < 5.2 or self.gone < 120:
+        """Has the car come round? Gives [(dash now, dash one lap ago)], or None"""
+        return (self.by_edges() or self.by_dashes()) if self.far_enough() else None
+
+    def beside(self, P, t, old):
+        """Points of new edges P with their direction t: how far across from the old edges do they lie (cm, nan = none there), and the normal there"""
+        if not len(P) or not len(old):
+            return np.full(len(P), np.nan), np.zeros(len(P), complex)
+        o = self.along(old)
+        d = (P[:, None] - self.Z[old]) * np.conj(o)
+        q = np.where((np.abs(d.real) < 0.75 * LINE) & (np.abs((t[:, None] * np.conj(o)).real) > 0.87), np.abs(d.imag), 99.0)
+        u, i = np.arange(len(P)), q.argmin(1)
+        return np.where(q[u, i] < 2.0, d.imag[u, i], np.nan), 1j * o[i]
+
+    def by_edges(self):
+        """What was seen lately, dashes and edges, is laid on what was seen one lap ago, as it lies on the board. Gives [(dash now, dash then)], or None"""
+        L, Q = self.L[:, 0] + 1j * self.L[:, 1], np.array(self.pose)
+        s = np.cumsum(np.abs(self.way))
+        k = self.near[:, 1].astype(int)
+        good = (self.N >= 4) & (self.near[:, 0] < 14)
+        new, old = np.nonzero(good & (s[k] > s[-1] - AGAIN))[0], np.nonzero(good & (s[k] < s[-1] - BEFORE))[0]
+        strong = self.ZW > 25
+        zn, zo = np.nonzero(strong & (self.zway > self.gone - AGAIN))[0], np.nonzero(strong & (self.zlast < self.gone - BEFORE))[0]
+        if len(new) < 4 or len(old) < 8:
             return None
+        A, B, E, e = L[new], L[old], self.Z[zn], self.along(zn)
+        c = int(np.abs(A - A.mean()).argmin())
+        J = np.nonzero(np.abs(B - A[c]) < 6 + 0.09 * s[-1])[0]
+        th = Q[k[new[c]], 2] - Q[k[old[J]], 2]                                           # the car's own direction beside both dashes
+        J = J[(np.abs(wrap(th)) < 0.6) & (np.abs(th - math.copysign(2 * math.pi, self.bent)) < 0.9)]
+        if not len(J):
+            return None
+        # a quick look at all of them, turned a little to both sides: with maps of the distance to the old dashes and the old edges
+        P = np.r_[A, E - 0.4 * LINE * e, E + 0.4 * LINE * e] - A[c]
+        r = float(np.abs(P).max()) + 2
+        box, size = (B[J].real.min() - r, B[J].imag.min() - r), max(np.ptp(B[J].real), np.ptp(B[J].imag)) + 2 * r
+        size = int(size / GRID) + 2
+        o = self.along(zo)
+        maps = far(B, box, size), far(self.Z[zo] - 0.5 * LINE * o, box, size, self.Z[zo] + 0.5 * LINE * o)
+        f = np.arange(-0.24, 0.25, 0.04)
+        z = B[J][:, None, None] + np.exp(1j * f)[None, :, None] * P
+        i, j = ((z.imag - box[1]) / GRID).round().astype(int), ((z.real - box[0]) / GRID).round().astype(int)
+        n = len(A)
+        g = fits(maps[0][i[..., :n], j[..., :n]], 0.9).sum(2) + 0.5 * EDGE * fits(maps[1][i[..., n:], j[..., n:]], 0.9).sum(2)
+        out = []
+        for a in np.argsort(-g.max(1))[:7].tolist():                                     # the best ones exactly: the dashes on the dashes, the edges on the edges
+            turn, z1, u = np.exp(1j * f[g[a].argmax()]), B[J[a]], ()
+            for step in range(6):
+                z = z1 + turn * (A - A[c])
+                D = np.abs(z[:, None] - B)
+                i, b = D.argmin(1), D.argmin(0)
+                u = np.nonzero((b[i] == np.arange(n)) & (D[np.arange(n), i] < 0.4 * self.gap))[0]
+                p = z1 + turn * (E - A[c])
+                q, m = self.beside(p, turn * e, zo)
+                if len(u) < 3 or step == 5:
+                    break
+                d, y, ok = B[i[u]] - z[u], z[u] - z1, np.isfinite(q)
+                w = np.sqrt(EDGE * (0.1 + fits(q[ok], 0.7)))
+                X = np.concatenate([np.stack([np.ones(len(u)), np.zeros(len(u)), -y.imag], 1), np.stack([np.zeros(len(u)), np.ones(len(u)), y.real], 1),
+                                    np.stack([m[ok].real, m[ok].imag, (1j * (p[ok] - z1) * np.conj(m[ok])).real], 1) * w[:, None]])
+                v = np.linalg.solve(X.T @ X + np.diag([1e-3, 1e-3, 0.02]), X.T @ np.r_[d.real, d.imag, -q[ok] * w])
+                z1, turn = z1 + v[0] + 1j * v[1], turn * np.exp(1j * v[2])
+            if len(u) >= 3:
+                d = np.abs(z[u] - B[i[u]])
+                out.append((float(fits(d, 0.7).sum() + EDGE * np.nansum(fits(q, 0.7))), float(fits(d, 0.7).sum()), len(u), float(np.sqrt((d ** 2).mean())), [(int(new[a_]), int(old[b_])) for a_, b_ in zip(u, i[u])], z1, float(np.angle(turn))))
+        if not out:
+            return None
+        out.sort(key=lambda q: -q[0])
+        best = out[0]
+        other = max((q[0] for q in out[1:] if abs(q[5] - best[5]) > 0.5 * self.gap), default=0.0)
+        full = n + EDGE * len(zn)
+        self.report = best[0], best[2], n, best[3], other, best[1], full, best[6], abs(best[5] - A[c])
+        return best[4] if best[0] > ENOUGH and best[0] > SHARE * full and best[0] > other + CLEAR else None
+
+    def by_dashes(self):
+        """The same with the dashes alone: enough where the road was drawn too badly for its edges to fit"""
         L, Q = self.L[:, 0] + 1j * self.L[:, 1], np.array(self.pose)
         s = np.cumsum(np.abs(self.way))
         k = self.near[:, 1].astype(int)
@@ -365,6 +477,8 @@ class Survey:
     def merge(self, who, L):
         """Dashes from both laps that lie nearer to each other than any two real ones"""
         i = np.nonzero((who == np.arange(len(who))) & (self.N >= 3) & (self.near[:, 1] >= 0))[0]
+        if not len(i):
+            return who
         s = np.zeros(len(who))
         s[i] = np.cumsum(np.abs(self.way))[self.near[i, 1].astype(int)]
         z = L[i, 0] + 1j * L[i, 1]
