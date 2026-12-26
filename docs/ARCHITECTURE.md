@@ -1,0 +1,253 @@
+# ARCHITECTURE: the parts and how they work together
+
+<div dir="rtl">
+
+כאן כתוב **ממה** התוכנה בנויה ומי מדבר עם מי. למה בחרנו ככה: [`DESIGN.md`](DESIGN.md), חלק 8. מה היא חייבת לעשות: [`SRS.md`](SRS.md).
+
+## 1. שלושה תהליכים:
+
+התוכנה היא שלושה תהליכים של Windows. אם אחד עסוק, האחרים ממשיכים לעבוד.
+
+| תהליך | הפונקציה ב-`race_car.py` | התפקיד |
+|---|---|---|
+| **חלון** | `main()` | מקשים, ציור, שעון המרוץ, הקלטה |
+| **נהיגה** | `drive()` | תמונות מהרכב, החלטות, פקודות לרכב |
+| **חישוב** | `think()` | שלושה חישובים ארוכים: איך המצלמה מוטה, האם הרכב השלים הקפה, ואיך נראה כל הכביש |
+
+בתהליך הנהיגה יש שלושה חוטים (threads):
+
+- **`Camera`** מקבל את הסרטון מהרכב ושומר רק את התמונה הכי חדשה.
+- **החוט הראשי** מסתכל על כל תמונה חדשה, ושולח פקודה מיד אחריה.
+- **`hands`** מקשיב לחלון. הוא שולח עוד פקודה כשתמונה לוקחת הרבה זמן, ועוצר את הרכב מיד כשמבקשים. אם החלון מת, הוא עוצר את הרכב בעצמו.
+
+</div>
+
+```mermaid
+flowchart LR
+    subgraph car["Car"]
+        cam["Camera"]
+        motor["Motor and steering"]
+    end
+    subgraph p2["Process 2: driving"]
+        camera["Thread Camera, keeps the newest picture"]
+        look["Main thread, looks at every picture"]
+        hands["Thread hands, orders and extra commands"]
+        brain["RaceDriver, race_driver.py"]
+    end
+    subgraph p1["Process 1: window"]
+        main["main(), keys, drawing, recording"]
+        doctor["Thread Doctor, why is there no picture"]
+    end
+    subgraph p3["Process 3: calculation"]
+        serve["serve(), core.py"]
+    end
+    cam -->|"video, RTSP"| camera
+    camera -->|"newest picture"| look
+    look -->|"see(), act()"| brain
+    hands -->|"act()"| brain
+    look -->|"command, UDP"| motor
+    hands -->|"command or stop, UDP"| motor
+    brain -->|"question, Pipe"| serve
+    serve -->|"answer, Pipe"| brain
+    main -->|"orders, Pipe"| hands
+    hands -->|"orders, queue"| look
+    look -->|"pictures, shared memory"| main
+    look -->|"facts, commands, error, ended: Queue"| main
+    hands -->|"error, Queue"| main
+    doctor -->|"text"| main
+    main -.->|"stop, only when process 2 is gone"| motor
+```
+
+<div dir="rtl">
+
+- **הזמנות מהחלון** (`orders`): `go`, `stop`, `gear`, `new`, `quit`.
+- **הודעות לחלון** (`notes`): `picture`, `log`, `error`, `ended`.
+- **הדלת:** החלון תופס כתובת מקומית אחת במחשב, `127.0.0.1:47123`. תוכנה שנייה דופקת עליה, והראשונה עוצרת ונסגרת. ככה רק אחת מדברת עם הרכב.
+
+## 2. מתמונה לפקודה:
+
+</div>
+
+```mermaid
+sequenceDiagram
+    participant Car as Car
+    participant Cam as Thread Camera
+    participant Main as Main thread of drive()
+    participant Brain as RaceDriver
+    participant Calc as Calculation process
+    participant Win as Window process
+    Car->>Cam: video
+    Cam->>Main: newest picture
+    Main->>Brain: see(picture, time)
+    Brain->>Brain: turned.py, moved.py, eyes.py, seen.py read the picture
+    alt the place on the road is known
+        Brain->>Brain: place.py says where the car is
+    else warm-up lap, or looking for the place
+        Brain->>Brain: lane.py and survey.py learn the road
+        Brain->>Calc: ask()
+        Calc-->>Brain: answer(), some pictures later
+    end
+    Brain->>Brain: way.py or line.py gives the path, a note is kept for act()
+    Main->>Brain: act(time)
+    Brain-->>Main: steering, throttle, word for the screen
+    Main->>Car: command, 16 bytes
+    Main->>Win: picture, facts, commands sent
+    Win->>Win: draws the window, writes the recording
+```
+
+<div dir="rtl">
+
+- לפני G התוכנה קוראת ל-`wait()` במקום ל-`see()`: היא רק מחפשת פסים, ובודקת אם הכביש בהיר או כהה. הפקודה היא עצירה.
+- `act()` לא מסתכל על תמונה. הוא קורא את הפתק האחרון ש-`see()` השאיר, ומחשב איפה הרכב יהיה כשהפקודה תגיע. לכן גם `hands` יכול לקרוא לו.
+- פתק ישן מדי: `act()` מחזיר גז כבוי.
+
+## 3. איך המידע זורם בין הקבצים:
+
+</div>
+
+```mermaid
+flowchart TD
+    pic["Picture"] --> eyes["eyes.py<br/>dashes and solid lines"]
+    pic --> turned["turned.py<br/>how far the car turned"]
+    pic --> moved["moved.py<br/>how far the car drove"]
+    turned --> moved
+    eyes --> seen["seen.py<br/>points on the solid lines"]
+    eyes --> facts(["what this picture says"])
+    seen --> facts
+    turned --> facts
+    moved --> facts
+    facts -->|"warm-up"| lane["lane.py<br/>the road seen so far, and the car on it"]
+    facts -->|"warm-up"| survey["survey.py<br/>everything seen in the lap, tilt of the camera"]
+    facts -->|"race"| place["place.py<br/>where on the road is the car"]
+    lane --> way["way.py<br/>way through the known piece"]
+    lane --> survey
+    survey -->|"tilt"| lane
+    survey -->|"whole lap"| road["road.py<br/>one exact closed road"]
+    road --> lane
+    road --> place
+    lane -->|"closed road"| line["line.py<br/>path with the lowest lap time"]
+    way --> act["race_driver.py<br/>steering, throttle, gear"]
+    line --> act
+    place --> act
+    act --> send["race_car.py<br/>command to the car"]
+```
+
+<div dir="rtl">
+
+לתהליך החישוב `race_driver.py` שולח שלוש שאלות, דרך `core.py`:
+
+| השאלה | הפונקציה | מה היא מפעילה |
+|---|---|---|
+| איך המצלמה מוטה היום | `how_it_sits()` | `survey.py` |
+| האם הרכב חזר להתחלה | `come_round()` | `survey.py` |
+| איך נראה כל הכביש | `whole_road()` | `survey.py`, `road.py`, והכנה בשביל `place.py`, לשני הכיוונים |
+
+כל השאר רץ בתהליך הנהיגה. את הדרך המהירה (`line.py`) מחשבים שם חתיכה קטנה בכל תמונה.
+
+## 4. המצבים של נסיעה:
+
+</div>
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting
+    Waiting --> Drive : G
+    Drive --> Stopped : SPACE, time is over, Q, X or error
+    Stopped --> Waiting : recording saved
+    Stopped --> [*] : Q or X
+
+    state Drive {
+        [*] --> OnRoad
+        OnRoad --> HOLD : no picture fits
+        HOLD --> OnRoad : a picture fits again
+        HOLD --> NO_LINE : too far without a line
+        OnRoad --> NO_LINE : no line at all
+        NO_LINE --> OnRoad : line seen again
+        OnRoad --> BACK : off the road, stuck, or the turn is too tight
+        BACK --> OnRoad : far enough back
+        OnRoad --> WRONG_WAY : known road, but turned round
+        WRONG_WAY --> OnRoad : somebody turned the car
+
+        state OnRoad {
+            [*] --> LEARN : new road
+            [*] --> FIND : road known from before
+            LEARN --> FIND : came round, road worked out
+            FIND --> RACE : place is sure, path is ready
+            RACE --> FIND : place is lost
+        }
+    }
+```
+
+<div dir="rtl">
+
+- המילים הגדולות הן המילים שעל המסך. מתי בדיוק כל אחת מופיעה ומה הרכב עושה בה: [`DESIGN.md`](DESIGN.md), חלק 5.
+- `Waiting`: הרכב עומד ועל המסך כתוב `READY`. `Stopped`: הרכב עומד וההקלטה נשמרת.
+- אחרי `HOLD`, `NO LINE` ו-`BACK` הרכב חוזר למצב שמתאים למה שהוא יודע עכשיו.
+- רכב תקוע, שמקבל גז ולא זז, עובר ל-`BACK` גם מ-`HOLD` ומ-`NO LINE`.
+- במצב `WRONG WAY` הגז כבוי. הרכב ממשיך כשסובבו אותו, או כשהתברר שהוא טעה.
+- לוח אחר בלי N: הרכב לומד את הכביש החדש, אבל על המסך כתוב `FIND` ולא `LEARN`, עד שהכביש החדש מחליף את הישן.
+- במצב `NO LINE` הרכב זוחל, ואחרי כמה שניות הגז נכבה. הנסיעה עצמה נגמרת רק עם רווח או כשהזמן נגמר.
+
+## 5. מי משתמש במי:
+
+חץ = הקובץ הראשון עושה `import` לשני. אין חצים בכיוון ההפוך, ולכן אפשר לבדוק כל קובץ למטה לבד.
+
+</div>
+
+```mermaid
+flowchart TD
+    race_car["race_car.py"] --> race_driver["race_driver.py"]
+    race_car --> core["core.py"]
+    race_driver --> core
+    race_driver --> eyes["eyes.py"]
+    race_driver --> seen["seen.py"]
+    race_driver --> turned["turned.py"]
+    race_driver --> way["way.py"]
+    race_driver --> line["line.py"]
+    race_driver --> moved["moved.py"]
+    race_driver --> survey["survey.py"]
+    race_driver --> road["road.py"]
+    race_driver --> place["place.py"]
+    race_driver --> lane["lane.py"]
+    seen --> eyes
+    moved --> lane
+    survey --> lane
+    road --> lane
+    place --> lane
+```
+
+<div dir="rtl">
+
+## 6. כל קובץ והתפקיד שלו:
+
+כל הקבצים כאן הם ב-`race_car/`.
+
+| קובץ | התפקיד | במה הוא משתמש |
+|---|---|---|
+| `race_car.py` | חלון, מקשים, מצלמה, קשר לרכב, הקלטה. מפעיל את שלושת התהליכים | `race_driver.py`, `core.py`, OpenCV, numpy |
+| `race_driver.py` | הנהג: כמה היגוי, כמה גז, איזה הילוך ומה המצב. מחבר את כל שאר הקבצים | `core.py`, `eyes.py`, `seen.py`, `turned.py`, `moved.py`, `lane.py`, `way.py`, `survey.py`, `road.py`, `line.py`, `place.py`, OpenCV, numpy |
+| `core.py` | מעביר חישוב ארוך לתהליך אחר ומביא את התשובה. חישוב של יותר מ-10 שניות נזרק. אם התהליך השני מת, החישוב נעשה כאן בחתיכות קטנות | רק Python |
+| `eyes.py` | מוצא בתמונה את הפסים ואת הקווים הרציפים | OpenCV, numpy |
+| `seen.py` | בוחר נקודות על הקווים הרציפים | `eyes.py`, numpy |
+| `turned.py` | מודד כמה הרכב הסתובב, לפי התזוזה של הקירות בתמונה | OpenCV, numpy |
+| `moved.py` | מודד כמה הרכב נסע, לפי התזוזה של הרצפה בתמונה | `lane.py`, OpenCV, numpy |
+| `lane.py` | הקפת החימום: בונה את הכביש מהפסים ויודע איפה הרכב עליו. גם המספרים של הרכב ושל המצלמה כתובים שם | OpenCV, numpy |
+| `way.py` | הקפת החימום: דרך טובה בקטע שכבר מכירים | numpy |
+| `survey.py` | שומר כל מה שהרכב ראה בהקפה, מודד את ההטיה של המצלמה, ומגלה שהרכב חזר להתחלה | `lane.py`, OpenCV, numpy |
+| `road.py` | עושה מכל זה כביש אחד מדויק וסגור | `lane.py`, numpy |
+| `line.py` | המרוץ: מחשב את הדרך עם זמן ההקפה הקצר ביותר | numpy |
+| `place.py` | המרוץ: שוקל הרבה מקומות אפשריים על הכביש ואומר איפה הרכב | `lane.py`, OpenCV, numpy |
+
+## 7. מה שמסביב לתוכנה:
+
+התוכנה לא עושה `import` לשום דבר מכאן. החיצים הולכים רק לכיוון השני.
+
+| תיקייה | התפקיד | במה היא משתמשת |
+|---|---|---|
+| `sim/` | עולם מצויר: `boards.py` ממציא לוחות, `real_look.py` ו-`view2.py` מציירים אותם, `car_model.py` הוא הרכב, `sim.py` מחבר הכל | `race_driver.py`, OpenCV, numpy |
+| `tests/` | הבדיקות. `runs.py` ו-`simulations.py` מריצים נסיעות בסימולציה, `helpers.py` הוא רכב מזויף | `race_car/`, `sim/` |
+| `tools/` | דוח בדיקות, באגים שתולים, והעתקה של גרסה חדשה | `tests/`, `race_car/` |
+
+**הדף לטלפון, `phone/phone.py`,** כתוב ככה ש-`race_car.py` יטען אותו רק כשלוחצים P, והוא ירוץ בחוטים משלו בתוך תהליך החלון. **ב-`race_car.py` שכאן המקש P עוד לא קיים,** ולכן אין לו חץ בתרשימים למעלה. התרשים שלו והכללים: [`PHONE.md`](PHONE.md), חלק 3.
+
+</div>
