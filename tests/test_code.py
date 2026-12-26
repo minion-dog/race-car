@@ -1,13 +1,26 @@
-"""The text of the program (TC-COD): mistakes that Python does not report. Nothing is started here, the files are only read.
+"""The text of the program and of the reports (TC-COD): mistakes that Python does not report. Nothing is started here, the files are only read.
 
 Run only this file:  python -m unittest discover -s tests -p test_code.py -v
 """
 
 import ast
+import re
+import sys
 import unittest
 from collections import defaultdict
 
-from helpers import PROGRAM
+from helpers import PROGRAM, ROOT
+
+sys.path.append(str(ROOT / "tools"))
+import test_report  # noqa: E402
+
+# =====================================================================
+# CONSTANTS
+# =====================================================================
+
+FOLDER = "C:" + r"\Users\somebody\Python 3.12\Lib\concurrent\futures" + "\\"          # what stands in an error. In two parts, or this file itself would be a find in TC-COD-4
+PERSONAL = r"[A-Za-z]:[\\/]+Users[\\/]|WindowsApps[\\/]|[\w.]+@[\w-]+\.(?:com|net|org|il|ac)\b"       # a folder that shows who owns the laptop, or an e-mail address
+TEXT = {".py", ".md", ".bat", ".yml", ".txt"}
 
 # =====================================================================
 # PUBLIC
@@ -30,6 +43,24 @@ class DefinedOnceTest(unittest.TestCase):
             for place in [tree] + [q for q in tree.body if isinstance(q, ast.ClassDef)]:
                 with self.subTest(file.name, place=getattr(place, "name", "the file itself")):
                     self.assertEqual({}, more_than_once(functions(place)))
+
+
+class ReportTest(unittest.TestCase):
+    """Nothing in the repository shows on whose laptop it was made. That happened: two reports of 26 Dec had the folder of Python in them."""
+
+    def test_tc_cod_3_report_without_folders(self) -> None:
+        """TC-COD-3: the report of a failed test says which file and line, but not in which folder of the laptop it lies."""
+        lines = ["Traceback (most recent call last):", f'  File "{FOLDER}_base.py", line 401, in __get_result', "    raise self._exception", f"OSError: {FOLDER}film.mp4 is not there, 3 / 4 / 5"]
+        self.assertEqual('  File "_base.py", line 401, in __get_result\n    raise self._exception\nOSError: film.mp4 is not there, 3 / 4 / 5', test_report.reason("\n".join(lines)))
+        own = f'  File "{ROOT / "tests" / "test_code.py"}", line 7, in test'
+        self.assertNotIn(str(ROOT), test_report.reason(own))
+        self.assertIn("test_code.py", test_report.reason(own))
+
+    def test_tc_cod_4_no_personal_folder_anywhere(self) -> None:
+        """TC-COD-4: no text file of the repository has a personal folder or an e-mail address in it, the old reports included."""
+        for file in (q for q in ROOT.rglob("*") if q.suffix in TEXT and ".git" not in q.parts and "Drives" not in q.parts):
+            with self.subTest(str(file.relative_to(ROOT))):
+                self.assertEqual([], re.findall(PERSONAL, file.read_text(encoding="utf-8", errors="replace")))
 
 
 # =====================================================================

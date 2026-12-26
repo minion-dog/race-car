@@ -6,7 +6,9 @@ The report says for every test if it passed and how long it took. No result is l
 The tests that open the window of the program are "not run", unless EX4_WINDOW is set (tests/test_whole_program.py).
 """
 
+import os
 import platform
+import re
 import sys
 import time
 import unittest
@@ -25,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REPORTS = ROOT / "docs" / "test-reports"
 NOTE = ("SIMULATION: the boards are drawn, the car is computed and all commands go to a fake car on this laptop. "
         "Nothing in this report is a result of the real car.")
+FOLDERS = r'[A-Za-z]:[\\/](?:[^\\/:*?"<>|\n]*[^\\/:*?"<>|\n ][\\/])*'                 # the folders in front of the name of a file, from the drive on. No folder name ends with a space
 
 # =====================================================================
 # PUBLIC
@@ -90,8 +93,12 @@ def waits_for_drives(test: unittest.TestCase) -> bool:
 
 
 def reason(trace: str) -> str:
-    """Returns the last lines of an error: what was expected and what came. Folder names of this laptop do not belong into a report."""
-    return "\n".join(trace.strip().splitlines()[-3:]).replace(str(ROOT), "")
+    """Returns the last lines of an error: what was expected and what came.
+
+    Folder names of a laptop do not belong into a report: they tell who owns it. A file of this project keeps its place in the project, any other file only its name.
+    (The reports of 26 Dec showed where Python was installed.)
+    """
+    return re.sub(FOLDERS, "", "\n".join(trace.strip().splitlines()[-3:]).replace(f"{ROOT}{os.sep}", ""))
 
 
 def main() -> int:
