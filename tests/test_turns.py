@@ -48,6 +48,11 @@ EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
 IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
+TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle bend (cm)
+FEW, ENOUGH = 3, 4                  # with fewer dashes in the picture than this the road ahead is only a guess
+ASIDE_CM = 2.0                      # so far on the outer side of the road the last dash was seen, because it was read wrongly (cm). The road through it goes to the other side
+KEEPS_CM = 9.0                      # after so many cm the wheels may follow that road all the same
+NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
 # PUBLIC
@@ -158,6 +163,21 @@ class SharpTurnTest(unittest.TestCase):
         self.assertAlmostEqual(IN_TIGHT_V, speed[tight].min(), delta=0.5)
         self.assertGreater(speed.min(), IN_TIGHT_V - 0.5)
 
+    def test_tc_trn_11_wheels_stay_on_their_side(self) -> None:
+        """TC-TRN-11: in the warm-up lap, in the middle of a tight turn, there are only 3 dashes in the picture, and the road that is guessed from them goes to the other side. The wheels stay on their side, but not longer than 8 cm. With 4 dashes, or in a gentle bend, the car follows the road that it sees.
+
+        On 27 Dec Race Car 13 and 14 both left the road in this way in their first lap.
+        """
+        for side, name in ((1, "to the left"), (-1, "to the right")):
+            with self.subTest(name):
+                stays = lambda driver: (driver.act(NOW)[0] < 0x80) == (side > 0)
+                driver = in_a_turn(TIGHT_CM, FEW, side, ASIDE_CM)
+                self.assertTrue(stays(driver), "three dashes, and the wheels went to the other side")
+                driver.cm += KEEPS_CM
+                self.assertFalse(stays(driver), "it never lets go of this side")
+                self.assertFalse(stays(in_a_turn(TIGHT_CM, ENOUGH, side, ASIDE_CM)), "it sees enough of the road and does not follow it")
+                self.assertFalse(stays(in_a_turn(WIDE_CM, FEW, side, ASIDE_CM)), "in a gentle bend it does not follow the road")
+
 
 # =====================================================================
 # HELPERS
@@ -208,6 +228,24 @@ def swings_out(radius: float) -> float:
     if near < len(x) - AFTER_CM / STEP_CM:
         raise ValueError("the car never came round")
     return out
+
+
+def in_a_turn(radius: float, seen: int, side: int, aside: float) -> race_driver.RaceDriver:
+    """Returns the driver in its warm-up lap, in the middle of a turn: radius in cm, side 1 = to the left, -1 = to the right. It needs no pictures: it has seen six dashes behind it, and one 4.5 cm ahead that lies
+    `aside` cm too far on the outer side. In the picture there are `seen` dashes."""
+    driver, at = race_driver.RaceDriver(), np.arange(-5, 2) * GAP_CM
+    n, own, way = len(at), driver.lane, at / radius
+    x, y = radius * np.sin(way), radius * (1 - np.cos(way))
+    x[-1], y[-1] = x[-1] + aside * math.sin(way[-1]), y[-1] - aside * math.cos(way[-1])
+    driver.running, driver.k_now, driver.cm, driver.marks = True, side / radius, 100.0, [None] * seen
+    driver.turns.extend((NOW - k / RATE, side * SPEED / RATE / radius, SPEED) for k in range(20, -1, -1))
+    own.p, own.s = np.stack([x, side * y], 1), at + 30.0
+    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
+    own.gap, own.half, own.quality, own.at = GAP_CM, [HALF_CM, HALF_CM], 1.0, 30.0
+    own.X[:5], own.car.t = [0.0, 0.0, 0.0, SPEED, side / radius], NOW
+    own.where()
+    driver.follow(NOW, NOW)
+    return driver
 
 
 def knows(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:

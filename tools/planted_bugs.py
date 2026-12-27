@@ -185,6 +185,8 @@ BUGS = [
     # ---- what is new in Race Car 15
     Bug("The light of the lamps counts as floor again", "moved.py", [("/ 40, -1.5, 0.0) * self.there", "/ 40, -1.5, 1.0) * self.there")], "TC-MOV-1"),
     Bug("On a smeared floor the answer rolls on to any way that fits a hair better", "moved.py", [("< q[i] - FLAT:", "< q[i]:")], "TC-MOV-2"),
+    # ---- what is new in Race Car 16
+    Bug("In the middle of a tight turn three dashes are enough to send the wheels to the other side", "race_driver.py", [("STAY_SEES, STAY_KNOWN, STAY_CM = 4,", "STAY_SEES, STAY_KNOWN, STAY_CM = 0,")], "TC-TRN-11"),
 ]
 
 # =====================================================================
