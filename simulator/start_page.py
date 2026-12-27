@@ -1,4 +1,4 @@
-"""The first page: the car drives its laps on the board in the room, and two sheets of paper ask what you want to do"""
+"""The first page: the car drives its laps on the board in the room, and two plates on race blue ask what you want to do"""
 import math
 import time
 
@@ -9,7 +9,7 @@ import boards
 import world3d
 import ui
 
-ASIDE, PLAIN, VEIL = 250, 400, 730                                 # so far to the right the picture is moved; to its left is plain light up to PLAIN, from VEIL on only the picture (pixels)
+ASIDE, VEIL = 250, 860                                              # so far to the right the picture is moved; from VEIL on there is only the picture (pixels)
 SHOW, SPEED = "real/easy14", 42.0                                    # the board that is shown, and how fast the car drives on it (cm/s)
 CARDS = [("maps", "1", "DRIVE A MAP", "Choose a road, or draw your own.", "The real driving program drives it."),
          ("replays", "2", "PAST DRIVES", "See every drive of the real car again,", "with its speed, steering and laps.")]
@@ -22,9 +22,9 @@ class Page:
         self.cards = [ui.Button("", 60, 232 + 196 * k, 452, 172) for k in range(2)]
         self.bye = ui.Button("QUIT", 60, 640, 120, 42, size=19)
         self.chosen = 0
-        a = np.clip((VEIL - np.arange(VEIL)) / (VEIL - PLAIN), 0, 1)
-        a = np.repeat((a * a * (3 - 2 * a))[None, :, None], 720, 0)
-        self.light, self.hole = np.clip(a * ui.floor()[:, :VEIL], 0, 255).astype(np.uint8), np.repeat(np.round(255 * (1 - a)).astype(np.uint8), 3, 2)
+        self.paint, self.hole, self.stripes = side()
+        rng = np.random.default_rng(2)
+        self.streaks = [(float(rng.uniform(0, 1100)), int(rng.integers(8, 712)), int(rng.integers(90, 260)), float(rng.uniform(260, 620))) for _ in range(13)]      # start, height, length, pixels per second
 
     # ---- the picture
     def world(self):
@@ -53,13 +53,16 @@ class Page:
 
     def draw(self):
         img = self.world()
-        if self.scene not in ("soon", "none"):                      # the car drives on the right side of the window; to the left the picture goes over into plain light floor
-            if not self.scene.aside:
-                img = np.hstack([img[:, :ASIDE], img[:, :-ASIDE]])
-            q = img[:, :VEIL]
-            cv2.multiply(q, self.hole, dst=q, scale=1 / 255)
-            cv2.add(q, self.light, dst=q)
-        ui.text(img, "RACE SIMULATOR", 58, 116, 45, ui.INK, 700, face=ui.ITALIC)
+        if self.scene not in ("soon", "none") and not self.scene.aside:      # the car drives on the right side of the window
+            img = np.hstack([img[:, :ASIDE], img[:, :-ASIDE]])
+        q, paint, t = img[:, :VEIL], self.paint.copy(), time.perf_counter() - self.t0
+        for x, y, long, fast in self.streaks:                       # lines of speed rush past on the blue
+            x = VEIL + 260 - (x + fast * t) % (VEIL + 520)
+            cv2.fillConvexPoly(paint, ui.slant(x, x + long, y, y + 3), ui.LIGHT, cv2.LINE_AA, 4)
+        cv2.copyTo(self.paint, self.stripes, paint)
+        cv2.multiply(q, self.hole, dst=q, scale=1 / 255)
+        cv2.add(q, paint, dst=q)
+        ui.text(img, "RACE SIMULATOR", 58, 116, 46, ui.TEXT, 700, face=ui.ITALIC)
         ui.chequers(img, 62, 134, 448, 8)
         for k, words in enumerate(("A small camera car that learns a road", "from its own camera, then races on it")):
             ui.text(img, words, 62, 178 + 24 * k, 18, ui.SOFT, 500)
@@ -68,15 +71,15 @@ class Page:
             if near:
                 self.chosen = k
             y, on = b.y - (3 if near else 0), k == self.chosen
-            ui.sheet(img, b.x, y, b.w, b.h, (255, 255, 255) if near else ui.PAPER, 8 if near else 5, ui.EDGE)
-            cv2.rectangle(img, (b.x, y), (b.x + 9, y + b.h - 1), ui.YELLOW if on else ui.EDGE, -1)
-            ui.text(img, name, b.x + 34, y + 62, 40, ui.INK, 700, face=ui.ITALIC)
-            ui.text(img, one, b.x + 36, y + 102, 19, ui.SOFT, 500)
-            ui.text(img, two, b.x + 36, y + 128, 19, ui.SOFT, 500)
-            cv2.rectangle(img, (b.x + b.w - 50, y + 18), (b.x + b.w - 20, y + 48), ui.INK if on else ui.PALE, 2, cv2.LINE_AA)
-            ui.text(img, key, b.x + b.w - 35, y + 41, 21, ui.INK if on else ui.SOFT, 700, "center")
+            b.plate(img, y, ui.YELLOW if on else ui.PAPER, ui.WHITE if near else None if on else ui.EDGE, 8 if near else 5)
+            ink, soft = (ui.INK, ui.INK) if on else (ui.TEXT, ui.SOFT)
+            ui.text(img, name, b.x + 46, y + 62, 42, ink, 700, face=ui.ITALIC)
+            ui.text(img, one, b.x + 34, y + 102, 18, soft, 550)
+            ui.text(img, two, b.x + 29, y + 128, 18, soft, 550)
+            cv2.rectangle(img, (b.x + b.w - 60, y + 18), (b.x + b.w - 30, y + 48), ink, 2, cv2.LINE_AA)
+            ui.text(img, key, b.x + b.w - 45, y + 41, 21, ink, 700, "center")
         self.bye.draw(img, self.app.at)
-        ui.text(img, "Click a sheet, or press 1 or 2", 208, 667, 17, ui.SOFT, 500)
+        ui.text(img, "Click a plate, or press 1 or 2", 208, 667, 17, ui.SOFT, 500)
         if self.sorry:
             ui.sheet(img, 640, 20, 600, 54, ui.PAPER, 5, ui.ALERT)
             ui.text(img, "!  That page had a problem. Please try it once more.", 940, 53, 18, ui.ALERT, 650, "center")
@@ -115,3 +118,14 @@ def place(b, s):
     j = (i + 1) % b.n
     p = b.mid[i] + f * (b.mid[j] - b.mid[i])
     return float(p[0]), float(p[1]), float(b.th[i] + f * math.remainder(b.th[j] - b.th[i], 2 * math.pi))
+
+
+def side():
+    """The painted left side: race blue with a slanted edge, along it a dark, a yellow and a red stripe. (paint, how much of the 3D world stays (0 to 255), where the stripes are)"""
+    paint, solid, stripes = ui.floor()[:, :VEIL].copy(), np.zeros((720, VEIL), np.uint8), np.zeros((720, VEIL), np.uint8)
+    cv2.fillConvexPoly(solid, ui.slant(-600, 806), 255, cv2.LINE_AA, 4)
+    for x0, x1, color in ((690, 742, ui.DEEP), (742, 782, ui.YELLOW), (788, 806, ui.RED)):
+        cv2.fillConvexPoly(paint, ui.slant(x0, x1 + 4 if color == ui.RED else x1), color, cv2.LINE_AA, 4)
+    cv2.fillConvexPoly(stripes, ui.slant(688, 830), 255, cv2.LINE_8, 4)
+    solid = cv2.cvtColor(solid, cv2.COLOR_GRAY2BGR)
+    return cv2.multiply(paint, solid, scale=1 / 255), 255 - solid, stripes
