@@ -48,7 +48,7 @@ We compared the packages that were sent for versions 7, 8, 10.1, 10.2, 11, 13-18
 | Car Test | 24 Dec, 19:42 | Commands only, no video | See `TESTING_HISTORY.md`, part 1 |
 | Line Car 1 | 24 Dec, evening | New from zero: finds dark marks in a row | REAL, 20:22 pink: drove, did not turn, followed a printed road sign. REAL, 20:36 white: followed the dashes at about 2 cm/s, no lap |
 | Line Car 2, 3 and Race Car 1-5 | 25 Dec | See the README and `AI_USAGE.md` | See the table in the README |
-| Race Car 6-13 | 25-27 Dec | Tags `race-car-6` to `race-car-13` | See the table in the README |
+| Race Car 6-14 | 25-27 Dec | Tags `race-car-6` to `race-car-14` | See the table in the README |
 
 The five missing versions were added on 26 December 2026, with the tags `race-app-7.1`, `race-app-9`, `race-app-10`, `race-app-12` and `race-app-19`. Each stands beside the main line, on top of the version before it, so nothing old moved. That is why they are found under the tags on GitHub and not in the list of commits of `main`. Installer files were left out and a first name was replaced, as in the other versions.
 
