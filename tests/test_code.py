@@ -12,6 +12,7 @@ from collections import defaultdict
 from helpers import PROGRAM, ROOT
 
 sys.path.append(str(ROOT / "tools"))
+import refresh_program  # noqa: E402
 import test_report  # noqa: E402
 
 # =====================================================================
@@ -43,6 +44,19 @@ class DefinedOnceTest(unittest.TestCase):
             for place in [tree] + [q for q in tree.body if isinstance(q, ast.ClassDef)]:
                 with self.subTest(file.name, place=getattr(place, "name", "the file itself")):
                     self.assertEqual({}, more_than_once(functions(place)))
+
+
+class VersionTest(unittest.TestCase):
+    """Which version is this? The tests, the reports and the tools read it from the program, no number is typed there."""
+
+    def test_tc_cod_5_one_version_everywhere(self) -> None:
+        """TC-COD-5: TITLE, the first line of race_car.py, the name of the starter and the title of its window all name the same version. And the folder has exactly the files that the program uses."""
+        text = (PROGRAM / "race_car.py").read_text(encoding="utf-8")
+        title, starters = refresh_program.title_of(text), list(PROGRAM.glob("*.bat"))
+        self.assertEqual([f"{title}.bat"], [q.name for q in starters])
+        self.assertIn(f"title {title}", starters[0].read_text(encoding="utf-8").splitlines())
+        self.assertTrue(text.startswith(f'"""{title}:'), text[:40])
+        self.assertEqual(sorted(refresh_program.own_modules(PROGRAM)), sorted(q.stem for q in PROGRAM.glob("*.py")))
 
 
 class ReportTest(unittest.TestCase):

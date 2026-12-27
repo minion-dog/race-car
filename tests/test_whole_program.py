@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 import helpers
-from helpers import START_S, STOP, FakeCar, Program, car_program_open, free_port, is_right, race_car
+from helpers import OLD_S, START_S, STOP, FakeCar, Program, car_program_open, free_port, is_right, race_car
 import sim
 
 # =====================================================================
@@ -31,7 +31,6 @@ SHORT_S = 4.0                       # a warm-up or a race that is over soon, to 
 READY_S = 1.0                       # so long the program looks at the road before the key G comes
 SOON_S = 1.0                        # after G the throttle must come within this time
 AT_ONCE_S = 0.15                    # after SPACE no throttle may come later than this
-OLD_S = 0.3                         # no throttle when the newest picture is older than this
 CLOSE_S = 8.0                       # so long the program may need to save the films and close
 
 # =====================================================================

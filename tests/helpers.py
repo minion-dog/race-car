@@ -31,6 +31,8 @@ STEER, GAS, MIDDLE, CHECK = 9, 10, 11, 14                       # bytes that mat
 MOST_GAS = 0xB4                     # more throttle than this the program never gives
 MOST_BACK = 0x5C                    # and backwards never more than this: it is as strong as 0xA4 forwards
 DOOR = "47123"                      # the port with which race_car.py finds out if another car program is open
+OLD_S = 0.45                        # NFR-9: no new picture for this long, then the throttle is off. It was 0.3 s until 27 Dec, before we had measured how long the car's WiFi pauses in
+                                    # a good drive: up to 0.36 s. Throttle off is a hard brake for this car, so a pause must not do it
 START_S = 20.0                      # so long the program may need until its first command arrives (a slow laptop)
 LAST_LINES = 'if __name__ == "__main__":'                       # what follows here in race_car.py starts the program
 

@@ -42,6 +42,7 @@ STANDS = 1.0                        # slower than this the car stands (cm/s)
 LOOK_MOST_S = 6.0                   # so long first_look waits for the road (s)
 LOCKED = 0x00, 0xFF                 # the wheels as far to the left and to the right as they go
 FITS_CM, SWING_CM = 0.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm
+WHEELS_CM = 1.65                    # half as wide is the car: with its middle nearer to a line than this its wheels are over it (cm, measured on the real car)
 HAND_S = 2.0                        # lifted_after_w: so long the car is in the hand, and so long it stands after that before G (s)
 HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not start while its wheels are turned further than this (bytes from straight; the stops are 0x80 away)
 FREE_CM = 3.0                       # it is free again when it has driven so far (cm)
@@ -134,15 +135,17 @@ def road_facts(race: sim.Race) -> dict:
 
 
 def needless_backs(race: sim.Race) -> list[float]:
-    """Returns the moments (s) when the car began to roll back without a good reason. There are two: its middle was over a solid line within the last second,
-    or it still learned the road, its wheels were at the stop, and the turn did not fit all the same (see does_not_fit)."""
+    """Returns the moments (s) when the car began to roll back without a good reason. There are three: its middle was over a solid line within the last second;
+    or it still learned the road, its wheels were at the stop, and the turn did not fit all the same (see does_not_fit);
+    or it is on the road that it has learned, and in this turn its wheels would come over the line even with the steering at the stop."""
     begins = [(b[0], a[1], a[3]) for a, b in zip(race.commands, race.commands[1:]) if b[3] == "BACK" and a[3] != "BACK"]
     return [t for t, steer, word in begins if max((beyond(race.board, q) for q in race.path if t - 1.0 < q[0] <= t), default=-9.0) < 0
-            and not (word == "LEARN" and steer in LOCKED and does_not_fit(race, t, steer))]
+            and not (word == "LEARN" and steer in LOCKED and does_not_fit(race, t, steer, FITS_CM))
+            and not (word in ("RACE", "READY") and does_not_fit(race, t, LOCKED[steer > helpers.STOP], WHEELS_CM))]
 
 
-def does_not_fit(race: sim.Race, t: float, steer: int) -> bool:
-    """The car goes on from its true place at time t with the wheels at the stop. Does its middle come over the outer line of the bend, or nearer to it than FITS_CM, before the car has come round?"""
+def does_not_fit(race: sim.Race, t: float, steer: int, room: float) -> bool:
+    """The car goes on from its true place at time t with the wheels at the stop. Does its middle come over the outer line of the bend, or nearer to it than `room` (cm), before the car has come round?"""
     _, x, y, way, v = [q for q in race.path if q[0] <= t][-1]
     turn, half = (1, race.board.half_right) if steer == LOCKED[0] else (-1, race.board.half_left)               # to the left the right line is the outer one
     bend = race.tightest(steer, v)
@@ -152,7 +155,7 @@ def does_not_fit(race: sim.Race, t: float, steer: int) -> bool:
         middle = np.array([x + sim.MIDDLE * math.cos(way), y + sim.MIDDLE * math.sin(way)])
         i = int(np.hypot(*(race.board.mid - middle).T).argmin())
         side, angle = turn * float((middle - race.board.mid[i]) @ race.board.normal[i]), turn * (way - float(race.board.way[i]))
-        if -side - float(half[i]) > -FITS_CM:
+        if -side - float(half[i]) > -room:
             return True
         if side > 0 and math.sin(angle) > 0.15:                     # it looks to the inside of the bend and is there: it has come round
             return False
@@ -217,7 +220,10 @@ def drive_from_the_side(seed: int, shape: str, side: int) -> list[int]:
 
 
 def throw_off(seed: int, shape: str, side: int) -> dict:
-    """In the race something hits the car: it lies beside the road and looks away from it. side: 1 = to the left, -1 = to the right. Returns how it goes on."""
+    """In the race something hits the car: it lies beside the road and looks away from it. side: 1 = to the left, -1 = to the right. Returns how it goes on.
+
+    beside: the longest way that it drove forwards in one go with its middle over a solid line (cm).
+    """
     race = new_race(seed, shape)
     race.start()
     race.run(WARM_S, word="RACE")
@@ -226,13 +232,15 @@ def throw_off(seed: int, shape: str, side: int) -> dict:
         race.run(2.0)
         race.referee = False
         race.throw(side * THROWN_CM, side * THROWN)
-        hit, most, on_again = race.t, -9.0, None
+        hit, most, on_again, beside, gone = race.t, -9.0, None, 0.0, 0.0
         while race.t < hit + 12.0:
             race.run(0.05)
+            gone = gone + 0.05 * race.car["v"] if race.out and race.car["v"] > 0 else 0.0
+            beside = max(beside, gone)
             most = max(most, race.beyond) if on_again is None else most
             if on_again is None and most > 0 and not race.out and race.command[2] == "RACE":
                 on_again = race.t - hit
-        out.update(most=most, on_again=on_again, words=[q[3] for q in race.commands if q[0] > hit], beyond=race.beyond, story=race.story())
+        out.update(most=most, on_again=on_again, beside=beside, words=[q[3] for q in race.commands if q[0] > hit], beyond=race.beyond, story=race.story())
     return out
 
 
@@ -274,7 +282,7 @@ def camera_pause(seed: int, shape: str, seconds: float) -> dict:
         while race.t < begin + seconds:
             race.run(0.02)
             stood = race.t - begin if stood is None and abs(race.car["v"]) < STANDS else stood
-        out.update(stood=stood, far=race.driven - at, last_picture=race.t_looked, late=[gas for t, _, gas, _ in race.commands if t > race.t_looked + 0.3])
+        out.update(stood=stood, far=race.driven - at, last_picture=race.t_looked, late=[gas for t, _, gas, _ in race.commands if t > race.t_looked + helpers.OLD_S])
         race.view, again, at = "road", race.t, race.driven
         race.run(6.0)
         out.update(after=race.driven - at, words=[q[3] for q in race.commands if q[0] > again], wrong=wrong_by(race, *where), end=race.end,
@@ -550,7 +558,7 @@ def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> di
     For the first `unsure` seconds it cannot be sure of any place, as on a road with pieces that look alike.
 
     Returns the way that it drove without knowing its place (laps), how far the first place that it believed after that was from the true one (cm), and the laps since the race began: those that
-    it counted, and those that it really drove.
+    it counted, and those that it really drove. learned: so often it learned the road anew in the race.
     """
     race = new_race(seed, shape)
     race.start()
@@ -558,7 +566,7 @@ def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> di
     out = dict(raced=race.command[2] == "RACE", before=race.story())
     if out["raced"]:
         driver, place, where = race.driver, race.driver.place, place_of(race)
-        counted, laps, look, proven = driver.laps, race.laps, place.see, driver.proven
+        counted, laps, look, proven, roads = driver.laps, race.laps, place.see, driver.proven, driver.roads
         race.run(3.0)
         begin, lost, wrong, before = race.t, 0.0, None, race.laps
 
@@ -577,7 +585,7 @@ def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> di
             lost, before = lost + (race.laps - before) * (driver.place is None), race.laps
             if wrong is None and driver.place not in (None, place):
                 wrong = wrong_by(race, *where)
-        out.update(lost=lost, wrong=wrong, counted=driver.laps - counted, laps=race.laps - laps, end=race.end)
+        out.update(lost=lost, wrong=wrong, counted=driver.laps - counted, laps=race.laps - laps, end=race.end, learned=driver.roads - roads)
     return dict(out, story=race.story())
 
 

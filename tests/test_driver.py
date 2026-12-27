@@ -10,7 +10,7 @@ import unittest
 import helpers
 import race_driver
 import lane
-from helpers import MOST_BACK, MOST_GAS, PROGRAM, STOP
+from helpers import MOST_BACK, MOST_GAS, OLD_S, PROGRAM, STOP
 from real_look import INK_BESIDE
 from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
 from simulations import FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_look, held_before_bends, planned_speeds, throw_off
@@ -37,13 +37,14 @@ DRIVE = NEW["rectangle"]                                            # the warm-u
 DELAYS = {"slowest car": NEW["S"], "quickest car": NEW["free, against the clock"]}
 EVERY_RUN = {**LAB, **NEW, **KNOCKED, "pen runs on": PEN_RUNS_ON}
 
-OLD_S = 0.3                         # no new picture for this long: throttle off (R7)
 GIVE_UP_S = 6.0                     # nothing seen for this long: the car must have stopped for good (R7)
 CREEP_LEAST_CM = 15.0               # a car that has seen its road has driven at least so far two seconds later
 CREEP_CM = 40.0                     # and it must not have gone further than this without ever seeing a road
 LET_GO = 0x88                       # with this much throttle or less the motor does nothing, and the car brakes hard
 TURN_V = 20.0                       # a usual speed for a U-turn (cm/s)
 BACK_AFTER_S = 6.0                  # so long after a hit from the side the car must be back on the road and race again
+BESIDE_CM = 45.0                    # and never further than this in one go with its middle beside the road. That is what it needs to come round by itself: 10 cm until the wheels obey,
+                                    # 11 cm until it looks along the road again, 23 cm until it is back on it, with the circle of 17.6 cm that it turns to the left
 BACK_AT_SPEED_S = 0.6               # so long after something held it the car must drive 3/4 of its planned speed again. With just the throttle that holds the planned speed it would take
                                     # this long (0.15 s until the motor obeys, then a time constant of 0.4 s). Race Car 8 needed up to 0.72 s: its throttle was lower than that
 STANDS_AFTER_S = 1.0                # so soon after the last picture the car must stand
@@ -52,7 +53,7 @@ HOLE_S = 0.25, 0.35                 # so long were the holes in the WiFi in the 
 SLOWER, SLOWEST = 0.95, 0.4         # slower = less than this share of the planned speed, but not less than this one
 LEAST_SURE = 0.8                    # a car that is not sure of its place drives at most this share of the planned speed
 UNDERSTANDS_S = 2.5                 # so soon after G it must have found out what is ink and what is road: later it would stop
-ROLLS_S = 0.6                       # and it may not go further than it drives in this time: 0.3 s until the throttle goes off, 0.2 s until the car obeys, 0.1 s of rolling
+ROLLS_S = OLD_S + 0.3               # and it may not go further than it drives in this time: OLD_S until the throttle goes off, 0.2 s until the car obeys, 0.1 s of rolling
 ON_AGAIN_CM = 60.0                  # so far it must have driven 6 seconds after the pictures came again
 KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the way from one dash to the next
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
@@ -76,7 +77,7 @@ class SafetyTest(unittest.TestCase):
         self.assertEqual((STOP, STOP), DRIVE.result()["stopped"][:2])
 
     def test_tc_drv_2_no_picture_no_throttle(self) -> None:
-        """TC-DRV-2: 0.3 seconds after the last picture the throttle goes off and stays off."""
+        """TC-DRV-2: 0.45 seconds after the last picture the throttle goes off and stays off."""
         drive = NO_PICTURES.result()
         self.assertGreater(max(drive["before"]), STOP, "the car did not even drive before")
         late = [gas for age, gas in drive["after"] if age > OLD_S]
@@ -161,26 +162,31 @@ class SteeringTest(unittest.TestCase):
                     self.assertTrue(0 <= steer <= 255 and least <= gas <= MOST_GAS, f"steering {steer}, throttle {gas} in {word}")
 
     def test_tc_drv_12_no_reverse_on_the_road(self) -> None:
-        """TC-DRV-12: the car never rolls back in a normal lap. It may when its middle was over a solid line in the last second, or in the warm-up lap when a turn does not fit in one go.
+        """TC-DRV-12: the car never rolls back in a normal lap. It may when its middle was over a solid line in the last second, or when a turn does not fit in one go: in the warm-up lap for its middle,
+        on the learned road for its wheels.
 
-        The second reason is new since Race Car 8. The test does not take the program's word for it: simulations.does_not_fit() works out from the true board, the true place and the
-        true turning circle if the car would really have come over the line. A car that backs up before a turn that it could have driven still fails here.
+        The second reason is new since Race Car 8, the wheels since Race Car 12: in the race the car crossed the outer line of the U-turn in every lap (drive 031826). The test does not take the program's word
+        for it: simulations.does_not_fit() works out from the true board, the true place and the true turning circle if the car would really have come over the line. A car that backs up before a turn
+        that it could have driven still fails here.
         """
         for name, run in EVERY_RUN.items():
             with self.subTest(name):
                 self.assertEqual([], run.result()["needless"], "seconds: " + run.result()["story"])
 
-    def test_tc_drv_13_pulled_back_after_a_hit(self) -> None:
-        """TC-DRV-13: something throws the car off the road and turns it away from it: it rolls back, says BACK while it does, and races on soon."""
+    def test_tc_drv_13_back_on_the_road_after_a_hit(self) -> None:
+        """TC-DRV-13: something throws the car off the road and turns it away from it: within 6 seconds it is on the road again and races on, and it never drives on beside the road.
+
+        Until Race Car 11 the test also wanted to see the word BACK. But a car that comes back forwards by itself is quicker, and that is what we want. How it comes back is up to the driver.
+        """
         for name, drive in THROWN.items():
             with self.subTest(name):
                 drive = drive.result()
                 self.assertTrue(drive["raced"], drive["before"])
                 self.assertGreater(drive["most"], 1.0, "it was not even off the road")
-                self.assertIn("BACK", set(drive["words"]), drive["story"])
                 self.assertIsNotNone(drive["on_again"], drive["story"])
                 self.assertLess(drive["on_again"], BACK_AFTER_S, drive["story"])
-                self.assertLess(drive["beyond"], 0.0, drive["story"])
+                self.assertLess(drive["beside"], BESIDE_CM, f"cm in one go beside the road: {drive['story']}")
+                self.assertLess(drive["beyond"], 0.0, f"off the road at the end: {drive['story']}")
 
     def test_tc_drv_15_turn_that_does_not_fit(self) -> None:
         """TC-DRV-15: in the warm-up lap comes a turn that is too tight for this car in one go: it begins to back up before its middle is over the line, comes round, and learns the whole road.

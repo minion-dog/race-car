@@ -24,6 +24,7 @@ from simulations import background, lose_place, two_keys
 SAME_PLACE = {"rectangle": background(two_keys, 5701, "rectangle", 12.0), "pink": background(two_keys, 1, "pink", 12.0)}
 CARRIED = {"L": background(two_keys, 5702, "L", 20.0, carried=0.5), "long": background(two_keys, 1, "long", 20.0, carried=0.5)}         # half a lap further on
 LOST = {"L": background(lose_place, 5741, "L", 15.0, 6.0), "bean": background(lose_place, 5742, "bean", 15.0, 6.0)}
+ANEW = {"bean": background(lose_place, 5743, "bean", 40.0, 99.0), "rectangle": background(lose_place, 5744, "rectangle", 40.0, 99.0)}    # it is never sure of any place on the known road again
 
 STANDS = 2.0                        # slower than this the car stands (cm/s)
 STRAIGHT_RAD = 0.4                  # on a straight the direction changes by less than this in the next 20 cm: that is a radius of 50 cm
@@ -121,6 +122,18 @@ class CountTest(unittest.TestCase):
                 self.assertTrue(drive["raced"], drive["before"])
                 self.assertGreater(drive["lost"], FAR, "it did not come far without its place, so this shows nothing")
                 self.assertIsNotNone(drive["wrong"], drive["story"])
+                self.assertAlmostEqual(drive["laps"], drive["counted"], delta=COUNT_ERROR, msg=drive["story"])
+
+    def test_tc_cnt_2_learns_the_road_anew(self) -> None:
+        """TC-CNT-2: in the race the car has lost its place for good. It learns the road once more while it drives, and races on. The laps go on: what it drove in the meantime counts too.
+
+        Until Race Car 11 the laps before that moment were gone.
+        """
+        for name, drive in ANEW.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["raced"], drive["before"])
+                self.assertGreater(drive["learned"], 0, f"it did not learn the road anew, so this shows nothing: {drive['story']}")
                 self.assertAlmostEqual(drive["laps"], drive["counted"], delta=COUNT_ERROR, msg=drive["story"])
 
 
