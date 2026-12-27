@@ -525,10 +525,14 @@ def drive_twice(first_seed: int, first_shape: str, seed: int, shape: str) -> tup
 # =====================================================================
 
 
-def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dict:
+def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0, pushed: tuple[float, float] | None = None, covered: float | None = None) -> dict:
     """The key W: the warm-up lap. At MAP READY the program is stopped, as race_car.py does it. A hand may put the car down somewhere else, so big a share of the lap further on. A second later the key G.
 
-    Returns how it stood after W, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is still on trial at the end.
+    pushed: somebody touches the car: it stands so many cm further on along the road and is turned by so much (radians, + = to the left).
+    covered: something covers the road in the pictures while the car waits, and for so many seconds after G. Before G it is gone for a second when that is 0.
+
+    Returns how it stood after W, if it still believes to stand there when G comes, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is
+    still on trial at the end.
     """
     race = new_race(seed, shape)
     race.start(learn=True)
@@ -542,9 +546,19 @@ def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dic
     out.update(speed=race.car["v"], beyond=race.beyond, dashes=len(driver.marks), bend=abs(float(np.angle(np.exp(1j * (ahead - board.way[race.place]))))), knows_place=driver.info["parked"])
     if carried:
         race.put(race.place + int(carried * board.n))
+    if pushed:
+        race.put(race.place + round(pushed[0] / board.step), race.side, float(race.car["th"] - board.way[race.place]) + pushed[1])
+    if covered is not None:
+        race.view = "floor"
+        race.stand(1.0)
+        race.view = "floor" if covered else "road"
     begin, laps = race.t, race.laps
-    race.start(1.0)
+    race.stand(1.0)
+    out["stays"] = driver.info["parked"]
+    driver.start()
     out["laps_at_g"] = float(driver.laps)
+    race.run(covered or 0.0)
+    race.view = "road"
     race.run(seconds)
     out.update(words=[(t - begin, word) for t, _, _, word in race.commands if t >= begin], counted=float(driver.laps), laps=race.laps - laps, on_trial=driver.trial is not None,
                end=race.end, story=race.story())

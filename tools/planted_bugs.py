@@ -164,6 +164,10 @@ BUGS = [
     Bug("The first lap is as slow as in Race Car 12", "race_driver.py", [("WARM = 34.0, 54.0 ", "WARM = 22.0, 32.0 ")], "TC-DRV-22"),
     Bug("The car had to back up, and the first lap goes on just as fast", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if lane.track is None and")], "TC-DRV-23"),
     Bug("The road is learned once more in the race, as fast as a first lap", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if not self.backs and")], "TC-DRV-23"),
+    Bug("A hand before the camera, and the place is forgotten, as until Race Car 12", "race_driver.py",
+        [("(self.stood[0] + here, self.stood[1] + 1)\n", "(self.stood[0] + here, self.stood[1] + 1)\n            self.parked = self.parked if self.moved_n <= MOVED_N else None\n")], "TC-KEY-7"),
+    Bug("Somebody pushed the car after W, and it does not notice", "race_driver.py",
+        [("return bool(ground >= FEW and (a >= ROOM[2] and b >= GROUND[2] if room >= FEW else b >= ALONE))", "return True")], "TC-KEY-8"),
     Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
 ]
 
