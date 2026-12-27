@@ -191,6 +191,7 @@ BUGS = [
     Bug("Past the last dash the guess keeps the whole bend of a tight turn", "lane.py", [("FLAT = 0.04 ", "FLAT = 0.4 ")], "TC-LAN-1"),
     Bug("The line of the other side, followed the wrong way round, stays the line of this side", "lane.py", [("if self.backwards(T, u, v, S, P):", "if False:")], "TC-LAN-2"),
     Bug("A place that lies a few cm aside never finds back", "place.py", [("if self.found and self.quality < LOOK and len(Q) >= 4:", "if False:")], "TC-MEM-11"),
+    Bug("Beside its planned way the car does not look at the lines", "race_driver.py", [("if bad > 0.0:", "if False:")], "TC-INS-1"),
 ]
 
 # =====================================================================

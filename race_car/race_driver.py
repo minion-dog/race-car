@@ -127,6 +127,8 @@ LOCKED_N, CROSSES, LAST_CM = 4, 0.5, 2.0    # wheels at the stop in so many pict
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
+GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
+GUARD_TRY = (0.35, 0.7, 1.0)                     # these shares of the steering that is left are tried, the smallest one that is enough is taken
 FITS = 1.8                                  # it goes forward again when the turn fits from there with so much room (cm): the wheels need a cm or two to come round
 # how tightly it really turns with the wheels at the stop: the table and what the filter learns are up to 8 % off there (27 Dec: 17.5 to 18.3 cm to the left, 16.5 believed), and in a U-turn that is 4 cm too far out
 STOPPED, STOP_V, STOP_R = (0x33, 0xF0), 11.0, (0.040, 0.13)      # steering bytes with the wheels at the left, right stop; slower than this (cm/s) the way over the floor is read too short; bends that can be (1/cm)
@@ -1407,7 +1409,7 @@ class RaceDriver:
             scale = road.get("scale", 1.0)
             at = (s - road["s0"]) * scale, side, a
             k = road["way"].steer(at[0] / STEP, x, y, th, self.k_now, self.aside(road, at[0] / STEP)) if isinstance(road["way"], Line) else road["way"].steer(*at, self.k_now)
-            k = self.keeps(k) if road["ring"] is None else k
+            k = self.keeps(k) if road["ring"] is None else self.guard(road, x, y, th, k)
             self.k_now = k
             T = self.turning(v)
             steer = int(min(max(round(64 + 1.28 * float(np.interp(-k, -T, WHEEL))), 0), 255))
@@ -1442,6 +1444,44 @@ class RaceDriver:
             gas = 0x80
         self.lane.command(t, steer, gas)                                             # place.py reads the same list
         return steer, gas, word
+
+    def guard(self, road, x, y, th, k):
+        """The planned way is followed as if there were no lines. When the car is beside its way (the race begins in the middle of a sharp turn, a slip), that can lead over a line although it could steer
+        more (27 Dec, Race Car 15: 1.4 cm over the line that way). Then it steers as much more as it takes to stay inside"""
+        scale = road.get("scale", 1.0)
+        if not isinstance(road["way"], Line):
+            return k
+        s, side, _ = self.on(road, x, y, th)
+        if abs(side - road["side"][int(s * scale / STEP) % len(road["side"])]) < GUARD_OFF:
+            return k
+        bad, first = self.crossing(road, x, y, th, s, None)
+        if bad > 0.0:
+            most, best = -first * self.tightest()[first > 0], (bad, k)               # away from the line that is in the way: to the right (minus) when it is the left one
+            for share in GUARD_TRY:
+                q = k + share * (most - k)
+                if (q - k) * first < 0.0:
+                    much = self.crossing(road, x, y, th, s, q)[0]
+                    if much < best[0] - 0.05:
+                        best = much, q
+                    if much <= 0.0:
+                        break
+            k = best[1]
+        return k
+
+    def crossing(self, road, x, y, th, s, hold):
+        """The next GUARD_CM forward, the first of them with the bend hold (None = as the way wants it): how much too near to a line does the middle of the car come, summed up (0 = it stays inside), and which line is it (+1 = left)"""
+        way, scale, bad, first, much = road.get("again", road["way"]), road.get("scale", 1.0), 0.0, 1, 0.0        # again: a copy for thoughts, the real one remembers its last step
+        wide = road.get("wide", (way.left, way.right))
+        for d in range(int(GUARD_CM)):
+            s, side, a = self.on(road, x, y, th, s)
+            i = s * scale / STEP; j, mid = int(i) % len(wide[0]), side + MIDDLE * math.sin(a)
+            left, right = mid - float(wide[0][j]) + GUARD_ROOM, -mid - float(wide[1][j]) + GUARD_ROOM
+            bad += max(left, right, 0.0)
+            if max(left, right) > much:
+                much, first = max(left, right), 1 if left > right else -1
+            k = hold if hold is not None and d < GUARD_HOLD else way.steer(i, x, y, th)
+            x, y, th = x + math.cos(th + 0.5 * k), y + math.sin(th + 0.5 * k), th + k
+        return bad, first
 
     def keeps(self, k):
         """In the middle of a tight turn the camera sees hardly a dash for a moment. A road drawn from those few goes straight on, and the wheels went to the other side in the middle of the turn
