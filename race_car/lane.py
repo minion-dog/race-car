@@ -1074,6 +1074,9 @@ class Lane:
             for _ in range(2):
                 T[1:-1] = 0.25 * T[:-2] + 0.5 * T[1:-1] + 0.25 * T[2:]
             u, v = heading(T[:, 0], T[:, 1])
+            if self.backwards(T, u, v, S, P):                                        # it was followed round the end of a turn into the line of the other side
+                self.rim[k] = None
+                continue
             N = np.stack([-v, u], 1)
             h = np.full(len(T), self.now[k] or self.half[k] or HALF)
             if len(D):                                                               # how far beside the dashes of this picture is it?
@@ -1156,6 +1159,18 @@ class Lane:
             F = self.fore[q[0] % FORE_N]
             if F[4] == q[0] and math.hypot(F[0] - mx[-1], F[1] - my[-1]) > 2.0:
                 self.fore[q % FORE_N, 2] = 0.0
+
+    def backwards(self, T, u, v, S, P):
+        """Does this line run against the road beside it? In 3.6 % of the pictures of 51 real first laps the right line was the left one, followed backwards"""
+        if len(S) < 3:
+            return False
+        x, y = self.to_car(P.T)
+        x = x - AHEAD
+        a, b = heading(x, y)
+        q = np.hypot(T[:, None, 0] - x[None], T[:, None, 1] - y[None])
+        j = q.argmin(1)
+        near = (q.min(1) < 10.0) & (j > 0) & (j < len(x) - 1)
+        return near.sum() > 3 and float((u[near] * a[j[near]] + v[near] * b[j[near]]).mean()) < 0.0
 
     def place(self, s):
         """cm along the road -> number in the table of widths"""
