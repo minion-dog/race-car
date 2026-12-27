@@ -8,6 +8,7 @@ import re
 import sys
 import unittest
 from collections import defaultdict
+from types import SimpleNamespace
 
 from helpers import PROGRAM, ROOT
 
@@ -22,6 +23,8 @@ import test_report  # noqa: E402
 FOLDER = "C:" + r"\Users\somebody\Python 3.12\Lib\concurrent\futures" + "\\"          # what stands in an error. In two parts, or this file itself would be a find in TC-COD-4
 PERSONAL = r"[A-Za-z]:[\\/]+Users[\\/]|WindowsApps[\\/]|[\w.]+@[\w-]+\.(?:com|net|org|il|ac)\b"       # a folder that shows who owns the laptop, or an e-mail address
 TEXT = {".py", ".md", ".bat", ".yml", ".txt"}
+DRIVE, OTHER = (SimpleNamespace(start=None, result=None) for _ in range(2))            # what test_report.py takes for simulated drives
+DRIVES = {"one": DRIVE}
 
 # =====================================================================
 # PUBLIC
@@ -76,10 +79,29 @@ class ReportTest(unittest.TestCase):
             with self.subTest(str(file.relative_to(ROOT))):
                 self.assertEqual([], re.findall(PERSONAL, file.read_text(encoding="utf-8", errors="replace")))
 
+    def test_tc_cod_6_report_of_some_tests(self) -> None:
+        """TC-COD-6: a report can be made of some tests only. TC-TRN-1 does not mean TC-TRN-10 too, only the drives of these tests are computed, and the report says that it was not a whole run."""
+        names = ["test_tc_trn_1_measures_its_circle", "test_tc_trn_10_not_slower_than_needed", "test_tc_lin_1_between_the_lines"]
+        for wanted, found in (([], names), (["TC-TRN"], names[:2]), (["TC-TRN-1"], names[:1]), (["tc-lin-1", "TC-TRN-10"], names[1:])):
+            with self.subTest(wanted):
+                self.assertEqual(found, [q for q in names if test_report.is_wanted(q, wanted)])
+        nothing = SimpleNamespace(lines=[], failures=[], errors=[])
+        self.assertIn("NOT A WHOLE RUN: only TC-TRN, 2 of 3 tests", test_report.report(nothing, 2, 1.0, ["TC-TRN"], 3))
+        self.assertNotIn("WHOLE RUN", test_report.report(nothing, 3, 1.0))
+        self.assertEqual([DRIVE], test_report.drives_of(LooksAtADrive("looks_at_one")))
+
 
 # =====================================================================
 # HELPERS
 # =====================================================================
+
+
+class LooksAtADrive(unittest.TestCase):
+    """A made-up test for TC-COD-6. unittest does not run it: its name does not begin with test."""
+
+    def looks_at_one(self) -> None:
+        """Names one of the two drives of this file."""
+        self.assertTrue(DRIVES)
 
 
 def constants(tree: ast.Module) -> list[tuple[str, int]]:

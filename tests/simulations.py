@@ -64,9 +64,13 @@ class Drive:
         self.begin = lambda: workers().submit(job, *arguments, **more)
         self.future: Future | None = None if ON_DEMAND else self.begin()
 
+    def start(self) -> None:
+        """Begins the drive, if it has not begun yet."""
+        self.future = self.future or self.begin()
+
     def result(self):
         """Waits for the end of the drive and returns what it returned. A mistake in the program during the drive is raised here again."""
-        self.future = self.future or self.begin()
+        self.start()
         return self.future.result()
 
 
