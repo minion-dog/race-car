@@ -12,7 +12,7 @@ import numpy as np
 
 import helpers  # noqa: F401  # sets the paths
 import lane
-from moved import Moved
+from moved import BACK, CELL, Moved
 
 # =====================================================================
 # CONSTANTS
@@ -27,6 +27,12 @@ LINE_CM = 6.0                       # the two solid lines, to the left and to th
 LAMPS = ((10.0, 1.5, 1.3), (16.0, -3.0, 2.0))                       # where two lamps are mirrored in the paper: cm ahead of the camera, cm to the left, how wide. Always at the same place in the picture
 PICTURES = 12                       # so many are looked at
 NEAR_CM = 0.3                       # so exactly the way must be read. At this speed it is 2.1 cm from one picture to the next
+CELLS = 23                          # so many ways the program tries at this speed: from 0.4 cm backwards to 4 cm forwards, 2 mm apart
+EVEN_CM, STEEP = (0.8, 3.0), 2.0    # at full speed the dashes are smeared: between these two ways all fit about equally well. Beside them every cell fits so much worse
+HAIR, RIPPLE = 0.1, 0.1             # and in between every cell nearer to the car fits a hair better, with small ripples
+FLOORS = 200                        # so many such floors are made up
+WRONG_CM = 0.5                      # further than this from the expected way is a wrong answer. None is an honest one: then the driver goes on with the speed that it expects
+WRONG_SHARE = 0.2                   # not more wrong answers than this
 
 # =====================================================================
 # HELPERS
@@ -48,6 +54,21 @@ def picture(driven: float, light: float, seed: int) -> np.ndarray:
     return cv2.cvtColor(np.clip(whole, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
 
 
+def smeared(seed: int) -> np.ndarray:
+    """How badly every way fits, 0 = best, when the picture hardly says which one is right."""
+    way = (np.arange(CELLS) - BACK) * CELL
+    beside = np.maximum(EVEN_CM[0] - way, 0) + np.maximum(way - EVEN_CM[1], 0)
+    curve = (HAIR * way + STEEP * beside) / CELL + np.random.default_rng(seed).uniform(0, RIPPLE, CELLS)
+    return curve - curve.min()
+
+
+def answer(curve: np.ndarray) -> float | None:
+    """What the program makes of such a curve at full speed."""
+    moved = Moved()
+    moved.curve = lambda *_: curve.copy()
+    return moved.fit(None, None, 0.0, FRAME_S, FAST)
+
+
 # =====================================================================
 # PUBLIC
 # =====================================================================
@@ -64,6 +85,16 @@ class MovedTest(unittest.TestCase):
                 said = [moved.see(picture(k * way, light, k), 0.0, FRAME_S, FAST) for k in range(PICTURES + 1)][1:]
                 self.assertNotIn(None, said)
                 self.assertLess(max(abs(q - way) for q in said), NEAR_CM, f"it drove {way:.2f} cm, the floor said {[round(float(q), 2) for q in said]}")
+
+    def test_tc_mov_2_does_not_roll_away(self) -> None:
+        """TC-MOV-2: the dashes are smeared, and many ways fit about equally well. The answer stays near the expected way, or there is none. It does not roll on to a way that fits only a hair better. A clear best way is found exactly, also far from the expected one."""
+        way = FAST * FRAME_S
+        said = [answer(smeared(k)) for k in range(FLOORS)]
+        wrong = [round(float(q), 2) for q in said if q is not None and abs(q - way) > WRONG_CM]
+        self.assertLessEqual(len(wrong), WRONG_SHARE * FLOORS, f"it drove about {way:.2f} cm, {len(wrong)} of {FLOORS} answers are wrong: {wrong[:10]} ...")
+        for clear in (1.2, 1.5, 2.6):
+            with self.subTest(clear=clear):
+                self.assertAlmostEqual(clear, answer(8 * ((np.arange(CELLS) - BACK) * CELL - clear) ** 2), delta=0.05)
 
 
 if __name__ == "__main__":

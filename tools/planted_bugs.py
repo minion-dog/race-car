@@ -184,6 +184,7 @@ BUGS = [
     Bug("A report of some tests looks like the report of a whole run", "../tools/test_report.py", [("if wanted else []), NOTE,", "if False else []), NOTE,")], "TC-COD-6"),
     # ---- what is new in Race Car 15
     Bug("The light of the lamps counts as floor again", "moved.py", [("/ 40, -1.5, 0.0) * self.there", "/ 40, -1.5, 1.0) * self.there")], "TC-MOV-1"),
+    Bug("On a smeared floor the answer rolls on to any way that fits a hair better", "moved.py", [("< q[i] - FLAT:", "< q[i]:")], "TC-MOV-2"),
 ]
 
 # =====================================================================

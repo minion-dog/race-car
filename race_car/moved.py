@@ -23,6 +23,7 @@ FAST, REVERSE = 95.0, 45.0                                                      
 FREE, NOISE = 10.0, 8.0                                                              # how much a misfit says: so many independent places in the picture (half of them); a misfit that is always there
 WISH, WISH_MOST = 3.0, 14.0                                                           # between places that fit about equally well the one near the expected speed (cm/s) is taken, but a clear picture wins
 SLIP = 0.2                                                                           # sideways the car does not move (cm)
+FLAT = 0.2                                                                           # as good as flat: the picture does not say which of these places is right (no dash in it, or smeared at full speed), then the expected one stays
 LEAST, WORST = 6.0, 1.3                                                              # less ink than this: an empty floor; less sure than this (cm): no answer
 
 
@@ -82,7 +83,7 @@ class Moved:
             return None
         g = (np.arange(len(q)) - less) * CELL
         i = int((q + np.minimum(0.5 * ((g - v * dt) / (0.25 + WISH * dt)) ** 2, WISH_MOST)).argmin())
-        while 0 < i < len(q) - 1 and min(q[i - 1], q[i + 1]) < q[i]:                 # the wish only chooses the valley, not the place in it
+        while 0 < i < len(q) - 1 and min(q[i - 1], q[i + 1]) < q[i] - FLAT:          # the wish only chooses the valley, not the place in it
             i += 1 if q[i + 1] < q[i - 1] else -1
         p = np.exp(-np.minimum(q, 12.0))
         cm = g[i] + (0.5 * (q[i - 1] - q[i + 1]) / max(q[i - 1] - 2 * q[i] + q[i + 1], 1e-3) * CELL if 0 < i < len(q) - 1 else 0.0)
