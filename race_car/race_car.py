@@ -1,4 +1,4 @@
-"""Race Car 12: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time.
+"""Race Car 13: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time.
 W = warm-up lap only: it stops by itself as soon as it knows the road. Then G = race: the 60 seconds and the laps count from the moment of the key. G without W: warm-up lap and race in one go, the race counts from its first fast meter.
 SPACE = stop, A = automatic speed (one gear faster after every clean lap), 1-6 = fixed speed, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
@@ -35,8 +35,8 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1" 
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 12", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
-SAME = 0.5                                            # it has raced for so many laps on the road it knew: then this is not another board
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 13", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+SAME = 0.5                                            # it has raced (word RACE) for so many laps on the road it knew: then this is not another board
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 MISTAKES = 8                                          # the driver makes a mistake (exception) in more pictures than this, one after the other: stop. So many lost pictures (0.27 s) it drives over from memory
 HERE = Path(__file__).resolve().parent
@@ -524,7 +524,7 @@ def main():
     doctor = Doctor(seen)
     black, leave = np.zeros((360, 640, 3), np.uint8), threading.Event()
     keep = when_black_window_closes(lambda: (leave.set(), time.sleep(4.8)))  # noqa: F841
-    rec, start, race, note, result, lap_t, laps, laps0, problem, closing, done, gear, t_dashes, known, roads, learn = None, None, None, "", "", [], 0.0, 0.0, None, None, False, 0, -9.0, False, 0, False      # gear 0 = automatic
+    rec, start, race, note, result, lap_t, laps, laps0, raced, problem, closing, done, gear, t_dashes, known, roads, learn = None, None, None, "", "", [], 0.0, 0.0, 0.0, None, None, False, 0, -9.0, False, 0, False      # gear 0 = automatic
     clock = lambda now: RACE_S - (now - race) if race else WARM_S - (now - start)                                         # seconds left of the race, or of the warm-up
     cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
     on_screen()
@@ -548,7 +548,7 @@ def main():
             if (test or learn or key in (ord("g"), ord("G"), 13, 0xF2, 0xE2)) and seen.img is not None:
                 rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "warm-up lap only" if learn else "gear %d: %s" % (gear, GEARS[gear - 1]) if gear else "automatic gear", laptop()[0]))
                 orders.send(("go", "test" if test else "learn" if learn else "race"))
-                rec.t0, start, note, result, laps, laps0, problem, closing, done = now, now, "", "", 0.0, 0.0, None, None, False
+                rec.t0, start, note, result, laps, laps0, raced, problem, closing, done = now, now, "", "", 0.0, 0.0, 0.0, None, None, False
                 race = now if known and not test and not learn else None                  # it knows the road: the time runs from the key on
                 lap_t = [now] if race else []
             elif ord("1") <= key < ord("1") + len(GEARS):
@@ -598,11 +598,12 @@ def main():
                     continue
                 if info.get("roads", roads) != roads:          # it has learned a road in this drive
                     roads = info["roads"]
-                    if laps < SAME or race is None:            # else it was lost in the middle of the race and has learned the same road once more: time and laps go on
+                    if raced < SAME or race is None:           # else it was lost in the middle of the race and has learned the same road once more: time and laps go on
                         race, lap_t = None, []
                 if race is None and word == "RACE":            # the warm-up is over: now the 60 seconds count
                     race, laps0, lap_t = now, way, [now]
                 laps = way - laps0
+                raced = laps if word == "RACE" else raced         # what it drives while it looks for its place or learns another board is not raced
                 if race and laps >= len(lap_t):
                     lap_t.append(now)
                 last_lap = "   last lap %.1f s   best %.1f s" % (lap_t[-1] - lap_t[-2], min(b - a for a, b in zip(lap_t, lap_t[1:]))) if len(lap_t) > 1 else ""
