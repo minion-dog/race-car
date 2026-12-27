@@ -23,7 +23,8 @@ from typing import NamedTuple
 # =====================================================================
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ("race_car", "sim", "tests", "tools")                       # what the tests need
+PARTS = ("race_car", "sim", "tests", "tools", "manual_car")         # what the tests need
+OWN_FOLDER = {"TC-MAN": "manual_car"}                               # the tests that do not lie in tests/
 LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it
 AT_ONCE, DRIVES = 2, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 4 processes that compute
 WINDOW = bool(os.environ.get("EX4_WINDOW"))
@@ -34,7 +35,7 @@ class Bug(NamedTuple):
     """One typical mistake."""
 
     name: str
-    file: str                       # the program file that gets it, from race_car/ on
+    file: str                       # the program file that gets it, from race_car/ on (the driving by hand lies beside that folder)
     changes: list[tuple[str, str]]  # (right text, wrong text)
     finder: str                     # the test that must fail
 
@@ -169,6 +170,15 @@ BUGS = [
     Bug("Somebody pushed the car after W, and it does not notice", "race_driver.py",
         [("return bool(ground >= FEW and (a >= ROOM[2] and b >= GROUND[2] if room >= FEW else b >= ALONE))", "return True")], "TC-KEY-8"),
     Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
+    # ---- driving by hand (manual_car/)
+    Bug("driving by hand: the key was let go, the throttle stays", "../manual_car/manual_car.py", [("self.gas = BACK[self.gear - 1] if go < 0 else 0x80", "self.gas = BACK[self.gear - 1] if go < 0 else self.gas")], "TC-MAN-2"),
+    Bug("driving by hand: a short tap turns the wheels all the way", "../manual_car/manual_car.py", [("OUT_S, IN_S = 0.30, 0.12", "OUT_S, IN_S = 0.001, 0.12")], "TC-MAN-3"),
+    Bug("driving by hand: after SPACE the car drives on, the other key is still held", "../manual_car/manual_car.py", [("self.wait = space or self.wait and (up or down)", "self.wait = space")], "TC-MAN-4"),
+    Bug("driving by hand: the keys also count in another window", "../manual_car/manual_car.py", [("self.front = self.keys.front()", "self.front = True")], "TC-MAN-5"),
+    Bug("driving by hand: a car that does not move gets no more throttle", "../manual_car/manual_car.py", [("self.kick = min(self.kick + 1.5, KICK)", "self.kick = min(self.kick + 0.0, KICK)")], "TC-MAN-7"),
+    Bug("driving by hand: a car that pulls to one side is not noticed", "../manual_car/manual_car.py", [("MIDDLE, MIDDLE_MOST = 0.06, 0.035", "MIDDLE, MIDDLE_MOST = 0.0, 0.035")], "TC-MAN-8"),
+    Bug("driving by hand: a fast car turns as sharply as a slow one", "../manual_car/manual_car.py", [("aim = turn * most", "aim = turn")], "TC-MAN-9"),
+    Bug("driving by hand: a mistake in the program, and the car keeps its last throttle", "../manual_car/manual_car.py", [("        self.steer = self.gas = 0x80\n        self.stop()\n", "        self.steer = self.gas = 0x80\n")], "TC-MAN-10"),
 ]
 
 # =====================================================================
@@ -195,18 +205,26 @@ def red_tests(wanted: set[str], bug: Bug | None) -> set[str]:
             shutil.copytree(ROOT / name, Path(folder) / name, ignore=shutil.ignore_patterns("__pycache__", "Drives"))
         if bug:
             plant(bug, Path(folder) / "race_car" / bug.file)
-        only = [part for name in sorted(wanted) for part in ("-k", f"test_{name.lower().replace('-', '_')}_")]
-        more = dict(EX4_ON_DEMAND="1", EX4_PROCESSES=str(DRIVES)) if bug else {}
-        run = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", *only, *["-f"] * bool(bug)], cwd=folder, stdin=subprocess.DEVNULL,
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=LONGEST_S if bug else FIRST_S, check=False, env={**os.environ, **more})
-    if not re.search(r"^Ran [1-9]", run.stderr, re.M):
-        raise RuntimeError(f"{', '.join(sorted(wanted))} did not run:\n{run.stderr[-1000:]}")
-    return {short(name) for name in re.findall(r"^(?:FAIL|ERROR): (\w+)", run.stderr, re.M)}
+        more, said = dict(EX4_ON_DEMAND="1", EX4_PROCESSES=str(DRIVES)) if bug else {}, ""
+        for tests in sorted({lies_in(name) for name in wanted}):
+            here = sorted(name for name in wanted if lies_in(name) == tests)
+            only = [part for name in here for part in ("-k", f"test_{name.lower().replace('-', '_')}_")]
+            run = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", tests, *only, *["-f"] * bool(bug)], cwd=folder, stdin=subprocess.DEVNULL,
+                                 capture_output=True, encoding="utf-8", errors="replace", timeout=LONGEST_S if bug else FIRST_S, check=False, env={**os.environ, **more})
+            if not re.search(r"^Ran [1-9]", run.stderr, re.M):
+                raise RuntimeError(f"{', '.join(here)} did not run:\n{run.stderr[-1000:]}")
+            said += run.stderr
+    return {short(name) for name in re.findall(r"^(?:FAIL|ERROR): (\w+)", said, re.M)}
 
 
 # =====================================================================
 # HELPERS
 # =====================================================================
+
+
+def lies_in(test: str) -> str:
+    """TC-MAN-3 -> manual_car, TC-LNK-2 -> tests"""
+    return OWN_FOLDER.get(test.rsplit("-", 1)[0], "tests")
 
 
 def plant(bug: Bug, file: Path) -> None:
@@ -236,7 +254,7 @@ def main() -> int:
             bug = BUGS[k - 1]
             all_caught &= "**" not in found
             print(f"bug {k}: {bug.name}: {found}", flush=True)
-            table.append(f"| {k} | {bug.name} | `{bug.file}` | {found} |")
+            table.append(f"| {k} | {bug.name} | `{bug.file.split('/')[-1]}` | {found} |")
     print("\n" + "\n".join(table))
     return 0 if all_caught else 1
 
