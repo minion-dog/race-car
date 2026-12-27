@@ -18,6 +18,7 @@ uniform float carBig;                                 // how much larger than in
 uniform sampler2DShadow carMap; uniform sampler2D carDepth; uniform mat4 carSun;       // the car as the sun sees it
 uniform vec4 board;                                   // the paper: x and y of its lower and of its upper corner
 uniform vec3 paper;
+uniform vec3 air, floorA, floorB;                      // the world: colour of the light in the room, the two colours of its floor (see worlds.py)
 uniform sampler2D ink;                                // the lines on it: r = how much ink, small copies for far away
 
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -25,7 +26,7 @@ float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return 
 float cloud(vec2 p){ float s = 0., a = .5; for(int i=0;i<4;i++){ s += a*noise(p); p = mat2(1.6,1.2,-1.2,1.6)*p; a *= .5; } return s; }
 float lum(vec3 c){ return dot(c, vec3(.2126,.7152,.0722)); }
 
-vec3 skyOnGround(vec2 p){ return texture(floorLight, p/1200.+.5).rgb; }
+vec3 skyOnGround(vec2 p){ return texture(floorLight, p/1200.+.5).rgb*air; }
 float sunOnGround(vec2 p){ return texture(sunPatch, p/1200.+.5).r; }
 float sunReaches(vec3 p){ return sunOnGround(p.xy - sun.xy*p.z/sun.z); }        // the same ray of the sun, followed down to the floor
 
@@ -56,7 +57,7 @@ vec3 mirrored(vec3 p, vec3 r, float level){            // what the room shows in
 
 vec3 paperLight(vec2 p){                               // the board as it is lit at this place, with its lines, for what is mirrored in the car
   vec3 light = skyOnGround(p)*skyPastCar(p) + sunLight*sun.z*sunOnGround(p)*step(.5, skyPastCar(p));
-  vec2 t = (p-board.xy)/(board.zw-board.xy); vec3 c = vec3(.33,.32,.30);
+  vec2 t = (p-board.xy)/(board.zw-board.xy); vec3 c = .5*(floorA+floorB);
   if (t.x>0.&&t.y>0.&&t.x<1.&&t.y<1.) c = mix(paper, vec3(.02), textureLod(ink, t, 2.).r);
   return c*light; }
 
@@ -95,6 +96,7 @@ uniform int kind;                                     // 0 the room, 1 the car, 
 uniform float mirrors;                                // 0 = without anything mirrored (while the room itself is photographed for that)
 uniform float brakes, lampsOn;
 uniform sampler2D picture; uniform vec3 roomMean; uniform float fade;
+uniform vec3 wallPaint, wallBand, wallLine, glowTint; uniform float wallHow;     // the paint of the walls, how much it covers; glowTint: for what is seen outside
 
 float sunInRoom(vec3 p, vec3 n){
   vec3 s = (roomSun*vec4(p+n*1.2,1.)).xyz*.5+.5; if (s.x<=0.||s.y<=0.||s.x>=1.||s.y>=1.) return 0.;
@@ -103,7 +105,7 @@ float sunInRoom(vec3 p, vec3 n){
 void main(){
   vec3 n = normalize(N), v = normalize(eye-P); if (dot(n,v) < 0.) n = -n;
   float rough = S.x, metal = S.y; int pattern = int(S.z*255.+.5), id = int(S.w*255.+.5);
-  if (pattern == 255) { give(L.rgb*(kind==1 ? (id==2 ? lampsOn : 1.) : 1.), 1.); return; }                         // it shines by itself
+  if (pattern == 255) { give(L.rgb*(kind==1 ? (id==2 ? lampsOn : 1.) : 1.)*(kind==0 ? glowTint : vec3(1.)), 1.); return; }                         // it shines by itself
   vec3 c = C.rgb*C.rgb; float coat = C.a, dark = 1.;
   float far = length(eye-P);
   if (pattern >= 100) c = pow(texture(picture, vec2(L.w, S.w)).rgb, vec3(2.2));
@@ -113,15 +115,21 @@ void main(){
   else if (pattern == 6) { float w = cloud(P.xz*.5+P.y*.3); c *= .86+.28*w; }
   else if (pattern == 7) { float w = noise(P.xz*.6+P.y*.4); c *= .7+.6*w; }
   else if (pattern == 8) { c *= .85+.3*noise(Q.xz*30.); }
+  if (kind == 0 && wallHow > 0. && pattern < 100 && abs(n.z) < .3) {                 // painted walls with a broad and a thin stripe that lean like the plates of the menus
+    vec2 e = min(abs(P.xy-roomLow.xy), abs(P.xy-roomHigh.xy));
+    if ((min(e.x,e.y) < 14. || pattern == 4 && min(e.x,e.y) < 45.) && P.z > 9.) { float along = e.x < e.y ? P.y : P.x, h = P.z, fine = max(fwidth(h),.05); vec3 w = wallPaint*(.96+.08*cloud(vec2(along,h)*.05));
+      float lean = fract((along+h*.45)/190.);
+      float broad = smoothstep(96.-fine,96.+fine,h)*(1.-smoothstep(128.-fine,128.+fine,h)), thin = smoothstep(134.-fine,134.+fine,h)*(1.-smoothstep(140.-fine,140.+fine,h));
+      w = mix(w, wallBand, broad*step(.10,lean)); w = mix(w, wallLine, thin); w = mix(w, wallLine, broad*step(lean,.10)*step(.035,lean)); c = mix(c, w, wallHow); } }
   float nv = max(dot(n,v),.001), sunny, open = 1.; vec3 light, r = reflect(-v,n), out_;
   if (kind == 1) {                                                                 // the car: L.r = how open the place is to the sky, worked out before
     open = L.r; sunny = sunReaches(P)*sunPastCar(P+n*.02);
     vec2 g = P.xy; vec3 sky = skyOnGround(g), room_ = textureLod(env, vec3(n.xy, max(n.z,.0)+.05), envLevels-1.5).rgb;
-    vec3 above = mix(sky, room_*lum(sky)/max(lum(roomMean),.001), .55);
+    vec3 above = mix(sky, room_*lum(sky)/max(lum(roomMean*air),.001), .55);
     vec3 below = paper*(sky*.55+sunLight*sun.z*sunOnGround(g)*.45);
     light = mix(below, above, .5+.5*n.z)*open;
     if (id == 1) { c = mix(c, vec3(.9,.03,.02), .3*brakes); }
-  } else if (kind == 0) { light = L.rgb; sunny = sunInRoom(P,n); open = clamp(lum(L.rgb)/max(lum(roomMean),.001)*1.3, 0., 1.); }
+  } else if (kind == 0) { light = L.rgb*air; sunny = sunInRoom(P,n); open = clamp(lum(L.rgb)/max(lum(roomMean),.001)*1.3, 0., 1.); }
   else { light = L.rgb*skyOnGround(P.xy)/max(roomMean,.001); sunny = sunReaches(P); if (kind == 3) sunny *= .85; }
   vec3 nx = dFdx(N), ny = dFdy(N); float sharp = min(.35*(dot(nx,nx)+dot(ny,ny)), .22); rough = sqrt(rough*rough+sharp);                    // edges finer than a pixel would sparkle
   vec3 f0 = mix(vec3(.04), c, metal), base = c*(1.-metal);
@@ -149,7 +157,7 @@ GROUND = r"""
 in vec3 P; in vec4 M;
 uniform int kind;                                     // 0 the floor, 1 the board, 2 a line somebody drives (M: across -1..1, half its width, along, how solid)
 uniform sampler2D lines, below;                       // how far the next line is (cm); the room upside down
-uniform vec2 screen; uniform float hasBelow, perPixel; uniform vec4 lineAt, lineWide; uniform vec3 color; uniform float folds;
+uniform vec2 screen; uniform float hasBelow, perPixel; uniform vec4 lineAt, lineWide; uniform vec3 color; uniform float folds; uniform int floorKind;
 
 vec3 mirrorFloor(vec2 off, float level){               // what a smooth floor mirrors here: stretched a little up and down
   vec2 t = gl_FragCoord.xy/screen; vec3 s = vec3(0);
@@ -168,6 +176,14 @@ void main(){
     rough = .16+.10*cloud(p*.03+3.)+.4*seam; gloss = 1.-.8*seam;
     off = (vec2(one,two)-.5)*.010+(vec2(noise(p*.16),noise(p*.16+40.))-.5)*.006; level = 1.2+2.2*rough+1.2*clamp(far/300.,0.,1.);
     n = normalize(vec3((vec2(one,two)-.5)*.008,1.));
+    if (floorKind == 1) {                                                                                                    // wooden boards, 7 cm wide, and the painted lines of a sports hall
+      float row = floor(p.y/7.), s = p.x/96.+hash(vec2(row,3.)); vec2 id = vec2(floor(s),row), g = vec2(fract(s)*96., fract(p.y/7.)*7.); float k = hash(id), edge = min(min(g.x,96.-g.x),min(g.y,7.-g.y));
+      float gap = (1.-smoothstep(.05,.05+max(foot*.7,.05),edge))*clamp(.5/max(foot*.6,.5),0.,1.), grainy = cloud(vec2(p.x*.05+k*31.,p.y*1.1+k*17.));
+      c = floorA*(.74+.34*k+.34*(grainy-.45)); c *= 1.-.55*gap; float soft = max(foot*.7,.05);
+      float r = abs(length(p)-190.)-2.5, x = abs(abs(p.x)-300.)-2.5; c = mix(c, floorB, .88*(1.-smoothstep(-soft,soft,min(r,x)))); c = mix(c, vec3(.80,.78,.72), .85*(1.-smoothstep(-soft,soft,abs(abs(p.y)-240.)-2.5)));
+      rough = .15+.12*grainy+.3*gap; gloss = 1.-.6*gap; off *= .6; n = vec3(0,0,1);
+    } else if (floorKind == 2) {                                                                                             // the same tiles in two colours, like the floor of a workshop
+      float two_ = mod(i.x+i.y,2.); c = mix(floorA, floorB, two_)*(.90+.16*vein+.08*(one-.5)+.08*grain); c = mix(c, vec3(.02), seam*.7); }
     vec2 e = max(board.xy-p, p-board.zw); float d = length(max(e,0.)); c *= 1.-.42*exp(-d*d/.5)-.14*exp(-d/2.2);                    // the paper lies on it
   } else if (kind == 1) {
     vec2 size = board.zw-board.xy, t = (p-board.xy)/size;

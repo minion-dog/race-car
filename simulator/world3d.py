@@ -21,6 +21,7 @@ import light_programs as LP
 from car3d import H, W, number, points, thinned
 from car_model3d import Eye
 from gl import GL, address
+from worlds import WORLDS
 
 DATA = Path(__file__).resolve().parent / "world.npz"
 VERTEX = np.dtype([("pos", "<i2", 4), ("normal", "i1", 4), ("color", "u1", 4), ("stuff", "u1", 4), ("light", "<f2", 4)])      # what the card gets for every corner: 28 bytes
@@ -215,7 +216,7 @@ class Card:
     """Everything that stays on the card for all boards: programs, room, things, car, and the places where pictures are made"""
 
     def __init__(self):
-        self.gl, self.thread, self.ready = GL(), threading.get_ident(), False
+        self.gl, self.thread, self.ready, self.world, self.cubes = GL(), threading.get_ident(), False, WORLDS[0], None
         self.work = self.make()
 
     def make(self):
@@ -410,7 +411,9 @@ class Card:
 
     def light(self, p, eye):
         """What all programs with light need to know"""
-        for name, v in (("eye", eye), ("sun", self.sun), ("sunLight", self.sun_light), ("envLevels", 7.0), ("roomLow", self.low), ("roomHigh", self.high), ("roomMean", self.mean), ("carAt", self.car_at), ("carBig", self.car_big), ("carSun", self.car_sun),
+        w = self.world
+        for name, v in (("air", w["air"]), ("floorA", w["a"]), ("floorB", w["b"]), ("floorKind", w["floor"]), ("wallPaint", w["wall"]), ("wallHow", float(w["how"])), ("wallBand", w["band"]), ("wallLine", w["line"]), ("glowTint", (1, 1, 1)),
+                        ("eye", eye), ("sun", self.sun), ("sunLight", self.sun_light * w["sun"]), ("envLevels", 7.0), ("roomLow", self.low), ("roomHigh", self.high), ("roomMean", self.mean), ("carAt", self.car_at), ("carBig", self.car_big), ("carSun", self.car_sun),
                         ("board", self.board), ("paper", self.paper), ("roomSun", self.room_sun)):
             p.set(name, v)
 
@@ -424,13 +427,15 @@ class Card:
     def surroundings(self):
         """The room photographed to all six sides from the middle, and blurred more and more: what smooth and rough things mirror"""
         gl = self.gl
-        raw, self.env = self.cube(256, 9), self.cube(128, 7)
+        if self.cubes is None:
+            self.cubes = self.cube(256, 9), self.cube(128, 7), self.store(DEPTH24, 256, 256), gl.one(gl.GenFramebuffers)
+        raw, self.env, deep, f = self.cubes
         gl.BindFramebuffer(FB, self.f_car)
         gl.DepthMask(1)
         gl.Clear(0x100)
         self.bind()
         self.show("below", self.blank)
-        deep, f, at = self.store(DEPTH24, 256, 256), gl.one(gl.GenFramebuffers), np.array([0, 0, 40.0])
+        at = np.array([0, 0, 40.0])
         P = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, (FAR + 1) / (FAR - 1), -2 * FAR / (FAR - 1)], [0, 0, 1, 0.0]])
         for side, (ahead, down) in enumerate((((1, 0, 0), (0, -1, 0)), ((-1, 0, 0), (0, -1, 0)), ((0, 1, 0), (0, 0, 1)), ((0, -1, 0), (0, 0, -1)), ((0, 0, 1), (0, -1, 0)), ((0, 0, -1), (0, -1, 0)))):
             ahead, up = np.array(ahead, float), np.array(down, float)                            # rows of such a picture run along "down", columns to the right of someone who looks at it from inside
@@ -444,7 +449,7 @@ class Card:
             self.whole()
             gl.Viewport(0, 0, 256, 256)
             gl.Enable(SEE_DEPTH)
-            gl.ClearColor(*(float(q) / (1 + max(self.mean)) for q in self.mean * 0.7), 1.0)
+            gl.ClearColor(*(float(q) / (1 + max(self.mean)) for q in self.mean * self.world["air"] * 0.7), 1.0)
             gl.Clear(0x4100)
             self.draw_room(P @ R, at, mirrors=0.0)
             self.draw_floor(P @ R, at, 0.0, 2.0 / 256, (256, 256))
@@ -468,6 +473,15 @@ class Card:
         gl.Enable(CUBE_EDGES)
         self.show("env", self.env, CUBE)
 
+    def enter(self, world):
+        """Another world: what smooth things mirror is photographed again"""
+        self.world, things = world, self.things_sun
+        self.car_at, self.board, self.things_sun = (1e4, 1e4, 1.0, 0.0), (9e3, 9e3, 9e3 + 1, 9e3 + 1), None
+        self.gl.Disable(BLEND)
+        for _ in self.surroundings():
+            pass
+        self.things_sun = things
+
     @staticmethod
     def right_of(side):
         """The direction in which the columns of this side of a cube picture run"""
@@ -484,6 +498,7 @@ class Card:
                 self.show("picture", self.pictures[picture])
             self.room.draw(a, n)
         p.set("unit", self.outside.unit)
+        p.set("glowTint", self.world["out"])
         self.outside.draw()
 
     def ground(self, view, eye, **values):
@@ -579,7 +594,7 @@ class Card:
         gl.Disable(BLEND)
         self.show("img", now)
         self.show("glow", self.glow[0][1])
-        self.p["finish"](exposure=EXPOSURE, bloom=BLOOM, time=time.perf_counter() % 100)
+        self.p["finish"](exposure=EXPOSURE * self.world["bright"], bloom=BLOOM, time=time.perf_counter() % 100)
         self.screen(self.f_end, W, H)
 
     def picture(self, who):
@@ -660,6 +675,7 @@ class Scene(car3d.Scene):
 
     def __init__(self, board):
         super().__init__(board)
+        self.world = WORLDS[getattr(board, "world", 0) % len(WORLDS)]                              # which room it is (worlds.py)
         self.aside = 0                                                                           # so many pixels further to the right is the car (for a page with something on the left)
         self.around = self.things_around()
         self.middle, self.on_card, self.before, self.lean, self.dip, self.pace, self.seen_at = (self.lo + self.hi) / 2, None, None, 0.0, 0.0, None, 0.0
@@ -800,6 +816,8 @@ class Scene(car3d.Scene):
         elif card.whose is not self:                                                             # another board was shown in between
             card.put_things(self.around)
             card.whose = self
+        if card.world is not self.world:
+            card.enter(self.world)
         b = self.on_card
         big = 1.0
         if not low:

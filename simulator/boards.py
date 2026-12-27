@@ -11,6 +11,7 @@ import numpy as np
 
 import ui
 from sim import sim
+from worlds import WORLDS
 
 HERE = Path(__file__).resolve().parent
 MAPS, RESULTS = HERE / "maps", HERE / "results.json"
@@ -31,6 +32,7 @@ class Map:
     def __init__(self, file, group, name, paper=WHITE):
         self.file, self.group, self.name, self.paper, self.key = Path(file), group, name, paper, "%s/%s" % (group, Path(file).stem)
         self.tile, self.lap = {}, None
+        self.world = ([q[0] for q in REAL].index(self.file.stem) if group == "real" else max(number(self.name), 1)) % len(WORLDS)      # neighbours in the list stand in different worlds; the visitor can change it
 
     def board(self, reverse=False):
         """The map ready to drive on: point 0 of all lines is the start, clockwise (reverse: the other way round)"""
@@ -39,6 +41,7 @@ class Map:
         for k in ("mid", "left", "right", "th", "normal", "hl", "hr"):
             setattr(b, k, np.roll(getattr(b, k), -at, 0))
         b.paper, b.name, b.at = self.paper, self.name, at           # at = where the start is in the file: the simulator needs it
+        b.world = self.world                                        # the room it lies in (worlds.py)
         b.start = float(b.mid[0, 0]), float(b.mid[0, 1]), float(b.th[0])
         return b
 
