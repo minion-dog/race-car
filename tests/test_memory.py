@@ -7,8 +7,14 @@ Run only this file:  python -m unittest discover -s tests -p test_memory.py -v
 
 import unittest
 
+import numpy as np
+
 import helpers  # noqa: F401  (sets the paths)
+import lane
 import line
+import place
+import sim
+from moved import Way
 from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
 from simulations import background, drive_twice, lift_car, lose_place, other_board, start_again
 
@@ -26,6 +32,11 @@ SIZE = 0.15                         # share by which the car's map may be too la
 PLACE_ERROR_CM = 1.0                # so well the car knows its own place (race_driver.py)
 ROAD_CM = line.NEAR - PLACE_ERROR_CM                                # its middle keeps line.NEAR = 2.8 cm away from the solid lines. What is left of that, the road may be wrong by: 1.8 cm
 PLACE_CM = 4.0                      # a car that knows its place knows it to less than the way from one dash to the next
+TURNS = "pink", "white1"            # boards with tight turns
+ASIDE_CM, TURNED = 5.0, 0.4         # after a tight turn without a dash in the picture it believes to be so far beside its true place (cm), and to look so much away from its true direction (rad)
+FOUND_S = 2.0                       # so soon it must know its place again (s)
+RACE_V, FRAME_S = 40.0, 1 / 29      # it drives on meanwhile (cm/s); a picture every so many seconds
+HALF_CM, PIXEL = 6.0, 1.0           # from the dashes to the solid lines (cm); so exactly a mark is seen in the picture (pixels)
 
 # =====================================================================
 # PUBLIC
@@ -99,6 +110,18 @@ class PlaceTest(unittest.TestCase):
                 self.assertIsNotNone(drive["wrong"], drive["story"])
                 self.assertLess(drive["wrong"], PLACE_CM, drive["story"])
 
+    def test_tc_mem_11_finds_back_from_beside(self) -> None:
+        """TC-MEM-11: after a tight turn without a dash in the picture the car believes that it is 5 cm beside its true place and looks 23 degrees away from its true direction. It sees the road again: 2 seconds later it knows its place, on two boards, at four places of each, and to both sides.
+
+        The guesses of place.py only move as the car drives. When all of them lay aside, none found back: in the real drive 163543 of 27 Dec, played again, the car had no place in 246 pictures.
+        """
+        for name in TURNS:
+            ring = known_ring(sim.Board(1, name))
+            for begin in range(0, ring.m, ring.m // 4 + 1):
+                for side in (1, -1):
+                    with self.subTest(name, begin=begin, side="left" if side > 0 else "right"):
+                        self.assertLess(from_beside(ring, begin, side), PLACE_CM, "cm away from the true place")
+
     def test_tc_mem_7_starts_again(self) -> None:
         """TC-MEM-7: stopped, put down somewhere else and started again without the key N, the car finds its place, races on without a new warm-up lap, and does not crash.
 
@@ -120,6 +143,38 @@ class PlaceTest(unittest.TestCase):
         self.assertEqual(drive["first_gear"], drive["gear"])
         self.assertAlmostEqual(1.0, drive["size"], delta=SIZE)
         self.assertLess(drive["worst"], ROAD_CM)
+
+
+# =====================================================================
+# HELPERS
+# =====================================================================
+
+
+def known_ring(board: sim.Board) -> place.Ring:
+    """Returns the road of this board as the program knows it when it has learned it without a mistake."""
+    middle, dashes = (q[:, 0] + 1j * q[:, 1] for q in (board.mid, board.dash))
+    at = np.sort(np.abs(dashes[:, None] - middle).argmin(1))
+    middle, left, right = (np.roll(q, -at[-1]) for q in (middle, board.half_left, board.half_right))                 # its map begins at the last dash
+    size = np.sort(np.r_[(at[:-1] - at[-1]) % board.n, board.n]) * board.step
+    return place.Ring(middle[(size / board.step).round().astype(int) % board.n], size, board.lap, middle, left, right)
+
+
+def from_beside(ring: place.Ring, begin: int, side: int) -> float:
+    """The car drives along the middle of the road and sees its dashes and solid lines, but at the start it believes to be ASIDE_CM beside itself and TURNED (side: 1 = to the left, -1 = to the right).
+    Returns how far from its true place it believes to be after FOUND_S (cm)."""
+    noise, true, head = np.random.default_rng(begin), ring.mid[begin], ring.head[begin]
+    lines = np.r_[ring.mid + 1j * ring.head * HALF_CM, ring.mid - 1j * ring.head * HALF_CM][::4]
+    wrong = true + side * ASIDE_CM * 1j * head
+    guess = place.Place(ring, (wrong.real, wrong.imag, np.angle(head) + side * TURNED, RACE_V, 1.0, 1.0, 0.0, 1.0), 0.0)
+    for k in range(1, int(FOUND_S / FRAME_S) + 1):
+        i = (begin + int(RACE_V * k * FRAME_S / ring.step)) % ring.m
+        turn, true, head, seen = np.angle(ring.head[i] / head), ring.mid[i], ring.head[i], []
+        for marks in (ring.q, lines):
+            q = (marks - true) / head - lane.AHEAD                  # cm ahead of the camera, cm to the left
+            q = q[(q.real > 5) & (q.real < 32) & (np.abs(q.imag) < 0.75 * q.real)]
+            seen.append(np.stack(lane.picture(q.real, q.imag), 1) + noise.normal(0, PIXEL, (len(q), 2)))
+        guess.see(k * FRAME_S, [(u, v, 1.0, 2.0, 0.0) for u, v in seen[0]], seen[1], turn + noise.normal(0, 0.004), Way(RACE_V * FRAME_S + noise.normal(0, 0.05), 0.15))
+    return abs(complex(*guess.X[:2]) - true)
 
 
 if __name__ == "__main__":
