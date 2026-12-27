@@ -117,7 +117,7 @@ BUGS = [
     Bug("The measured circle is not used", "race_driver.py", [("k + n / (n + 1.0) * (SPARED * mean - k)", "k")], "TC-TRN-3"),
     Bug("The car hangs, and its wheels stay at the stop", "race_driver.py", [("if self.t_move is not None and t - self.t_move > HANGS_S:", "if False:")], "TC-TRN-4"),
     Bug("After the warm-up lap the car stops anywhere, also in a bend", "race_driver.py", [("return bool(most[i % len(bend)] <= max(STRAIGHT, np.quantile(most, 0.1)))", "return True")], "TC-KEY-1"),
-    Bug("After W the driver forgets where it stands", "race_driver.py", [("here, self.parked = self.parked, None", "here = self.parked = None")], "TC-KEY-2"),
+    Bug("After W the driver forgets where it stands", "race_driver.py", [("self.flip) if ready else None, 0, (0, 0)", "self.flip) if False else None, 0, (0, 0)")], "TC-KEY-2"),
     Bug("The laps of the warm-up count too", "race_driver.py", [("self.passed, self.left, self.before_trial, self.still, self.t_stop = 0.0, None,", "self.left, self.before_trial, self.still, self.t_stop = None,"),
                                                                 ("self.t_touch, self.stands = -9.0, False ", "self.t_touch, self.stands, self.passed = -9.0, False, getattr(self, \"passed\", 0.0) ")], "TC-KEY-2"),
     Bug("After the turning test stop() looks for a road", "race_driver.py",
@@ -139,11 +139,11 @@ BUGS = [
     Bug("A road that was refused once is always refused", "race_driver.py",
         [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "self.refused = getattr(self, \"refused\", 0) + 1\n        if V.gone > 1.5 * q[\"road\"][\"S\"] or hole > HOLE_CM and")], "TC-HOL-4"),
     Bug("A piece that is never seen: the warm-up goes on for ever", "race_driver.py", [(" and V.gone < HOLE_LAPS * q[\"road\"][\"S\"]:", ":")], "TC-HOL-5"),
-    Bug("The road is learned anew in the race, and the clock begins again", "race_car.py", [("if laps < SAME or race is None: ", "if True: ")], "TC-PLY-1"),
+    Bug("The road is learned anew in the race, and the clock begins again", "race_car.py", [("if raced < SAME or race is None: ", "if True: ")], "TC-PLY-1"),
     Bug("The same moment: the laps before it are gone", "race_driver.py", [("self.passed = self.laps  ", "self.passed = 0.0  ")], "TC-CNT-2"),
     Bug("The result of the race is not shown", "race_car.py", [("*((result, GREEN, (ready,)) if result else", "*((result, GREEN, (ready,)) if False else")], "TC-PLY-3"),
     Bug("The old result comes back after the next warm-up lap", "race_car.py",
-        [("rec.t0, start, note, result, laps, laps0, problem, closing, done = now, now, \"\", \"\", 0.0,", "rec.t0, start, note, laps, laps0, problem, closing, done = now, now, \"\", 0.0,"),
+        [("rec.t0, start, note, result, laps, laps0, raced, problem, closing, done = now, now, \"\", \"\", 0.0,", "rec.t0, start, note, laps, laps0, raced, problem, closing, done = now, now, \"\", 0.0,"),
          ("if race and not test else \"\"\n", "if race and not test else result\n")], "TC-PLY-3"),
     Bug("It asks Windows about the WiFi in every picture, also during a race", "race_car.py", [("                if start is None:\n                    ok = t", "                wifi.words()\n                if start is None:\n                    ok = t")], "TC-PLY-4"),
     Bug("The time of the connection is read as the time on the wall", "wifi.py", [(".replace(tzinfo=datetime.timezone.utc)", "")], "TC-WIF-1"),
@@ -153,6 +153,8 @@ BUGS = [
     Bug("It asks Windows in every picture", "wifi.py", [("if time.perf_counter() - self.asked > 5.0:", "if True:")], "TC-WIF-5"),
     Bug("The title of the program was forgotten in the new version", "race_car.py", [("60.0, 120.0, \"Race Car ", "60.0, 120.0, \"Old Race Car ")], "TC-COD-5"),
     Bug("The simulator takes the turn that a hand made for one that the car drove", "../sim/sim.py", [("self.walls.last = [], None, None, None", "_ = [], None, None, None")], "TC-SIM-1"),
+    # ---- what is new in Race Car 13: every bug takes one change out again
+    Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
 ]
 
 # =====================================================================
