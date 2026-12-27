@@ -244,6 +244,7 @@ class Page:
     def draw_choice(self, img):
         ui.tag(img, "SIMULATION")
         ui.sheet(img, 28, 96, 480, 528, lift=7)
+        ui.stripe(img, 28, 99, 479)
         ui.italic(img, self.map.name.upper(), 52, 152, 38 if len(self.map.name) < 15 else 26)
         best = boards.results().get(self.map.key)
         ui.text(img, "one lap %.1f m" % (self.board.lap / 100), 54, 186, 17, ui.SOFT, 500)
@@ -265,11 +266,11 @@ class Page:
         ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "ENTER = start.   Drive with the arrow keys or the mouse", 268, 660, 14, ui.SOFT, 500, "center")
 
     def draw_count(self, img):
-        """3, 2, 1 on a sheet of paper: meanwhile the simulator gets ready"""
+        """3, 2, 1 on a bright plate: meanwhile the simulator gets ready"""
         n = int((time.perf_counter() - self.go) / COUNT_S)
         if n < 3:
-            ui.sheet(img, 540, 170, 200, 210, lift=9)
-            ui.italic(img, str(3 - n), 640, 335, 170, align="center")
+            ui.sheet(img, 540, 170, 200, 210, (ui.RED, ui.YELLOW, (90, 215, 60))[n], lift=9)      # like the lights at the start: the number says it, the colour only helps
+            ui.italic(img, str(3 - n), 640, 335, 170, ui.WHITE if n == 0 else ui.INK, "center")
         elif self.ready:
             self.step = "drive"
         else:
@@ -285,7 +286,7 @@ class Page:
         self.b_out.draw(img, self.app.at)
         if self.who == "you" and self.last["left"] is None:
             ui.sheet(img, 340, 108, 600, 78, lift=5)
-            ui.text(img, "DRIVE WITH THE ARROW KEYS", 640, 140, 25, ui.INK, 700, "center")
+            ui.text(img, "DRIVE WITH THE ARROW KEYS", 640, 140, 25, ui.TEXT, 700, "center")
             ui.text(img, "or hold the mouse button and steer with the mouse.   1 to 6 = gear", 640, 169, 15, ui.SOFT, 500, "center")
         if self.pause:
             ui.sheet(img, 440, 270, 400, 140, lift=8)
@@ -294,7 +295,7 @@ class Page:
 
     def draw_result(self, img):
         q, x, y, w = self.result, 330, 90, 620
-        cv2.addWeighted(img, 0.45, ui.floor(), 0.55, 0, dst=img)
+        cv2.addWeighted(img, 0.35, ui.floor(), 0.65, 0, dst=img)
         ui.tag(img, "SIMULATION")
         ui.sheet(img, x, y, w, 440, lift=10)
         ui.chequers(img, x, y, w, 10)
@@ -305,24 +306,24 @@ class Page:
             else:
                 why = "The program did not learn this road in %d s." % q["tried"]
                 more = "Some of its bends are too tight for the car." if self.map.key in boards.TOO_TIGHT else "Try it once more: every drive is a little different."
-            ui.text(img, why, 640, 290, 20, ui.INK, 500, "center")
+            ui.text(img, why, 640, 290, 20, ui.TEXT, 500, "center")
             ui.text(img, more, 640, 322, 20, ui.SOFT, 500, "center")
         else:
             before = q["before"]
             ui.text(img, "%s     %s" % (self.map.name.upper(), self.name if self.who == "program" else "YOU"), 640, 160, 22, ui.BLUE, 650, "center")
-            ui.italic(img, "%.2f LAPS" % max(q["laps"], 0.0), 640, 268, 88, align="center")
+            ui.italic(img, "%.2f LAPS" % max(q["laps"], 0.0), 640, 268, 88, ui.YELLOW, "center")
             ui.text(img, "in %d seconds, in the simulator" % RACE_S, 640, 314, 22, ui.SOFT, 500, "center")
             numbers = ("BEST LAP", "%.2f s" % q["best"] if q["best"] else "-"), ("WARM-UP LAP", "%.0f s" % q["warm"] if self.who == "program" else "-"), ("LEFT THE ROAD", "%d x" % q["outs"])
             for i, (what, value) in enumerate(numbers):
                 ui.text(img, what, 440 + 200 * i, 376, 16, ui.SOFT, 600, "center")
-                ui.text(img, value, 440 + 200 * i, 412, 31, ui.INK, 700, "center")
+                ui.text(img, value, 440 + 200 * i, 412, 31, ui.TEXT, 700, "center")
             if before is None or q["laps"] > before["laps"]:
                 ui.italic(img, "NEW BEST ON THIS MAP", 640, 486, 27, ui.BLUE, "center")
             else:
                 ui.text(img, "best on this map: %.2f laps, %s" % (before["laps"], before["who"]), 640, 484, 20, ui.SOFT, 500, "center")
         for b in self.b_end:
             b.draw(img, self.app.at)
-        ui.text(img, "ENTER = again     ESC = other map", 640, 656, 16, ui.INK, 500, "center")
+        ui.text(img, "ENTER = again     ESC = other map", 640, 656, 16, ui.TEXT, 500, "center")
 
     # ---- what the visitor does
     def choose(self, who=None, reverse=None):

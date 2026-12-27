@@ -274,8 +274,8 @@ class Page:
                 line.append("%.1f laps" % d.laps[-1])
         if d is not None and d.lap_ends:
             line.append("best lap %.1f s" % min(q[1] for q in d.lap_ends))
-        ui.italic(out, head, 640, 324, 70, align="center")
-        ui.text(out, "     ".join(line), 640, 372, 22, ui.INK, 500, "center")
+        ui.italic(out, head, 640, 324, 70, ui.YELLOW, "center")
+        ui.text(out, "     ".join(line), 640, 372, 22, ui.TEXT, 500, "center")
         ui.text(out, "%s   %s" % (library.names(self.folder)[0].upper(), date(*library.names(self.folder)[1:])), 640, 414, 17, ui.SOFT, 500, "center")
         self.again.draw(out, self.app.at)
         self.other.draw(out, self.app.at)
