@@ -1,4 +1,4 @@
-"""Race Car 8: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
+"""Race Car 9: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time begins by itself.
 G = go, SPACE = stop, A = automatic speed (one gear faster after every clean lap), 1-6 = fixed speed, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
 Packet and addresses: course starter, github.com/naomital/my-car-control."""
@@ -33,7 +33,7 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1" 
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 8", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 9", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 HERE = Path(__file__).resolve().parent
 GREEN, RED, WHITE, YELLOW, BLUE = (80, 230, 80), (60, 60, 255), (255, 255, 255), (0, 230, 255), (255, 190, 40)
