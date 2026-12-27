@@ -24,8 +24,8 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("race_car", "sim", "tests", "tools")                       # what the tests need
-LONGEST_S = 400                     # no test needs longer than this
-AT_ONCE, DRIVES = 3, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 6 processes that compute
+LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it
+AT_ONCE, DRIVES = 2, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 4 processes that compute
 WINDOW = bool(os.environ.get("EX4_WINDOW"))
 WINDOW_TESTS = "TC-E2E"             # the names of the tests that open the window begin like this
 
@@ -34,7 +34,7 @@ class Bug(NamedTuple):
     """One typical mistake."""
 
     name: str
-    file: str                       # the program file that gets it
+    file: str                       # the program file that gets it, from race_car/ on
     changes: list[tuple[str, str]]  # (right text, wrong text)
     finder: str                     # the test that must fail
 
@@ -43,6 +43,8 @@ SLOPE = [                           # the throttle of Race Car 8: it looked at h
     ("self.late += (soon - v - self.late)", "self.late += (goal - v - self.late)"),
     ("aim = soon + (self.push * min(MOST_LATE, self.late)", "aim = goal + min(soon - goal, 0.0) / LEAD_S * 0.48 + (self.push * min(12.0, self.late)"),
 ]
+
+CUT = [("k = np.clip(k, -1.0 / TIGHTEST, 1.0 / TIGHTEST)", "k = np.clip(k, -0.095, 0.095)")]
 
 BUGS = [
     # ---- mistakes that really happened while Race Car 7 was made
@@ -56,7 +58,7 @@ BUGS = [
         [("    def limits(self):\n", "    def limits(self):\n        return 0.05, 0.08\n\n    def limits(self):\n")], "TC-COD-2"),
     Bug("The road follows the solid lines, not the dashes", "lane.py",
         [("            if i.any():\n                s, D, real = ", "            if False:\n                s, D, real = ")], "TC-MEM-9"),
-    Bug("A road that is known is never replaced by another one", "race_driver.py", [("elif V.far_enough():", "elif V.far_enough() and lane.track is None:")], "TC-MEM-8"),
+    Bug("A road that is known is never replaced by another one", "race_driver.py", [("elif self.cm >= self.look_cm and V.far_enough():", "elif self.cm >= self.look_cm and V.far_enough() and lane.track is None:")], "TC-MEM-8"),
     Bug("On another road the car goes on in its high gear", "race_driver.py",
         [("self.set_gear(FIRST - (self.backs > 0) if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
     Bug("The strengths of the steering are carried on when the tilt is corrected", "lane.py",
@@ -114,15 +116,43 @@ BUGS = [
     Bug("The other process is gone, and nobody does its work", "core.py", [("            self.bit()\n        if self.out is None or", "            pass\n        if self.out is None or")], "TC-COR-4"),
     Bug("The measured circle is not used", "race_driver.py", [("k + n / (n + 1.0) * (SPARED * mean - k)", "k")], "TC-TRN-3"),
     Bug("The car hangs, and its wheels stay at the stop", "race_driver.py", [("if self.t_move is not None and t - self.t_move > HANGS_S:", "if False:")], "TC-TRN-4"),
-    Bug("After the warm-up lap the car stops anywhere, also in a bend", "race_driver.py", [("return bool(most[i % len(bend)] < max(STRAIGHT, 1.1 * most.min()))", "return True")], "TC-KEY-1"),
+    Bug("After the warm-up lap the car stops anywhere, also in a bend", "race_driver.py", [("return bool(most[i % len(bend)] <= max(STRAIGHT, np.quantile(most, 0.1)))", "return True")], "TC-KEY-1"),
     Bug("After W the driver forgets where it stands", "race_driver.py", [("here, self.parked = self.parked, None", "here = self.parked = None")], "TC-KEY-2"),
     Bug("The laps of the warm-up count too", "race_driver.py", [("self.passed, self.left, self.before_trial, self.still, self.t_stop = 0.0, None,", "self.left, self.before_trial, self.still, self.t_stop = None,"),
-                                                                ("        self.t_touch = -9.0\n", "        self.t_touch, self.passed = -9.0, getattr(self, \"passed\", 0.0)\n")], "TC-KEY-2"),
+                                                                ("self.t_touch, self.stands = -9.0, False ", "self.t_touch, self.stands, self.passed = -9.0, False, getattr(self, \"passed\", 0.0) ")], "TC-KEY-2"),
     Bug("After the turning test stop() looks for a road", "race_driver.py",
-        [('ready = self.place is not None and not self.place.lost and self.note is not None and self.note[4] == "MAP READY"',
-          'ready = self.note is not None and self.note[4] == "MAP READY" and self.place is not None and not self.place.lost')], "TC-KEY-5"),
+        [('ready = self.note is not None and not self.circles and self.note[4] == "MAP READY" and', 'ready = self.note is not None and self.note[4] == "MAP READY" and')], "TC-KEY-5"),
     Bug("The way that the car drives without knowing its place does not count", "race_driver.py", [("self.passed += on / S + round((self.cm - self.left[1] - on) / S)", "pass")], "TC-CNT-1"),
     Bug("A mistake in every picture does not stop the car", "race_car.py", [("        nonlocal error\n        halt()\n", "        nonlocal error\n")], "TC-LNK-6"),
+    # ---- what is new in Race Car 12: every bug takes one change out again
+    Bug("The bend that the dashes show is cut off at 10.5 cm, as until Race Car 11", "lane.py", CUT, "TC-TRN-5"),
+    Bug("The same mistake, found by driving round such a turn", "lane.py", CUT, "TC-TRN-6"),
+    Bug("Around a turn that is too tight the path gets no more room", "race_driver.py", [("TIGHT_ROOM * tight, np.minimum(q, NEAR + 0.5)", "0.0 * tight, np.minimum(q, NEAR + 0.5)")], "TC-TRN-7"),
+    Bug("The path gets more room everywhere, not only around the tight turn", "race_driver.py",
+        [("        if tight.any(): ", "        if True: "), ("TIGHT_ROOM * tight, np.minimum(q, NEAR + 0.5)", "TIGHT_ROOM, np.minimum(q, NEAR + 0.5)")], "TC-TRN-8"),
+    Bug("In the U-turn only the middle of the car has to stay inside, as until Race Car 11", "race_driver.py", [("OVER, LAST = -1.5, 4.0", "OVER, LAST = 0.0, 4.0")], "TC-TRN-9"),
+    Bug("In the U-turn it always backs up, also when everything fits", "race_driver.py", [("if far > OVER and at is not None and at < abs(v) * BRAKE_S + LAST:", "if True:")], "TC-TRN-9"),
+    Bug("Nobody sees that a piece of the road is missing", "road.py", [("    return longest", "    return 0.0, 0.0")], "TC-HOL-1"),
+    Bug("Every gap between two dashes is a hole: no road is ever good enough", "race_driver.py", [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "if")], "TC-HOL-2"),
+    Bug("A road with a piece that nobody has seen is believed, as until Race Car 11", "race_driver.py", [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "if False and")], "TC-HOL-3"),
+    Bug("It looks at the road again before it was at the missing piece", "race_driver.py", [("self.look_cm = self.cm + (end - here) % S + HOLE_MORE", "self.look_cm = self.cm")], "TC-HOL-3"),
+    Bug("A road that was refused once is always refused", "race_driver.py",
+        [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "self.refused = getattr(self, \"refused\", 0) + 1\n        if V.gone > 1.5 * q[\"road\"][\"S\"] or hole > HOLE_CM and")], "TC-HOL-4"),
+    Bug("A piece that is never seen: the warm-up goes on for ever", "race_driver.py", [(" and V.gone < HOLE_LAPS * q[\"road\"][\"S\"]:", ":")], "TC-HOL-5"),
+    Bug("The road is learned anew in the race, and the clock begins again", "race_car.py", [("if laps < SAME or race is None: ", "if True: ")], "TC-PLY-1"),
+    Bug("The same moment: the laps before it are gone", "race_driver.py", [("self.passed = self.laps  ", "self.passed = 0.0  ")], "TC-CNT-2"),
+    Bug("The result of the race is not shown", "race_car.py", [("*((result, GREEN, (ready,)) if result else", "*((result, GREEN, (ready,)) if False else")], "TC-PLY-3"),
+    Bug("The old result comes back after the next warm-up lap", "race_car.py",
+        [("rec.t0, start, note, result, laps, laps0, problem, closing, done = now, now, \"\", \"\", 0.0,", "rec.t0, start, note, laps, laps0, problem, closing, done = now, now, \"\", 0.0,"),
+         ("if race and not test else \"\"\n", "if race and not test else result\n")], "TC-PLY-3"),
+    Bug("It asks Windows about the WiFi in every picture, also during a race", "race_car.py", [("                if start is None:\n                    ok = t", "                wifi.words()\n                if start is None:\n                    ok = t")], "TC-PLY-4"),
+    Bug("The time of the connection is read as the time on the wall", "wifi.py", [(".replace(tzinfo=datetime.timezone.utc)", "")], "TC-WIF-1"),
+    Bug("Every network counts, not only that of a car", "wifi.py", [("if NAME in event and when:", "if when:")], "TC-WIF-2"),
+    Bug("It warns although it knows no connection", "wifi.py", [("if self.since else 0.0", "if self.since else 180.0")], "TC-WIF-3"),
+    Bug("It warns only when the pictures stop now, not when they will stop during the race", "wifi.py", [("old < b and old + RACE > a", "a < old < b")], "TC-WIF-4"),
+    Bug("It asks Windows in every picture", "wifi.py", [("if time.perf_counter() - self.asked > 5.0:", "if True:")], "TC-WIF-5"),
+    Bug("The title of the program was forgotten in the new version", "race_car.py", [("60.0, 120.0, \"Race Car ", "60.0, 120.0, \"Old Race Car ")], "TC-COD-5"),
+    Bug("The simulator takes the turn that a hand made for one that the car drove", "../sim/sim.py", [("self.walls.last = [], None, None, None", "_ = [], None, None, None")], "TC-SIM-1"),
 ]
 
 # =====================================================================
@@ -152,7 +182,7 @@ def red_tests(wanted: set[str], bug: Bug | None) -> set[str]:
         only = [part for name in sorted(wanted) for part in ("-k", f"test_{name.lower().replace('-', '_')}_")]
         more = dict(EX4_ON_DEMAND="1", EX4_PROCESSES=str(DRIVES)) if bug else {}
         run = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", *only, *["-f"] * bool(bug)], cwd=folder, stdin=subprocess.DEVNULL,
-                             capture_output=True, encoding="utf-8", errors="replace", timeout=LONGEST_S, check=False, env={**os.environ, **more})
+                             capture_output=True, encoding="utf-8", errors="replace", timeout=LONGEST_S if bug else FIRST_S, check=False, env={**os.environ, **more})
     if not re.search(r"^Ran [1-9]", run.stderr, re.M):
         raise RuntimeError(f"{', '.join(sorted(wanted))} did not run:\n{run.stderr[-1000:]}")
     return {short(name) for name in re.findall(r"^(?:FAIL|ERROR): (\w+)", run.stderr, re.M)}
