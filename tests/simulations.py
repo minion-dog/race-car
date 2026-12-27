@@ -48,6 +48,7 @@ HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not 
 FREE_CM = 3.0                       # it is free again when it has driven so far (cm)
 FLAT_V = 40.0                       # planned_speeds: the plan is this speed everywhere (cm/s)
 UNSURE = 0.3                        # and so sure the driver is of its place, from 0 to 1. In good drives it is 0.9 and more
+TOUCHED_S = 1.0                     # two_keys: so long it has stood when somebody pushes it (s). In the first 10 pictures after it stopped the program still learns how its place looks
 STRAIGHT_CM = 20.0                  # two_keys: the direction of the road is looked at on so many cm before the car
 
 # =====================================================================
@@ -528,7 +529,7 @@ def drive_twice(first_seed: int, first_shape: str, seed: int, shape: str) -> tup
 def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0, pushed: tuple[float, float] | None = None, covered: float | None = None) -> dict:
     """The key W: the warm-up lap. At MAP READY the program is stopped, as race_car.py does it. A hand may put the car down somewhere else, so big a share of the lap further on. A second later the key G.
 
-    pushed: somebody touches the car: it stands so many cm further on along the road and is turned by so much (radians, + = to the left).
+    pushed: a second later somebody touches the car: it stands so many cm further on along the road and is turned by so much (radians, + = to the left).
     covered: something covers the road in the pictures while the car waits, and for so many seconds after G. Before G it is gone for a second when that is 0.
 
     Returns how it stood after W, if it still believes to stand there when G comes, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is
@@ -547,6 +548,7 @@ def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0, pushed
     if carried:
         race.put(race.place + int(carried * board.n))
     if pushed:
+        race.stand(TOUCHED_S)
         race.put(race.place + round(pushed[0] / board.step), race.side, float(race.car["th"] - board.way[race.place]) + pushed[1])
     if covered is not None:
         race.view = "floor"
