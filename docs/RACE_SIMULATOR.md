@@ -6,6 +6,7 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 ![Choose a map](simulator_maps.jpg)
 ![Driving, seen from behind](simulator_drive.jpg)
 ![The car from four sides](simulator_car.jpg)
+![Eight places outside](simulator_places.jpg)
 
 ## What it does
 
@@ -20,19 +21,23 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 - The room is drawn by the graphics card with OpenGL 3.3 through `ctypes`: nothing to install, no internet needed on the WiFi of the car.
 - When the graphics card cannot do that, a simpler drawing takes over by itself (`car3d.py`).
 - The menus look like the paint of a race car: bright blue, slanted bands, yellow and red. The instruments while driving are untouched by it (compared pixel by pixel).
-- Every map stands in one of five worlds: lab, sports hall, garage, sunset, night (`worlds.py`: floor, walls, light). Key 4 or the button before the start changes it. The road and the race stay the same.
+- Every map stands in one of 13 worlds. Five are rooms (lab, sports hall, garage, sunset, night), eight are places outside: city, city at night, space, volcano, beach, snow mountain, race track, jungle. Key 4 or the button before the start changes it. The road and the race stay the same.
+- The places are our own drawings, made by rules in `place_*.py` and worked out beforehand with `bake.py` (files in `places/`, each under 3 MB). When such a file is missing or damaged, the lab is shown.
+- The camera view paints what the program really knows (`detection.py`): its planned path, the edges it believes in, and frames around the dashes it has found. One arrow = fast, two = medium, three = slow, so the speed can be read without the colours.
 - Colour never carries a meaning alone: there is always a word or a sign too.
 - The outlines of the real boards and the recordings are not in this repository. Here the list shows 28 made-up practice roads.
 
-## Tests (27 Dec 2026, Windows 11)
+## Tests (28 Dec 2026, Windows 11)
 
 From the folder `simulator`:
 
 | Test | What it checks | Result |
 |---|---|---|
 | `python -I tests/hidden2.py out.txt 80 tests/t_maps.py` | every practice road; start page, list, choice, drive, closing | 35 of 35 good |
+| `python -I tests/t_worlds.py` | every world is drawn, looks different, changes fast; missing and damaged place files | all good |
+| `python -I tests/t_detection.py` | the paint of the camera view: 500 odd inputs, exact place on the road, arrows, speed | all good |
 | `python -I tests/test_hud.py .` | the instruments with 8883 strange inputs | nothing failed |
-| `python -I tests/t_break3d.py` | the 3D world with broken roads and places | 182 cases, 0 bad |
+| `python -I tests/t_break3d.py` | the 3D world with broken roads and places | 202 cases, 0 bad |
 | `python -I tests/t_broken.py` | damaged recordings (needs a short folder path) | nothing failed |
 | `python -I tests/t_fallback.py file` (also `rubbish`, `card`, `later`, `good`) | what happens without a working 3D world | every picture good |
 
