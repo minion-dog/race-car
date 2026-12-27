@@ -21,7 +21,7 @@ import light_programs as LP
 from car3d import H, W, number, points, thinned
 from car_model3d import Eye
 from gl import GL, address
-from worlds import WORLDS
+from worlds import WORLDS, place_of, usable
 
 DATA = Path(__file__).resolve().parent / "world.npz"
 VERTEX = np.dtype([("pos", "<i2", 4), ("normal", "i1", 4), ("color", "u1", 4), ("stuff", "u1", 4), ("light", "<f2", 4)])      # what the card gets for every corner: 28 bytes
@@ -225,7 +225,7 @@ class Card:
         yield
         solid, ground, screen = LP.COMMON + LP.SOLID, LP.COMMON + LP.GROUND, LP.SCREEN_VERTEX
         self.p = {}
-        for name, two in dict(solid=(LP.SOLID_VERTEX, solid), ground=(LP.GROUND_VERTEX, ground), shadow=(LP.SHADOW_VERTEX, LP.SHADOW), fall=(LP.FALL_VERTEX, LP.FALL), patch=(screen, LP.PATCH), line=(LP.LINE_VERTEX, LP.LINE), ink=(screen, LP.COPY_INK),
+        for name, two in dict(solid=(LP.SOLID_VERTEX, solid), ground=(LP.GROUND_VERTEX, ground), puff=(LP.PUFF_VERTEX, LP.PUFF), shadow=(LP.SHADOW_VERTEX, LP.SHADOW), fall=(LP.FALL_VERTEX, LP.FALL), patch=(screen, LP.PATCH), line=(LP.LINE_VERTEX, LP.LINE), ink=(screen, LP.COPY_INK),
                   env=(screen, LP.BLUR_ENV), open=(screen, LP.UNSQUEEZE), smaller=(screen, LP.SMALLER), larger=(screen, LP.LARGER), far=(screen, LP.BLUR_FAR), finish=(screen, LP.FINISH)).items():
             self.p[name] = Program(gl, *two)
             yield
@@ -242,6 +242,9 @@ class Card:
         self.floor_light, self.car_shade = self.texture(TEX, RGB16F, light), self.texture(TEX, R8, self.d["car_shade"])
         self.pictures = {int(k.split("_")[1]): self.texture(TEX, RGBA8, self.d[k], MIPS) for k in self.d if k.startswith("picture_")}
         self.blank = self.texture(TEX, RGBA8, np.zeros((2, 2, 4), np.uint8))
+        self.place, self.parts, self.base, self.wide, self.outdoor, self.patch = None, self.d["room_parts"].tolist(), light, 1200.0, 0.0, None      # what stands around: the room, or a place outside
+        self.indoors = dict(room=self.room, outside=self.outside, parts=self.parts, sun=self.sun, sun_light=self.sun_light, low=self.low, high=self.high, mean=self.mean, base=light, wide=1200.0, outdoor=0.0, patch=None)
+        self.made = {}
         self.car_at, self.car_big, self.car_sun = (1e4, 1e4, 1.0, 0.0), 1.0, np.eye(4)
         self.board, self.paper = (9e3, 9e3, 9e3 + 1, 9e3 + 1), (0.8, 0.8, 0.8)
         self.lies, self.things_sun, self.laid = [], None, []                                     # what lies around the board that is on the card now; laid = (scene, its textures, its places to draw) of the last boards
@@ -249,6 +252,7 @@ class Card:
         self.places()
         yield
         yield from self.rooms_shadow()
+        self.indoors["patch"] = self.patch
         yield from self.surroundings()
         gl.check("while the world was made")
         self.ready = True
@@ -370,21 +374,27 @@ class Card:
     def rooms_shadow(self):
         """The room as the sun sees it, and from that: where the sun comes through the windows onto the floor"""
         gl, n = self.gl, 4096
-        self.room_depth = self.texture(TEX, DEPTH24, None, NEAREST, (n, n))
-        f, self.room_sun = self.target(None, self.room_depth), from_the_sun(self.sun, (0, 0, 60), 830, 1100)
+        if getattr(self, "room_depth", None) is None:
+            self.room_depth = self.texture(TEX, DEPTH24, None, NEAREST, (n, n))
+            self.f_room = self.target(None, self.room_depth)
+        f = self.f_room
+        self.room_sun = from_the_sun(self.sun, (0, 0, 60), 830, 1100) if not self.outdoor else from_the_sun(self.sun, (0, 0, 60), 1250, 2000)
+        gl.BindFramebuffer(FB, f)
         gl.Viewport(0, 0, n, n)
         gl.Enable(SEE_DEPTH)
         gl.DepthMask(1)
         gl.Clear(0x100)
         self.p["shadow"](view=self.room_sun, model=np.eye(4), unit=self.room.unit)
-        for _, a, n_, _ in self.d["room_parts"].tolist():
+        for _, a, n_, _ in self.parts:
             self.room.draw(a, n_)
         gl.Disable(SEE_DEPTH)
-        m = 1024
+        if self.patch is not None:                                                               # this place was here before
+            return
+        m = 1024 if not self.outdoor else 2048
         self.patch = self.texture(TEX, R8, None, LINEAR, (m, m))
         t = self.target(self.patch)
         self.show("roomDepth", self.room_depth)
-        self.p["patch"](roomSun=self.room_sun, deep=0.0085)
+        self.p["patch"](roomSun=self.room_sun, deep=0.0085, patchWide=self.wide)
         gl.Enable(CUT)
         for i in range(8):                                                                       # in strips: a long piece of work would stop the whole screen
             gl.Scissor(0, i * m // 8, m, m // 8)
@@ -393,7 +403,7 @@ class Card:
             gl.Disable(CUT)
             yield
             self.show("roomDepth", self.room_depth)
-            self.p["patch"](roomSun=self.room_sun, deep=0.0085)
+            self.p["patch"](roomSun=self.room_sun, deep=0.0085, patchWide=self.wide)
             gl.Enable(CUT)
         gl.Disable(CUT)
 
@@ -412,7 +422,8 @@ class Card:
     def light(self, p, eye):
         """What all programs with light need to know"""
         w = self.world
-        for name, v in (("air", w["air"]), ("floorA", w["a"]), ("floorB", w["b"]), ("floorKind", w["floor"]), ("wallPaint", w["wall"]), ("wallHow", float(w["how"])), ("wallBand", w["band"]), ("wallLine", w["line"]), ("glowTint", (1, 1, 1)),
+        for name, v in (("air", w["air"]), ("floorA", w["a"]), ("floorB", w["b"]), ("floorKind", w["floor"]), ("wallPaint", w["wall"]), ("wallHow", float(w["how"])), ("wallBand", w["band"]), ("wallLine", w["line"]), ("glowTint", (1, 1, 1)), ("bakedMean", self.indoors["mean"]), ("now", time.perf_counter() % 1000), ("outdoor", self.outdoor), ("patchWide", self.wide),
+                        ("haze", w.get("haze", 0.0)), ("clouds", w.get("clouds", 0.0)), ("stars", w.get("stars", 0.0)), ("litShare", w.get("lit", 0.0)), ("beam", w.get("beam", 0.0)), ("wet", w.get("wet", 0.0)), ("skyUp", w.get("up", (0, 0, 0))), ("skyLow", w.get("low", (0, 0, 0))),
                         ("eye", eye), ("sun", self.sun), ("sunLight", self.sun_light * w["sun"]), ("envLevels", 7.0), ("roomLow", self.low), ("roomHigh", self.high), ("roomMean", self.mean), ("carAt", self.car_at), ("carBig", self.car_big), ("carSun", self.car_sun),
                         ("board", self.board), ("paper", self.paper), ("roomSun", self.room_sun)):
             p.set(name, v)
@@ -475,12 +486,42 @@ class Card:
 
     def enter(self, world):
         """Another world: what smooth things mirror is photographed again"""
+        world = usable(world)
         self.world, things = world, self.things_sun
         self.car_at, self.board, self.things_sun = (1e4, 1e4, 1.0, 0.0), (9e3, 9e3, 9e3 + 1, 9e3 + 1), None
         self.gl.Disable(BLEND)
+        moved = self.go(world)
         for _ in self.surroundings():
             pass
         self.things_sun = things
+        if moved:
+            self.put_things(self.lies)                                                           # another sun: their shadows fall to another side
+
+    def go(self, world):
+        """The room, or a place outside with its own houses, sun and sky. True = it is another one than before"""
+        key = (world["place"], world.get("night", False)) if world.get("place") else None
+        if key == self.place:
+            return False
+        if key is None:
+            q = self.indoors
+        elif key in self.made:
+            q = self.made[key]
+        else:
+            p, one = place_of(world), lambda q: Mesh(self.gl, *q)
+            base = np.repeat(np.repeat(np.asarray(p["light"], np.float32)[None, None], 512, 0), 512, 1)
+            y, x = np.mgrid[0:512, 0:512] * (1200 / 512) - 600 + 600 / 512
+            for px, py, r, color in p["pools"]:                                                   # lamps
+                base = base + (np.exp(-((x - px) ** 2 + (y - py) ** 2) / (r * r))[..., None] * np.asarray(color)).astype(np.float32)
+            s = np.asarray(world["sunAt"], float)
+            q = self.made[key] = dict(room=one(p["near"]), outside=one(p["far"]), parts=[[-1, 0, len(p["near"][1]), 0]], sun=s / np.linalg.norm(s), sun_light=np.ones(3), low=np.array([-3700.0, -3700.0, 0]), high=np.array([3700.0, 3700.0, 3700.0]), mean=np.asarray(p["light"], float), base=base, wide=2000.0, outdoor=1.0, patch=None)
+        self.place = key
+        for k, v in q.items():
+            setattr(self, k, v)
+        self.show("roomDepth", self.blank)
+        for _ in self.rooms_shadow():
+            pass
+        q["patch"] = self.patch
+        return True
 
     @staticmethod
     def right_of(side):
@@ -491,7 +532,7 @@ class Card:
     def draw_room(self, view, eye, mirrors=1.0, flip=1.0):
         p = self.p["solid"](view=view, model=np.eye(4), unit=self.room.unit, flip=flip, kind=0, mirrors=mirrors, fade=1.0)
         self.light(p, eye)
-        for picture, a, n, kind in self.d["room_parts"].tolist():
+        for picture, a, n, kind in self.parts:
             if kind == LID:
                 continue
             if picture >= 0:
@@ -531,7 +572,7 @@ class Card:
         p = self.p["shadow"](view=self.things_sun, unit=self.things.unit if self.things else 1.0)
         self.draw_things(p)
         gl.Disable(SEE_DEPTH)
-        light = self.d["floor_light"].astype(np.float32)
+        light = self.base.astype(np.float32)
         y, x = np.mgrid[0:512, 0:512] * (1200 / 512) - 600 + 600 / 512
         for k, M in self.lies:
             r, high = float(self.d["things_size"][k][0]), float(self.d["things_size"][k][1])
@@ -594,7 +635,7 @@ class Card:
         gl.Disable(BLEND)
         self.show("img", now)
         self.show("glow", self.glow[0][1])
-        self.p["finish"](exposure=EXPOSURE * self.world["bright"], bloom=BLOOM, time=time.perf_counter() % 100)
+        self.p["finish"](exposure=EXPOSURE * self.world["bright"], bloom=BLOOM, time=time.perf_counter() % 100, rich=self.world.get("rich", 1.09), hard=self.world.get("hard", 0.0), shadeTint=self.world.get("shade", (-0.006, 0.0, 0.014)), lightTint=self.world.get("light", (0.012, 0.003, -0.012)))
         self.screen(self.f_end, W, H)
 
     def picture(self, who):
@@ -676,11 +717,13 @@ class Scene(car3d.Scene):
     def __init__(self, board):
         super().__init__(board)
         self.world = WORLDS[getattr(board, "world", 0) % len(WORLDS)]                              # which room it is (worlds.py)
+        self.cloud, self.owed, self.puff_at, self.dice = np.zeros((0, 9)), 0.0, 0.0, np.random.default_rng(3)      # smoke, dust or snow behind the wheels
         self.aside = 0                                                                           # so many pixels further to the right is the car (for a page with something on the left)
         self.around = self.things_around()
         self.middle, self.on_card, self.before, self.lean, self.dip, self.pace, self.seen_at = (self.lo + self.hi) / 2, None, None, 0.0, 0.0, None, 0.0
         try:
             load()
+            usable(self.world)                                                                 # building it takes a moment: here, not while a picture is waited for
         except Exception as e:
             broken(e)
 
@@ -871,7 +914,7 @@ class Scene(car3d.Scene):
         gl.Enable(BLEND)
         gl.BlendFuncSeparate(0x0302, 0x0303, 0, 1)
         if flag is not None:                                                                     # its shadow: every place only once, because the first piece there writes how near it is
-            card.p["fall"](view=M, unit=card.flag.unit, sun=card.sun)
+            card.p["fall"](view=M, unit=card.flag.unit, sun=card.sun, patchWide=card.wide)
             card.flag.draw()
         gl.DepthMask(0)
         card.show("roomMap", card.thing_map)
@@ -879,6 +922,12 @@ class Scene(car3d.Scene):
             q = self.strip_of(eye, way, wide, z, dashes) if way is not None else None
             if q is not None and len(q):
                 card.p["ground"](kind=2, color=color)
+                card.flat.draw(q)
+        if view == "behind":
+            q = self.puffs(eye, x - m[0], y - m[1], th, steer)
+            if len(q):
+                w = self.world
+                card.p["puff"](view=M, color=np.asarray(w.get("dust", (0.75, 0.75, 0.75))) * (card.mean * w["air"] + 0.5 * card.sun_light * w["sun"]))
                 card.flat.draw(q)
         gl.DepthMask(1)
         gl.Disable(BLEND)
@@ -888,7 +937,7 @@ class Scene(car3d.Scene):
         if low and not own and self.before is not None and now - self.before[1] < 0.15 and np.hypot(*(eye.at - self.before[2])[:2]) < 6:
             back, shutter = self.before[0] @ np.linalg.inv(M), SHUTTER
         self.before = (M, now, eye.at) if low and not own else None
-        card.finish(0.35 if own else LENS if low else 0.0, shutter, back)
+        card.finish((0.35 if own else LENS if low else 0.0) * self.world.get("lens", 1.0), shutter, back)
         out = card.picture((id(self), view))
         gl.check("in a picture")
         return out
@@ -908,6 +957,41 @@ class Scene(car3d.Scene):
             card.flag.draw()
 
     # ---- things that are new in every picture
+    def puffs(self, eye, x, y, th, steer):
+        """Small clouds behind the back wheels: more of them the faster the car is and the more it steers. They grow, rise a little and fade"""
+        now, rng = time.perf_counter(), self.dice
+        dt, self.puff_at = min(max(now - self.puff_at, 0.0), 0.05), now
+        q = self.cloud
+        q[:, 0:3] += q[:, 3:6] * dt
+        q[:, 3:6] *= math.exp(-2.5 * dt)
+        q[:, 6] += dt
+        q = q[q[:, 6] < q[:, 7]]
+        much = float(np.clip((abs(self.slow) - 14) / 40, 0, 1)) * (0.25 + 0.75 * min(abs(steer) * 1.6, 1.0)) * self.world.get("dusty", 0.5)
+        self.owed = min(self.owed + 75 * much * dt, 6.0)
+        n, c, s = int(self.owed), math.cos(th), math.sin(th)
+        self.owed -= n
+        if n:
+            side, back = rng.choice((-1.55, 1.55), n), rng.uniform(-0.8, 0.2, n)
+            new = np.zeros((n, 9))
+            new[:, 0], new[:, 1], new[:, 2] = x + c * back - s * side, y + s * back + c * side, 0.35
+            push = rng.uniform(-0.45, -0.1, n) * self.slow
+            new[:, 3], new[:, 4], new[:, 5] = c * push - s * side * rng.uniform(0, 3, n), s * push + c * side * rng.uniform(0, 3, n), rng.uniform(1.5, 5.0, n)
+            new[:, 7], new[:, 8] = rng.uniform(0.35, 0.85, n), rng.uniform(0, 50, n)
+            q = np.vstack([q, new])[-150:]
+        self.cloud = q
+        if not len(q):
+            return q
+        far = (q[:, :3] - eye.at) @ eye.turn[2]
+        q = q[np.argsort(-far)]                                                                  # the furthest first
+        age = q[:, 6] / q[:, 7]
+        size, solid = 0.45 + 2.6 * np.sqrt(age), 0.30 * (1 - age) ** 1.3 * np.clip(q[:, 6] * 25, 0, 1)
+        v = np.zeros((len(q), 6, 8), np.float32)
+        for i, (a, b) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1))):
+            v[:, i, :3] = q[:, :3] + size[:, None] * (a * eye.turn[0] - b * eye.turn[1])
+            v[:, i, 4], v[:, i, 5], v[:, i, 6], v[:, i, 7] = a, b, solid, q[:, 8]
+        v[:, :, 2] = np.maximum(v[:, :, 2], 0.13)
+        return v.reshape(-1, 8)
+
     def strip_of(self, eye, way, wide, z, dashes):
         """A way as a band on the paper, never thinner than about a pixel"""
         way, out = way - self.middle, []
