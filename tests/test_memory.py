@@ -14,6 +14,7 @@ import lane
 import line
 import place
 import sim
+from moments import known_ring
 from moved import Way
 from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
 from simulations import background, drive_twice, lift_car, lose_place, other_board, start_again
@@ -148,15 +149,6 @@ class PlaceTest(unittest.TestCase):
 # =====================================================================
 # HELPERS
 # =====================================================================
-
-
-def known_ring(board: sim.Board) -> place.Ring:
-    """Returns the road of this board as the program knows it when it has learned it without a mistake."""
-    middle, dashes = (q[:, 0] + 1j * q[:, 1] for q in (board.mid, board.dash))
-    at = np.sort(np.abs(dashes[:, None] - middle).argmin(1))
-    middle, left, right = (np.roll(q, -at[-1]) for q in (middle, board.half_left, board.half_right))                 # its map begins at the last dash
-    size = np.sort(np.r_[(at[:-1] - at[-1]) % board.n, board.n]) * board.step
-    return place.Ring(middle[(size / board.step).round().astype(int) % board.n], size, board.lap, middle, left, right)
 
 
 def from_beside(ring: place.Ring, begin: int, side: int) -> float:

@@ -22,6 +22,7 @@ import car_model
 import lane
 import race_driver
 import sim
+from moments import knows
 from simulations import WHEELS_CM, background, hang_in_a_turn
 
 # =====================================================================
@@ -246,25 +247,6 @@ def in_a_turn(radius: float, seen: int, side: int, aside: float) -> race_driver.
     own.where()
     driver.follow(NOW, NOW)
     return driver
-
-
-def knows(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
-    """Returns a driver that has learned this board without a mistake, and the board."""
-    board = sim.Board(1, name)
-    middle, dashes = (q[:, 0] + 1j * q[:, 1] for q in (board.mid, board.dash))
-    at = np.sort(np.abs(dashes[:, None] - middle).argmin(1))
-    begin, cells = -at[-1], (np.arange(board.n) * board.step / lane.WIDE_STEP).astype(int)                 # its map begins at the last dash
-    middle, way, bend, *half = (np.roll(q, begin) for q in (middle, np.unwrap(board.way), boards.bend(board.mid), board.half_left, board.half_right))
-    size = np.r_[(at[:-1] - at[-1]) % board.n, board.n] * board.step
-    size.sort()
-    driver = race_driver.RaceDriver(auto=True)
-    wide = np.zeros((2, driver.lane.wide.shape[1], 2))
-    for side in (0, 1):
-        for cell in np.unique(cells):
-            wide[side, cell] = np.median(half[side][cells == cell]), 40.0
-    driver.lane.know(dict(q=middle[(size / board.step).round().astype(int) % board.n], size=size, S=board.lap, ghost=np.zeros(len(size), bool), gap=float(np.median(np.diff(size))),
-                          half=[float(np.median(q)) for q in half], wide=wide, z=middle, th=way, k=bend))
-    return driver, board
 
 
 @functools.lru_cache(maxsize=None)
