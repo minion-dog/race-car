@@ -55,16 +55,16 @@ class Page:
     def tile(self, m, picture):
         """One map as a sheet of paper: the road, its name, the length of a lap, the best result"""
         q = np.full((HIGH, WIDE, 3), ui.PAPER, np.uint8)
-        q[:PIC] = m.paper if picture is None else picture
+        q[:PIC] = ui.EDGE if picture is None else picture
         cv2.line(q, (0, PIC), (WIDE, PIC), ui.EDGE, 1)
-        ui.text(q, m.name, 12, PIC + 28, 19 if len(m.name) < 20 else 15, ui.INK, 700)
+        ui.text(q, m.name, 12, PIC + 28, 19 if len(m.name) < 20 else 15, ui.TEXT, 700)
         if picture is not None:
             ui.text(q, "%.1f m" % (m.lap / 100), 12, PIC + 54, 16, ui.SOFT, 500)
         best = self.best.get(m.key)
-        ui.text(q, "best %.2f laps" % best["laps"] if best else "not driven yet", WIDE - 12, PIC + 54, 16, ui.INK if best else ui.PALE, 650 if best else 500, "right")
+        ui.text(q, "best %.2f laps" % best["laps"] if best else "not driven yet", WIDE - 12, PIC + 54, 16, ui.TEXT if best else ui.PALE, 650 if best else 500, "right")
         if m.group == "mine":
             cv2.rectangle(q, (WIDE - 31, 5), (WIDE - 6, 30), ui.PAPER, -1)
-            ui.text(q, "x", WIDE - 18, 24, 21, ui.INK, 700, "center")
+            ui.text(q, "x", WIDE - 18, 24, 21, ui.TEXT, 700, "center")
         return q
 
     # ---- the picture
@@ -78,7 +78,7 @@ class Page:
         over = self.under(*self.app.at) if self.sure is None else None
         for (group, words) in GROUPS:
             if group in self.heads and -HEAD < self.heads[group] - a < SHOWN:
-                ui.text(img, words, LEFT + 2, TOP + self.heads[group] - a + 31, 23, ui.INK, 700, face=ui.ITALIC)
+                ui.text(img, words, LEFT + 2, TOP + self.heads[group] - a + 31, 23, ui.TEXT, 700, face=ui.ITALIC)
         for i, (_, tx, ty) in enumerate(self.place):
             x, y = LEFT + tx, TOP + ty - a
             if TOP - HIGH < y < 720:
@@ -86,9 +86,9 @@ class Page:
                 img[max(y, 0):y + HIGH, x:x + WIDE] = self.tiles[i][max(-y, 0):720 - y]
                 if i == self.chosen or i == over:                   # the chosen one has a thick frame, the one under the mouse lies higher
                     k = 4 if i == self.chosen else 1
-                    cv2.rectangle(img, (x - k + 1, y - k + 1), (x + WIDE + k - 2, y + HIGH + k - 2), ui.INK, k)
+                    cv2.rectangle(img, (x - k + 1, y - k + 1), (x + WIDE + k - 2, y + HIGH + k - 2), ui.YELLOW if i == self.chosen else ui.WHITE, k)
         img[:TOP] = ui.floor()[:TOP]
-        cv2.line(img, (LEFT, TOP - 1), (1250, TOP - 1), ui.PALE, 1)
+        ui.stripe(img, 0, TOP - 3, 1280)
         self.back.draw(img, self.app.at)
         ui.italic(img, "CHOOSE A MAP", 164, 70, 42)
         ui.tag(img, "SIMULATION")
@@ -100,16 +100,16 @@ class Page:
         img[y:y + h, x:x + w] = self.pencil
         if self.chosen < 0 or over == "draw":
             k = 4 if self.chosen < 0 else 1
-            cv2.rectangle(img, (x - k + 1, y - k + 1), (x + w + k - 2, y + h + k - 2), ui.INK, k)
+            cv2.rectangle(img, (x - k + 1, y - k + 1), (x + w + k - 2, y + h + k - 2), ui.YELLOW if self.chosen < 0 else ui.WHITE, k)
         if self.long > SHOWN:                                       # the scroll bar
             k = SHOWN / self.long
-            cv2.rectangle(img, (1262, TOP + 4), (1268, 712), ui.PALE, -1)
-            cv2.rectangle(img, (1262, TOP + 4 + int(a * k)), (1268, TOP + int((a + SHOWN) * k) - 8), ui.BLUE if self.pull else ui.INK, -1)
+            cv2.rectangle(img, (1262, TOP + 4), (1268, 712), ui.PAPER, -1)
+            cv2.rectangle(img, (1262, TOP + 4 + int(a * k)), (1268, TOP + int((a + SHOWN) * k) - 8), ui.YELLOW if self.pull else ui.WHITE, -1)
         ui.text(img, "ENTER = drive    ESC = back", DRAW[0] + DRAW[2] / 2, 692, 16, ui.SOFT, 500, "center")
         if self.sure is not None:
             img[:] = cv2.convertScaleAbs(img, alpha=0.6)
             ui.sheet(img, 390, 250, 500, 230, lift=10)
-            ui.text(img, "DELETE  %s ?" % self.sure.name.upper(), 640, 316, 30, ui.INK, 700, "center", ui.ITALIC)
+            ui.text(img, "DELETE  %s ?" % self.sure.name.upper(), 640, 316, 30, ui.TEXT, 700, "center", ui.ITALIC)
             ui.text(img, "This cannot be undone.", 640, 354, 19, ui.SOFT, 500, "center")
             self.yes.draw(img, self.app.at)
             self.no.draw(img, self.app.at)
@@ -229,26 +229,29 @@ class Page:
 def draw_tile():
     """The big tile: a sheet with a road that somebody is just drawing"""
     _, _, w, h = DRAW
-    img, t = np.full((h, w, 3), ui.PAPER, np.uint8), np.linspace(0, 5.35, 160)
+    img, t = np.full((h, w, 3), ui.YELLOW, np.uint8), np.linspace(0, 5.35, 160)
     r = 70 + 13 * np.sin(3 * t + 0.6) + 7 * np.sin(2 * t)
     P = np.stack([w / 2 + 6 + 0.92 * r * np.cos(t - 1.2), 238 + 1.35 * r * np.sin(t - 1.2)], 1)
     dot = lambda Q: np.round(Q * 8).astype(np.int32).reshape(-1, 1, 2)
-    ui.sheet(img, 22, 92, w - 45, 292, (255, 255, 255), 4, ui.EDGE)
+    cv2.fillConvexPoly(img, ui.slant(190, 300, 0, h), (110, 232, 255), cv2.LINE_AA, 4)
+    ui.sheet(img, 22, 92, w - 45, 292, ui.PAPER, 5)
     d = np.gradient(P, axis=0)
     n = np.stack([-d[:, 1], d[:, 0]], 1) / np.hypot(*d.T)[:, None]
+    dots = [dot(P + side * n) for side in (-15, 15)]
+    cv2.fillPoly(img, [np.vstack([dots[0], dots[1][::-1]])], ui.ASPHALT, cv2.LINE_AA, 3)
     for side in (-15, 15):
-        cv2.polylines(img, [dot(P + side * n)], False, ui.INK, 3, cv2.LINE_AA, 3)
+        cv2.polylines(img, [dot(P + side * n)], False, ui.TEXT, 3, cv2.LINE_AA, 3)
     for i in range(4, len(P) - 6, 11):
-        cv2.polylines(img, [dot(P[i:i + 5])], False, ui.INK, 2, cv2.LINE_AA, 3)
+        cv2.polylines(img, [dot(P[i:i + 5])], False, ui.TEXT, 2, cv2.LINE_AA, 3)
     e, u = P[-1], np.array([0.62, -0.78])                           # the pencil at the end of the road
     v = np.array([-u[1], u[0]])
-    for a, b, wide, color in ((0, 9, 0.0, (60, 60, 70)), (9, 22, 8, (170, 205, 235)), (22, 84, 8, ui.YELLOW), (84, 98, 8, (150, 130, 230))):
+    for a, b, wide, color in ((0, 9, 0.0, (60, 60, 70)), (9, 22, 8, (170, 205, 235)), (22, 84, 8, ui.RED), (84, 98, 8, (150, 130, 230))):
         a0 = 8 * min(a / 22, 1.0)
         b0 = 8 * min(b / 22, 1.0)
         cv2.fillPoly(img, [dot(np.array([e + a * u + a0 * v, e + b * u + b0 * v, e + b * u - b0 * v, e + a * u - a0 * v]))], color, cv2.LINE_AA, 3)
     ui.text(img, "DRAW", w / 2, 62, 46, ui.INK, 700, "center", ui.ITALIC)
     ui.text(img, "YOUR OWN", w / 2, 440, 36, ui.INK, 700, "center", ui.ITALIC)
-    ui.text(img, "Draw a road with the mouse.", w / 2, 482, 15, ui.SOFT, 500, "center")
-    ui.text(img, "The car learns it by itself", w / 2, 506, 15, ui.SOFT, 500, "center")
-    ui.text(img, "and then races on it.", w / 2, 530, 15, ui.SOFT, 500, "center")
+    ui.text(img, "Draw a road with the mouse.", w / 2, 482, 15, ui.INK, 600, "center")
+    ui.text(img, "The car learns it by itself", w / 2, 506, 15, ui.INK, 600, "center")
+    ui.text(img, "and then races on it.", w / 2, 530, 15, ui.INK, 600, "center")
     return img

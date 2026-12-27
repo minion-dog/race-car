@@ -17,17 +17,17 @@ KINDS = {"race": ("RACE", ui.BLUE), "warm-up": ("WARM-UP", ui.SOFT), "manual": (
 kept = dict(best=False, scroll=0.0, tiles={}, photos={})      # how the page was left, and what is drawn only once: so it comes back at once, and as it was
 
 
-def road_picture(points, closed, w, h):
-    """The road of a drive, as the car has learned it, with ink on paper: w x h pixels"""
+def road_picture(points, closed, w, h, name=""):
+    """The road of a drive, as the car has learned it, as asphalt on a bright ground: w x h pixels"""
     z, P = 3, np.asarray(points, float)
     lo, hi = P.min(0), P.max(0)
     k = min((w - 24) / (hi[0] - lo[0] + 9), (h - 24) / (hi[1] - lo[1] + 9), 1.7) * z      # pixels for a cm
     Q = [np.round((P - (lo + hi) / 2) * (k, -k) + (w * z / 2, h * z / 2)).astype(np.int32)]
-    img, broad = np.full((h * z, w * z, 3), ui.PAPER, np.uint8), max(int(9 * k), 9)
-    cv2.polylines(img, Q, closed, ui.INK, broad + 9, cv2.LINE_AA)
-    cv2.polylines(img, Q, closed, (222, 226, 228), broad, cv2.LINE_AA)
+    img, broad = ui.ground_of(name, w * z, h * z), max(int(9 * k), 9)
+    cv2.polylines(img, Q, closed, ui.WHITE, broad + 14, cv2.LINE_AA)
+    cv2.polylines(img, Q, closed, ui.ASPHALT, broad, cv2.LINE_AA)
     for a in range(0, len(P) - 2, 5):                        # dashes in the middle, one every 10 cm
-        cv2.line(img, Q[0][a].tolist(), Q[0][a + 2].tolist(), ui.SOFT, 3, cv2.LINE_AA)
+        cv2.line(img, Q[0][a].tolist(), Q[0][a + 2].tolist(), (225, 225, 225), 3, cv2.LINE_AA)
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
 
 
@@ -121,27 +121,27 @@ class Page:
         words, color = KINDS[a["kind"]]
         photo, x = kept["photos"].get(f), 157
         if a.get("map"):
-            img[3:HIGH - 3, 3:152] = road_picture(a["map"], a["closed"], 149, HIGH - 6)
+            img[3:HIGH - 3, 3:152] = road_picture(a["map"], a["closed"], 149, HIGH - 6, f)
         elif photo is not None:
             img[44:44 + 79, 9:149] = photo
             cv2.rectangle(img, (9, 44), (148, 122), ui.EDGE, 1)
         ui.italic(img, words, x, 32, 15, color)
         if a["kind"] == "race" and a["pictures"]:
-            w = ui.italic(img, "%.2f" % a["laps"], x, 74, 32, ui.INK)
-            ui.italic(img, "LAPS", x + w + 4, 74, 12, ui.INK)
-            ui.text(img, "best %.1f s" % a["best"] if a["best"] else "no full lap", x, 101, 17, ui.INK, 500)
+            w = ui.italic(img, "%.2f" % a["laps"], x, 74, 32, ui.TEXT)
+            ui.italic(img, "LAPS", x + w + 4, 74, 12, ui.TEXT)
+            ui.text(img, "best %.1f s" % a["best"] if a["best"] else "no full lap", x, 101, 17, ui.TEXT, 500)
             if a.get("length"):
                 ui.text(img, "road %.1f m" % a["length"], x, 123, 15, ui.SOFT, 400)
         elif a["pictures"]:
-            w = ui.italic(img, minutes(max(a["seconds"], 1)), x, 74, 32, ui.INK)
-            ui.italic(img, "MIN", x + w + 4, 74, 12, ui.INK)
+            w = ui.italic(img, minutes(max(a["seconds"], 1)), x, 74, 32, ui.TEXT)
+            ui.italic(img, "MIN", x + w + 4, 74, 12, ui.TEXT)
             if a["kind"] == "warm-up":
-                ui.text(img, "road learned" if a["learned"] else "not finished", x, 101, 17, ui.INK if a["learned"] else ui.SOFT, 500)
+                ui.text(img, "road learned" if a["learned"] else "not finished", x, 101, 17, ui.TEXT if a["learned"] else ui.SOFT, 500)
             elif a["best"]:                                  # by hand
-                ui.text(img, "%.1f laps" % a["laps"], x, 101, 17, ui.INK, 500)
+                ui.text(img, "%.1f laps" % a["laps"], x, 101, 17, ui.TEXT, 500)
                 ui.text(img, "best %.1f s" % a["best"], x, 123, 15, ui.SOFT, 400)
         else:
-            ui.italic(img, "FILM ONLY", x, 70, 22, ui.INK)
+            ui.italic(img, "FILM ONLY", x, 70, 22, ui.TEXT)
         ui.text(img, date(a["day"], a["clock"]), x, 151, 15, ui.SOFT, 500)
         if f in self.rank:
             n = self.rank[f]
@@ -161,9 +161,9 @@ class Page:
         out, up, new = self.back.copy(), TOP - int(round(self.scroll)), 0
         for name, small, y in self.names:
             if TOP - HEAD < y + up < H:
-                w = ui.italic(out, name, LEFT, y + up + 40, 30, ui.INK)
+                w = ui.italic(out, name, LEFT, y + up + 40, 30, ui.TEXT)
                 w += 16 + ui.text(out, small, LEFT + w + 16, y + up + 39, 16, ui.SOFT, 400)
-                cv2.line(out, (LEFT + int(w) + 18, y + up + 33), (LEFT + 4 * WIDE + 3 * GAP, y + up + 33), ui.PALE, 1)
+                cv2.line(out, (LEFT + int(w) + 18, y + up + 33), (LEFT + 4 * WIDE + 3 * GAP, y + up + 33), ui.BLUE, 2)
         for f, x, y in self.places:
             if TOP - HIGH < y + up < H:
                 key, tiles = self.key_of(f), kept["tiles"]
@@ -178,8 +178,8 @@ class Page:
         if self.long:
             h = max(int((H - TOP - 16) * (H - TOP) / (self.long + H - TOP)), 40)
             self.bar = TOP + 8 + int((H - TOP - 16 - h) * self.scroll / self.long), h
-            cv2.line(out, (W - 14, TOP + 8), (W - 14, H - 8), ui.PALE, 4, cv2.LINE_AA)
-            cv2.line(out, (W - 14, self.bar[0]), (W - 14, self.bar[0] + h), ui.BLUE if self.pull is not None or self.app.at[0] > W - 26 else ui.INK, 6, cv2.LINE_AA)
+            cv2.line(out, (W - 14, TOP + 8), (W - 14, H - 8), ui.PAPER, 6, cv2.LINE_AA)
+            cv2.line(out, (W - 14, self.bar[0]), (W - 14, self.bar[0] + h), ui.YELLOW if self.pull is not None or self.app.at[0] > W - 26 else ui.WHITE, 6, cv2.LINE_AA)
         return out
 
     def lay(self, out, img, x, y, f):
@@ -194,7 +194,7 @@ class Page:
                     img[:31, :49] = rank
         out[a:b, x:x + WIDE] = img[a - y:b - y]
         if f == self.chosen:
-            cv2.rectangle(out, (x - 3, y - 3), (x + WIDE + 2, y + HIGH + 2), ui.INK, 4)
+            cv2.rectangle(out, (x - 3, y - 3), (x + WIDE + 2, y + HIGH + 2), ui.YELLOW, 4)
 
     def head(self, out):
         every, read, _ = self.known
@@ -203,11 +203,11 @@ class Page:
         if every:
             ui.text(out, "%d drives, %d races.  The roads are drawn as the car believed them." % (every, races) if read == every else "reading %d of %d ..." % (read, every), 166, 97, 16, ui.SOFT, 500)
         else:
-            ui.italic(out, "NO DRIVES FOUND", 640, 380, 46, ui.INK, "center")
+            ui.italic(out, "NO DRIVES FOUND", 640, 380, 46, ui.TEXT, "center")
             ui.text(out, "Drives of the car are looked for in Downloads and beside this program", 640, 420, 20, ui.SOFT, 400, "center")
         for q, chosen in zip(self.buttons, (False, not kept["best"], kept["best"])):
             q.draw(out, self.app.at, chosen)
-        cv2.line(out, (LEFT, TOP - 1), (LEFT + 4 * WIDE + 3 * GAP, TOP - 1), ui.PALE, 1)
+        ui.stripe(out, 0, TOP - 3, W)
         ui.tag(out, "REAL CAR")
 
     # ---- choosing

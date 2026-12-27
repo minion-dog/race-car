@@ -106,30 +106,31 @@ class Page:
                 cv2.circle(img, self.dots(self.mid[self.near(*at)][None])[0, 0].tolist(), 13 * 16, ui.BLUE, 3, cv2.LINE_AA, 4)
         if self.line is not None and len(self.line) > 1:            # while it is drawn: the pen, and how wide the road will be
             q = np.array(self.line, np.int32).reshape(-1, 1, 2)
-            wide = np.full_like(img, 255)
-            cv2.polylines(wide, [q], False, (225, 205, 170), int(2 * boards.HALF * K), cv2.LINE_AA)
-            img = cv2.min(img, wide)
-            cv2.polylines(img, [q], False, (200, 120, 0), 4, cv2.LINE_AA)
+            wide = np.zeros_like(img)
+            cv2.polylines(wide, [q], False, ui.RACE, int(2 * boards.HALF * K), cv2.LINE_AA)
+            img = cv2.max(img, wide)
+            cv2.polylines(img, [q], False, ui.YELLOW, 5, cv2.LINE_AA)
         if self.mid is None and self.line is None:
-            ui.text(img, "HOLD THE MOUSE BUTTON AND DRAW ONE LOOP", 640, 330, 34, ui.INK, 700, "center", ui.ITALIC)
+            ui.text(img, "HOLD THE MOUSE BUTTON AND DRAW ONE LOOP", 640, 330, 34, ui.TEXT, 700, "center", ui.ITALIC)
             ui.text(img, "Let go: the road closes by itself. The yellow car shows the real size.", 640, 368, 20, ui.SOFT, 500, "center")
         if inside and self.pull is None:
             self.draw_car(img, at)
         ui.italic(img, "DRAW YOUR OWN ROAD", 164, 70, 42)
         ui.tag(img, "SIMULATION")
         if self.mid is not None:
-            ui.text(img, "one lap %.1f m" % (len(self.mid) * boards.STEP / 100), 1240, 66, 22, ui.INK, 650, "right")
+            ui.text(img, "one lap %.1f m" % (len(self.mid) * boards.STEP / 100), 1240, 66, 22, ui.TEXT, 650, "right")
         for b in (self.undo, self.clear, self.smoother, self.back):
             b.draw(img, at)
         self.save.draw(img, at, self.save.on)
         if self.mid is not None:
             words = self.say or "Good road. Pull it with the mouse to change it, or let the car drive it."
             half = words.find(" ", len(words) // 2)
+            ui.sheet(img, 494, 642, 442, 58, ui.PAPER, 3)
             for i, part in enumerate((words[:half], words[half + 1:])):
-                ui.text(img, part, 722, 666 + 25 * i, 18, ui.ALERT if self.say else ui.INK, 650, "center")
+                ui.text(img, part, 726, 666 + 25 * i, 18, ui.ALERT if self.say else ui.TEXT, 650, "center")
             if self.say:                                            # a sign beside the red words
                 cv2.fillPoly(img, [np.int32([(506, 654), (526, 688), (486, 688)])], ui.ALERT, cv2.LINE_AA)
-                ui.text(img, "!", 506, 684, 22, ui.WHITE, 700, "center")
+                ui.text(img, "!", 506, 684, 22, ui.INK, 700, "center")
         return img
 
     def dots(self, P):
@@ -139,7 +140,7 @@ class Page:
     def draw_road(self, img):
         r = boards.road(self.mid)
         left, right = self.dots(r["left"]), self.dots(r["right"])
-        cv2.fillPoly(img, [left, right], (226, 222, 220), cv2.LINE_AA, 4)
+        cv2.fillPoly(img, [left, right], (92, 80, 74), cv2.LINE_AA, 4)
         if self.bad.any():                                          # the places that are not good
             red = img.copy()
             for i in np.nonzero(np.any([np.roll(self.bad, k) for k in range(-5, 6)], 0))[0]:      # and 2.5 cm more on both sides, so that it is seen
@@ -147,15 +148,15 @@ class Page:
                 cv2.fillConvexPoly(red, np.vstack([left[i], left[j], right[j], right[i]]), (70, 60, 255), cv2.LINE_8, 4)
             cv2.addWeighted(red, 0.65, img, 0.35, 0, dst=img)
         for q in (left, right):
-            cv2.polylines(img, [q], True, (40, 32, 36), 4, cv2.LINE_AA, 4)
+            cv2.polylines(img, [q], True, ui.WHITE, 5, cv2.LINE_AA, 4)
         for x, y, a, long in r["dash"]:
             d = 0.5 * long * np.array([math.cos(a), math.sin(a)])
-            cv2.polylines(img, [self.dots(np.array([(x, y) - d, (x, y) + d]))], False, (40, 32, 36), 3, cv2.LINE_AA, 4)
+            cv2.polylines(img, [self.dots(np.array([(x, y) - d, (x, y) + d]))], False, (235, 235, 235), 3, cv2.LINE_AA, 4)
         first = np.flatnonzero(self.bad & ~np.roll(self.bad, 1))    # a sign on every bad place: seen without its colour too
         for i in first[:12] if len(first) else np.flatnonzero(self.bad)[:1]:
             long = int(np.argmin(np.roll(self.bad, -i)))            # so many bad points one after the other
             x, y = (self.dots(self.mid[(i + long // 2) % len(self.mid)][None])[0, 0] / 16).astype(int).tolist()
-            cv2.fillPoly(img, [np.int32([(x, y - 19), (x + 20, y + 15), (x - 20, y + 15)])], ui.WHITE, cv2.LINE_AA)
+            cv2.fillPoly(img, [np.int32([(x, y - 19), (x + 20, y + 15), (x - 20, y + 15)])], ui.INK, cv2.LINE_AA)
             cv2.polylines(img, [np.int32([(x, y - 19), (x + 20, y + 15), (x - 20, y + 15)])], True, ui.ALERT, 3, cv2.LINE_AA)
             ui.text(img, "!", x, y + 12, 22, ui.ALERT, 700, "center")
 
@@ -261,13 +262,13 @@ class Page:
 
 
 def ground():
-    """The light floor with the empty sheet of paper"""
+    """The painted ground with the empty dark sheet"""
     img = ui.floor().copy()
     x1, y1 = int(X0 + WIDE * K), int(Y0 + HIGH * K)
-    ui.sheet(img, X0, Y0, x1 - X0, y1 - Y0, (244, 247, 248), 7)
+    ui.sheet(img, X0, Y0, x1 - X0, y1 - Y0, ui.PAPER, 7)
     for i in range(1, int(WIDE / 10)):
-        cv2.line(img, (int(X0 + 10 * i * K), Y0), (int(X0 + 10 * i * K), y1 - 1), (226, 228, 230), 1)
+        cv2.line(img, (int(X0 + 10 * i * K), Y0), (int(X0 + 10 * i * K), y1 - 1), (92, 52, 28), 1)
     for i in range(1, int(HIGH / 10) + 1):
-        cv2.line(img, (X0, int(y1 - 10 * i * K)), (x1 - 1, int(y1 - 10 * i * K)), (226, 228, 230), 1)
-    ui.text(img, "10 cm", X0 + 33, y1 - 8, 14, (170, 160, 165), 500)
+        cv2.line(img, (X0, int(y1 - 10 * i * K)), (x1 - 1, int(y1 - 10 * i * K)), (92, 52, 28), 1)
+    ui.text(img, "10 cm", X0 + 33, y1 - 8, 14, ui.SOFT, 500)
     return img
