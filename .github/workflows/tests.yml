@@ -1,10 +1,10 @@
-# Runs all tests on GitHub at every push. Windows, because the program and the tests use Windows calls. No car is needed.
+# Runs all tests on GitHub at every push. Windows, because the program and the tests use Windows calls. No car is needed. The tests that open a window stay switched off.
 name: tests
 on: [push, pull_request]
 jobs:
   tests:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40             # there are more than 50 simulated drives, and GitHub's computer has only a few cores
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -12,3 +12,5 @@ jobs:
           python-version: "3.12"
       - run: pip install numpy opencv-python
       - run: python -m unittest discover -s tests -v
+      - run: python -m unittest discover -s phone -v          # the page for a phone, also when a test above was red
+        if: always()
