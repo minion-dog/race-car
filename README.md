@@ -1,6 +1,7 @@
 # I2SE Ex4: a race car that learns the road by itself
 
 Assignment 4 of Introduction to Software Engineering, Ariel University, fall 2026.
+By Maor and Noam.
 
 <div dir="rtl">
 
