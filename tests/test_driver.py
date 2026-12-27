@@ -7,13 +7,16 @@ import ast
 import re
 import unittest
 
+import numpy as np
+
 import helpers
 import race_driver
 import lane
 from helpers import MOST_BACK, MOST_GAS, OLD_S, PROGRAM, STOP
 from real_look import INK_BESIDE
 from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
-from simulations import FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_look, held_before_bends, planned_speeds, throw_off
+from simulations import (FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_lap, first_look, held_before_bends, planned_speeds,
+                         throw_off)
 
 # =====================================================================
 # CONSTANTS
@@ -32,6 +35,7 @@ WRONG_INK = {                                                       # G, and the
     "dark road, G at once": background(first_look, 5731, "triangle", USUAL_SIGHT, 0.0, look=NIGHT_LANE),
     "bright board, misled while it stood": background(first_look, 5732, "oval", USUAL_SIGHT, 0.0, misled=True),
 }
+FIRST_LAPS = {name: [background(first_lap, seed, name, older=older) for older in (False, True)] for name, seed in {"rectangle": 5771, "bean": 5772}.items()}        # the same car on the same board twice
 TIGHT = LAB["white1"]                                               # its U-turn to the left is tighter than this car can turn: 16 cm at the least, where the middle of the road has less
 DRIVE = NEW["rectangle"]                                            # the warm-up lap and a race
 DELAYS = {"slowest car": NEW["S"], "quickest car": NEW["free, against the clock"]}
@@ -57,6 +61,9 @@ ROLLS_S = OLD_S + 0.3               # and it may not go further than it drives i
 ON_AGAIN_CM = 60.0                  # so far it must have driven 6 seconds after the pictures came again
 KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the way from one dash to the next
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
+SOONER = 0.9                        # the first lap must take less than this share of the time that it takes with the older speeds
+ROAD_CM, DASH_CM, HALF_CM = 100.0, 4.5, 6.0     # the road of wants(): so much of it is known, from one dash to the next, and from the dashes to the solid lines (cm)
+CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
 PACKED = r"[A-Za-z0-9+/=]{60,}"     # packed data looks like this: 60 or more letters and digits without a space
 CODE = {".py", ".bat"}              # what the program folder consists of
@@ -256,6 +263,29 @@ class ThrottleTest(unittest.TestCase):
         self.assertGreater(fast, LET_GO, "it lets go of the throttle, that is braking")
 
 
+class FirstLapTest(unittest.TestCase):
+    """The first lap may count: the 60 seconds can begin with it (R5, R6). So Race Car 13 drives it with 34 to 54 cm/s, not with 22 to 32."""
+
+    def test_tc_drv_22_first_lap_is_faster(self) -> None:
+        """TC-DRV-22: the same car on the same board, once as it is and once with the speeds of Race Car 12: now it races after less than 90 % of the time."""
+        for name, drives in FIRST_LAPS.items():
+            with self.subTest(name):
+                now, older = (q.result() for q in drives)
+                self.assertTrue(now["raced"], now["story"])
+                self.assertTrue(older["raced"], older["story"])
+                self.assertLess(now["seconds"], SOONER * older["seconds"], f"{now['story']}\n{older['story']}")
+
+    def test_tc_drv_23_careful_again(self) -> None:
+        """TC-DRV-23: a car that had to back up drives the rest of its first lap with the slower speeds of its gear, on straights and in bends. So does one that learns its road once more in the middle of a race."""
+        slow, fast = race_driver.GEARS[race_driver.FIRST - 1]["learn"]
+        for name, bend, usual in (("straight", 1e-6, fast), ("bend", CURVED, slow)):
+            with self.subTest(name):
+                self.assertGreater(wants(bend), 1.2 * usual, "the first lap is not faster than before")
+                self.assertLessEqual(wants(bend, backs=1), fast)
+                self.assertLess(wants(bend, backs=1), wants(bend))
+                self.assertEqual(wants(bend, backs=1), wants(bend, again=True))
+
+
 class NothingStoredTest(unittest.TestCase):
     """The car drives by its own camera only: nothing about any board is in the program (R1)."""
 
@@ -313,6 +343,23 @@ def throttle_after(car, v: float, goal: float = 35.0, soon: float = 25.0, bend: 
     """Returns the throttle byte for a car that drives v cm/s while its plan goes from `goal` to `soon` (cm/s), with its wheels turned for this bend (1/cm), after ten commands with the same measured speed."""
     throttle = race_driver.Throttle()
     return [throttle.byte(goal, v, car, bend, k / 25, v, soon) for k in range(10)][-1]
+
+
+def wants(bend: float, backs: int = 0, again: bool = False) -> float:
+    """The real driver in its warm-up lap on a road that bends like this everywhere (1/cm). It knows its place and a meter of dashes, it needs no pictures. Returns the speed that it wants (cm/s).
+
+    backs: so often it had to back up in this lap. again: it has a closed road already and learns it once more.
+    """
+    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, ROAD_CM, DASH_CM), 1000.0
+    n, own, driver.running, driver.backs = len(at), driver.lane, True, backs
+    own.p, own.s = np.stack([np.sin(bend * at) / bend, (1 - np.cos(bend * at)) / bend], 1), at.copy()
+    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
+    own.gap, own.half, own.quality, own.at = DASH_CM, [HALF_CM, HALF_CM], 1.0, 10.0
+    own.X[:5], own.car.t = [np.sin(bend * own.at) / bend, (1 - np.cos(bend * own.at)) / bend, bend * own.at, TURN_V, bend], t
+    own.track = object() if again else None
+    own.where()
+    driver.follow(t, t)
+    return driver.note[3]
 
 
 def longest_table(text: str) -> int:

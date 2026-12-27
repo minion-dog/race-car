@@ -553,6 +553,19 @@ def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dic
     return dict(out, forgets=driver.lane.track is None)
 
 
+def first_lap(seed: int, shape: str, older: bool = False) -> dict:
+    """The key G on a new road, until the race begins. older: with the speeds that its gear has for the warm-up lap, as until Race Car 12.
+
+    Returns after how many seconds it raced, and how the lap went.
+    """
+    race = new_race(seed, shape)
+    if older:
+        race.driver.other["learn"] = race.driver.g["learn"]
+    race.start()
+    race.run(WARM_S, word="RACE")
+    return dict(raced=race.command[2] == "RACE", seconds=race.t, story=race.story())
+
+
 def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> dict:
     """In the race nothing in the pictures seems to fit any more, as after the hole in the WiFi in drive 000547. The program gives its place up, looks for it while it drives on, and races again.
     For the first `unsure` seconds it cannot be sure of any place, as on a road with pieces that look alike.

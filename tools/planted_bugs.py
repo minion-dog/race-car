@@ -161,6 +161,9 @@ BUGS = [
     Bug("The throttle has no limit", "race_driver.py", [("else min(max(gas, 0x80), MOST_GAS)", "else max(gas, 0x80)")], "TC-THR-5"),
     Bug("Nobody learns what a step over the table gives", "lane.py", [("ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.04", "ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.0")], "TC-THR-6"),
     Bug("What a step over the table gives goes on into the next drive", "lane.py", [("self.above = ABOVE ", "self.above = getattr(self, \"above\", ABOVE) ")], "TC-THR-7"),
+    Bug("The first lap is as slow as in Race Car 12", "race_driver.py", [("WARM = 34.0, 54.0 ", "WARM = 22.0, 32.0 ")], "TC-DRV-22"),
+    Bug("The car had to back up, and the first lap goes on just as fast", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if lane.track is None and")], "TC-DRV-23"),
+    Bug("The road is learned once more in the race, as fast as a first lap", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if not self.backs and")], "TC-DRV-23"),
     Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
 ]
 
