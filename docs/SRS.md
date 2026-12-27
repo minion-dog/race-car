@@ -257,7 +257,7 @@
 | To Do 6 | סימון על סרטון אמיתי | `overlay.mp4` של כל נסיעה, FR-37 |
 | To Do 7 | אימון ומדד | [`DESIGN.md`](DESIGN.md), חלק 11 |
 | To Do 8 | איך בודקים | [`TESTING.md`](TESTING.md) |
-| To Do 9 | מרוצים מוקלטים: מקור, סימון, וטבלה עם זמן, תמונה, היגוי ומהירות | `original.mp4`, `overlay.mp4` ו-`drive.csv`. ההקלטות לא ב-git כי הן גדולות. הקישור: [`README.md`](../README.md) |
+| To Do 9 | מרוצים מוקלטים: מקור, סימון, וטבלה עם זמן, תמונה, היגוי ומהירות | `original.mp4`, `overlay.mp4` ו-`drive.csv`. ההקלטות לא ב-git כי הן גדולות. עוד אין קישור |
 | To Do 10 | הדגמה מוקלטת היטב | עוד אין קישור |
 | To Do 11 | מסקנות | [`CONCLUSIONS.md`](CONCLUSIONS.md) |
 
