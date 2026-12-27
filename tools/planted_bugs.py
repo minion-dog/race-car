@@ -154,6 +154,8 @@ BUGS = [
     Bug("The title of the program was forgotten in the new version", "race_car.py", [("60.0, 120.0, \"Race Car ", "60.0, 120.0, \"Old Race Car ")], "TC-COD-5"),
     Bug("The simulator takes the turn that a hand made for one that the car drove", "../sim/sim.py", [("self.walls.last = [], None, None, None", "_ = [], None, None, None")], "TC-SIM-1"),
     # ---- what is new in Race Car 13: every bug takes one change out again
+    Bug("Nobody learns how much half-turned wheels hold the car", "lane.py", [("STICKS_MOST, STICKS_RATE, WEAK = 2.0, 0.04, 40.0", "STICKS_MOST, STICKS_RATE, WEAK = 2.0, 0.0, 40.0")], "TC-THR-1"),
+    Bug("What was learned about the wheels goes on into the next drive", "lane.py", [("self.stick = 1.0 ", "self.stick = getattr(self, \"stick\", 1.0) ")], "TC-THR-2"),
     Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
 ]
 
