@@ -1,5 +1,5 @@
-"""The look that all pages share: a light floor, sheets of paper with a real shadow on it, dark ink, one blue. Colours, text, sheets, buttons, keys.
-Colour never says something alone: what is chosen is dark and has a tick, what is wrong has a word and a sign."""
+"""The look that all pages share, like the paint of a race car: bright blue with slanted bands, dark blue plates, yellow for the main thing, a little red. Colours, text, sheets, buttons, keys.
+Colour never says something alone: what is chosen has a tick or a thick frame, what is wrong has a word and a sign."""
 import os
 from functools import lru_cache
 
@@ -8,7 +8,10 @@ import numpy as np
 
 W, H = 1280, 720
 NIGHT, CYAN, PINK, YELLOW, GREEN, ORANGE, RED, WHITE, GREY = (44, 40, 38), (240, 220, 60), (200, 60, 230), (40, 215, 255), (90, 230, 90), (30, 150, 255), (60, 50, 255), (255, 255, 255), (150, 140, 145)      # BGR; the bright ones are for the instruments on their dark strips
-INK, SOFT, PALE, PAPER, EDGE, BLUE, ALERT = (46, 36, 30), (110, 100, 94), (176, 172, 168), (246, 249, 250), (200, 205, 208), (184, 88, 14), (30, 40, 178)      # and these are for paper: dark ink, soft ink, switched off, the paper, its edge, the blue, what is wrong
+INK, TEXT, SOFT, PALE, PAPER, EDGE, BLUE, ALERT = (46, 28, 18), (255, 255, 255), (246, 222, 196), (214, 168, 134), (62, 30, 14), (150, 84, 34), (250, 212, 70), (140, 150, 255)      # dark ink (on yellow and for asphalt), letters, softer letters, switched off, the dark blue plates, their edge, the light blue, what is wrong
+ASPHALT, PINKISH = (62, 52, 48), (190, 130, 250)                    # the roads in the lists; the ground of a pink board
+RACE, DEEP, LIGHT = (214, 74, 16), (150, 44, 8), (242, 104, 30)     # the paint: race blue, its dark and its light bands
+LIVERY = (250, 196, 24), (40, 215, 255), (72, 78, 245), (110, 214, 60), (240, 130, 40)      # bright grounds under the roads in the lists: light blue, yellow, red, green, blue. Only to look at, they mean nothing
 LEFT, UP, RIGHT, DOWN, ESC, ENTER, SPACE, BACKSPACE, DELETE = 0x250000, 0x260000, 0x270000, 0x280000, 27, 13, 32, 8, 0x2E0000      # what cv2.waitKeyEx gives on Windows
 
 
@@ -32,7 +35,7 @@ def lean(words, size, weight):
     return cv2.warpAffine(mask, np.float32([[1, -0.2, 0.2 * base], [0, 1, 0]]), mask.shape[::-1]), wide, base
 
 
-def text(img, words, x, y, size=22, color=INK, weight=500, align="left", face=SANS):
+def text(img, words, x, y, size=22, color=TEXT, weight=500, align="left", face=SANS):
     """One line of text; y is the line it stands on, size in pixels, weight 300 thin to 700 fat, face=ITALIC slanted. Gives its width"""
     size, weight = int(size), min(int(weight), 700)
     if face != ITALIC:
@@ -49,20 +52,44 @@ def text(img, words, x, y, size=22, color=INK, weight=500, align="left", face=SA
     return wide
 
 
-def italic(img, words, x, y, size, color=INK, align="left"):
+def italic(img, words, x, y, size, color=TEXT, align="left"):
     """A heading: slanted and fat. Gives its width"""
     return text(img, words, x, y, size, color, 700, align, ITALIC)
 
 
+def slant(x0, x1, y0=0, y1=H, lean=0.36):
+    """The corners of a slanted band: x0 to x1 at the top y0, further left at the bottom"""
+    d = lean * (y1 - y0)
+    return np.round(np.array([(x0, y0), (x1, y0), (x1 - d, y1), (x0 - d, y1)]) * 16).astype(np.int32)
+
+
 @lru_cache(1)
 def floor():
-    """The ground of every page: the light floor of a quiet room, the light of three windows falls on it. Take a copy to draw on"""
-    y, x = np.mgrid[0:H, 0:W].astype(np.float32)
-    light, windows = 219 - 14 * x / W - 16 * y / H, np.zeros((H, W), np.uint8)
-    for k in range(3):
-        cv2.fillConvexPoly(windows, np.int32([(-60 + 330 * k, -30), (210 + 330 * k, -30), (640 + 330 * k, 750), (370 + 330 * k, 750)]), 255)
-    light += cv2.GaussianBlur(windows, (0, 0), 24).astype(np.float32) / 255 * 13 + np.random.default_rng(3).normal(0, 1.2, (H, W)).astype(np.float32)
-    return np.clip(light[..., None] + np.float32((-2, 0, 1)), 0, 255).astype(np.uint8)
+    """The ground of every page: race blue with slanted bands and thin lines of speed. Take a copy to draw on"""
+    img = np.full((H, W, 3), RACE, np.uint8)
+    for x0, x1, color in ((-40, 120, DEEP), (330, 640, LIGHT), (700, 740, DEEP), (900, 1240, DEEP), (1290, 1350, LIGHT), (1400, 1600, LIGHT)):
+        cv2.fillConvexPoly(img, slant(x0, x1), color, cv2.LINE_AA, 4)
+    rng, lines = np.random.default_rng(5), img.copy()
+    for _ in range(34):
+        x, y, long = int(rng.integers(-100, W)), int(rng.integers(0, H)), int(rng.integers(60, 340))
+        cv2.fillConvexPoly(lines, slant(x, x + long, y, y + int(rng.integers(2, 5))), (255, 190, 110), cv2.LINE_AA, 4)
+    img = cv2.addWeighted(lines, 0.30, img, 0.70, 0)
+    dark = 1.0 - 0.16 * np.linspace(0, 1, H, dtype=np.float32)[:, None, None]      # a little darker below
+    return np.clip(img * dark, 0, 255).astype(np.uint8)
+
+
+def ground_of(name, w, h, color=None):
+    """A bright ground with one slanted band for the picture of a road; the same name always gets the same colour"""
+    color = color or LIVERY[sum(ord(c) * (i + 3) for i, c in enumerate(str(name))) % len(LIVERY)]
+    img = np.full((h, w, 3), color, np.uint8)
+    cv2.fillConvexPoly(img, slant(0.62 * w, 0.88 * w, 0, h), [min(255, int(c + 0.28 * (255 - c))) for c in color], cv2.LINE_AA, 4)
+    return img
+
+
+def stripe(img, x, y, w):
+    """The double stripe under the head of a page: yellow and red"""
+    cv2.rectangle(img, (int(x), int(y) - 3), (int(x + w), int(y)), YELLOW, -1)
+    cv2.rectangle(img, (int(x), int(y) + 1), (int(x + w), int(y) + 2), RED, -1)
 
 
 @lru_cache(300)
@@ -121,11 +148,23 @@ class Button:
     def inside(self, x, y):
         return self.on and self.x <= x < self.x + self.w and self.y <= y < self.y + self.h
 
+    def plate(self, img, y, ground, edge, lift):
+        """The slanted plate with its shadow"""
+        q = slant(self.x + 0.2 * self.h, self.x + self.w, y, y + self.h, 0.2)
+        a, b, c, d = max(y - 4, 0), min(y + self.h + 14, H), max(self.x - 14, 0), min(self.x + self.w + 18, W)
+        dark = np.zeros((b - a, d - c), np.uint8)
+        cv2.fillConvexPoly(dark, q - (16 * (c - lift // 2), 16 * (a - lift)), 110, cv2.LINE_AA, 4)
+        part = img[a:b, c:d]
+        cv2.multiply(part, cv2.cvtColor(255 - cv2.GaussianBlur(dark, (0, 0), 1 + 0.9 * lift), cv2.COLOR_GRAY2BGR), dst=part, scale=1 / 255)
+        cv2.fillConvexPoly(img, q, ground, cv2.LINE_AA, 4)
+        if edge is not None:
+            cv2.polylines(img, [q], True, edge, 2, cv2.LINE_AA, 4)
+
     def draw(self, img, at=(-1, -1), chosen=False):
         near, main = self.inside(*at), self.color in (YELLOW, RED) and self.on
-        ground = self.color if main else NIGHT if chosen and self.on else (255, 255, 255) if near else PAPER
-        color = PALE if not self.on else WHITE if chosen and not main or self.color == RED else INK
-        sheet(img, self.x, self.y - (1 if near else 0), self.w, self.h, ground, 1 if not self.on else 4 if near else 3 if self.h > 34 else 2, INK if near else EDGE if not main else None)
+        ground = (170, 240, 255) if self.color == YELLOW and main and near else self.color if main else BLUE if chosen and self.on else EDGE if near else PAPER
+        color = PALE if not self.on else INK if chosen or self.color == YELLOW and main else WHITE
+        self.plate(img, self.y - (1 if near else 0), ground, WHITE if near else None if main else EDGE, 1 if not self.on else 4 if near else 3 if self.h > 34 else 2)
         tick, s = chosen and not main and self.w > 100, self.size    # on a small button there is no room for it: dark instead of light says it too
         wide, room = cv2.getTextSize((W, H), self.words, (0, 0), SANS, s, 650)[2], self.w - 18 - (1.1 * s if tick else 0)
         s = s if wide <= room else int(s * room / wide)             # words that are too long for the button get smaller
@@ -133,7 +172,7 @@ class Button:
         wide = text(img, self.words, x + (s * 0.45 if tick else 0), y, s, color, 650, "center")
         if tick:                                                    # seen without its colour too
             a = x - wide / 2 - s * 0.25
-            cv2.polylines(img, [np.round(np.array([(a - 0.45 * s, y - 0.32 * s), (a - 0.25 * s, y - 0.1 * s), (a + 0.12 * s, y - 0.6 * s)]) * 16).astype(np.int32)], False, WHITE, max(round(s / 9), 2), cv2.LINE_AA, 4)
+            cv2.polylines(img, [np.round(np.array([(a - 0.45 * s, y - 0.32 * s), (a - 0.25 * s, y - 0.1 * s), (a + 0.12 * s, y - 0.6 * s)]) * 16).astype(np.int32)], False, INK, max(round(s / 9), 2), cv2.LINE_AA, 4)
 
     def hit(self, event, x, y):
         return event == cv2.EVENT_LBUTTONDOWN and self.inside(x, y)

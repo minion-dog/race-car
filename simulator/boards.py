@@ -113,14 +113,16 @@ def small_picture(b, w, h):
     lo, hi = (P @ turn).min(0), (P @ turn).max(0)
     k = f * min((w - 26) / (hi[0] - lo[0]), (h - 22) / (hi[1] - lo[1]))
     dot = lambda Q: np.round((Q @ turn - (lo + hi) / 2) * (k, -k) + (f * w / 2, f * h / 2)).astype(np.int32).reshape(-1, 1, 2)
-    img = np.full((f * h, f * w, 3), b.paper, np.uint8)
-    cv2.fillPoly(img, [dot(b.left), dot(b.right)], [0.89 * c for c in b.paper], cv2.LINE_AA)
-    cv2.polylines(img, [dot(b.left), dot(b.right)], True, ui.INK, f + 1, cv2.LINE_AA)
+    img = ui.ground_of(b.name, f * w, f * h, ui.PINKISH if tuple(b.paper) == tuple(PINK) else None)
+    road = [dot(b.left), dot(b.right)]
+    cv2.polylines(img, road, True, ui.WHITE, 5 * f, cv2.LINE_AA)    # white rims, dark asphalt
+    cv2.fillPoly(img, road, ui.ASPHALT, cv2.LINE_AA)
+    cv2.polylines(img, road, True, ui.WHITE, f + 1, cv2.LINE_AA)
     for x, y, a, long in b.dash[:, :4]:
         d = 0.5 * long * np.array([math.cos(a), math.sin(a)])
-        cv2.polylines(img, [dot(np.array([(x, y) - d, (x, y) + d]))], False, (92, 86, 82), 1 if k < 2.4 * f else f, cv2.LINE_AA)
-    a, c = dot(b.left[:1])[0, 0], dot(b.right[:1])[0, 0]            # the start: a blue line across the road
-    cv2.line(img, tuple(int(q) for q in a), tuple(int(q) for q in c), ui.BLUE, 4 * f, cv2.LINE_AA)
+        cv2.polylines(img, [dot(np.array([(x, y) - d, (x, y) + d]))], False, (225, 225, 225), 1 if k < 2.4 * f else f, cv2.LINE_AA)
+    a, c = dot(b.left[:1])[0, 0], dot(b.right[:1])[0, 0]            # the start: a thick white line across the road
+    cv2.line(img, tuple(int(q) for q in a), tuple(int(q) for q in c), ui.WHITE, 5 * f, cv2.LINE_AA)
     return cv2.resize(img, (w, h), interpolation=cv2.INTER_AREA)
 
 
