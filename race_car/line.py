@@ -52,7 +52,7 @@ def comes_out(k, d, left, right):
 
 
 class Line:
-    def __init__(self, x, y, th, left, right, limits, top, grip, strong=STRONG, up=UP, gently=GENTLY, spare=SPARE, near=NEAR, share=SHARE, knot=KNOT, firm=FIRM, calm=CALM, rounds=40, keep=((-1.0, 1.0), (1.0, 1.0)), crawl=20.0, **_):
+    def __init__(self, x, y, th, left, right, limits, top, grip, strong=STRONG, up=UP, gently=GENTLY, spare=SPARE, near=NEAR, share=SHARE, knot=KNOT, firm=FIRM, calm=CALM, rounds=40, keep=((-1.0, 1.0), (1.0, 1.0)), crawl=26.0, **_):
         self.x, self.y, self.th = (np.asarray(q, float) for q in (x, y, th))
         self.nx, self.ny, self.m = -np.sin(self.th), np.cos(self.th), len(self.x)
         self.left, self.right = (np.broadcast_to(np.asarray(q, float), self.x.shape) for q in (left, right))

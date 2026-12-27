@@ -47,6 +47,7 @@ MORE_CM = 0.25                      # so much more room to the lines the path mu
 EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
+IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
 
 # =====================================================================
 # PUBLIC
@@ -146,6 +147,16 @@ class SharpTurnTest(unittest.TestCase):
         ways = {least: into_the_u_turn(driver, board, least) for least in (BARELY, (99.0, SAFE))}
         self.assertTrue(backs_up(driver, ways[BARELY]), "its wheels come over the line and it drives on")
         self.assertFalse(backs_up(driver, ways[99.0, SAFE]), "it backs up although everything fits")
+
+    def test_tc_trn_10_not_slower_than_needed(self) -> None:
+        """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
+
+        Until Race Car 13 it was 20: the car crept through the U-turn although it backs up there anyway. Faster is not better: with 32 it left the road more often (simulation, 20 races each).
+        """
+        tight, _, (_, _, speed) = planned("white1")
+        self.assertTrue(tight.any(), "no turn of this board is too tight, so this shows nothing")
+        self.assertAlmostEqual(IN_TIGHT_V, speed[tight].min(), delta=0.5)
+        self.assertGreater(speed.min(), IN_TIGHT_V - 0.5)
 
 
 # =====================================================================

@@ -179,6 +179,8 @@ BUGS = [
     Bug("driving by hand: a car that pulls to one side is not noticed", "../manual_car/manual_car.py", [("MIDDLE, MIDDLE_MOST = 0.06, 0.035", "MIDDLE, MIDDLE_MOST = 0.0, 0.035")], "TC-MAN-8"),
     Bug("driving by hand: a fast car turns as sharply as a slow one", "../manual_car/manual_car.py", [("aim = turn * most", "aim = turn")], "TC-MAN-9"),
     Bug("driving by hand: a mistake in the program, and the car keeps its last throttle", "../manual_car/manual_car.py", [("        self.steer = self.gas = 0x80\n        self.stop()\n", "        self.steer = self.gas = 0x80\n")], "TC-MAN-10"),
+    # ---- what is new in Race Car 14: the bug takes the change out again
+    Bug("In a turn that is tighter than the car can it creeps, as until Race Car 13", "line.py", [("crawl=26.0", "crawl=20.0")], "TC-TRN-10"),
 ]
 
 # =====================================================================
