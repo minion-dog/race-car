@@ -10,6 +10,10 @@ Drives/
 *.npz
 # These three are only for the simulator, the program never reads them (docs/DESIGN.md, part 10)
 !sim/maps/*.npz
+# The race simulator: its 3D room, its times and the made-up practice roads. Real boards stay out
+!simulator/world.npz
+!simulator/sim/real_times.npz
+!simulator/maps/practice/*.npz
 
 # Python
 __pycache__/
