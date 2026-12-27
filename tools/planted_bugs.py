@@ -182,6 +182,8 @@ BUGS = [
     # ---- what is new in Race Car 14: the bug takes the change out again
     Bug("In a turn that is tighter than the car can it creeps, as until Race Car 13", "line.py", [("crawl=26.0", "crawl=20.0")], "TC-TRN-10"),
     Bug("A report of some tests looks like the report of a whole run", "../tools/test_report.py", [("if wanted else []), NOTE,", "if False else []), NOTE,")], "TC-COD-6"),
+    # ---- what is new in Race Car 15
+    Bug("The light of the lamps counts as floor again", "moved.py", [("/ 40, -1.5, 0.0) * self.there", "/ 40, -1.5, 1.0) * self.there")], "TC-MOV-1"),
 ]
 
 # =====================================================================

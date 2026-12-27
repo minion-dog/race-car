@@ -52,9 +52,9 @@ class Moved:
         return g if g.ndim == 2 else cv2.cvtColor(g, cv2.COLOR_BGR2GRAY)
 
     def above(self, img):
-        """The floor from above: 0 = like what is around it, down to -1.5 = ink"""
+        """The floor from above: 0 = like what is around it or brighter, down to -1.5 = ink. The light of the lamps lies on the paper but drives along with the car: it counts for nothing"""
         g = self.look(img).astype(np.float32)
-        return np.clip((g - cv2.blur(g * self.there, (31, 31)) / self.count) / 40, -1.5, 1.0) * self.there
+        return np.clip((g - cv2.blur(g * self.there, (31, 31)) / self.count) / 40, -1.5, 0.0) * self.there
 
     def see(self, img, turn, dt, v, back=False):
         old, self.old = self.old, self.above(img)
