@@ -20,6 +20,7 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 - The room is drawn by the graphics card with OpenGL 3.3 through `ctypes`: nothing to install, no internet needed on the WiFi of the car.
 - When the graphics card cannot do that, a simpler drawing takes over by itself (`car3d.py`).
 - The menus look like the paint of a race car: bright blue, slanted bands, yellow and red. The instruments while driving are untouched by it (compared pixel by pixel).
+- Every map stands in one of five worlds: lab, sports hall, garage, sunset, night (`worlds.py`: floor, walls, light). Key 4 or the button before the start changes it. The road and the race stay the same.
 - Colour never carries a meaning alone: there is always a word or a sign too.
 - The outlines of the real boards and the recordings are not in this repository. Here the list shows 28 made-up practice roads.
 

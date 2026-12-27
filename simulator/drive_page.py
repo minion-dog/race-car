@@ -16,6 +16,7 @@ import boards
 import world3d
 import hud
 import ui
+from worlds import WORLDS
 from engine import RACE_S, Engine, standing
 
 HERE = Path(__file__).resolve().parent
@@ -110,7 +111,8 @@ class Page:
         self.b_who = [ui.Button(self.name, x + 24, y + 176, 212, 52, ui.BLUE, 20), ui.Button("YOU", x + 244, y + 176, 212, 52, ui.BLUE, 20)]
         self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 20), ui.Button("THE OTHER WAY", x + 244, y + 276, 212, 52, ui.BLUE, 20)]
         self.b_start = ui.Button("START", x + 24, y + 364, w - 48, 84, ui.YELLOW, 42)
-        self.b_back = ui.Button("OTHER MAP", x + 24, y + 466, w - 48, 40, size=18)
+        self.b_world = ui.Button("", x + 24, y + 466, 268, 40, size=17)
+        self.b_back = ui.Button("OTHER MAP", x + 300, y + 466, 156, 40, size=17)
         self.b_view = [ui.Button(words, 330 + 98 * i, 680, 92, 28, ui.BLUE, 15) for i, (_, words) in enumerate(VIEWS)]
         self.b_speed = [ui.Button("%dx" % s, 642 + 50 * i, 680, 44, 28, size=15) for i, s in enumerate(SPEEDS)]
         self.b_pause = ui.Button("PAUSE", 808, 680, 80, 28, size=15)
@@ -261,6 +263,8 @@ class Page:
         if self.reverse and self.who == "program":
             ui.text(img, "!  This way is harder: the real car pulls to the right.", 54, 447, 16, ui.ALERT, 600)
         self.b_start.draw(img, self.app.at)
+        self.b_world.words = "4  WORLD: %s" % WORLDS[self.map.world]["name"]
+        self.b_world.draw(img, self.app.at)
         self.b_back.draw(img, self.app.at)
         ui.sheet(img, 28, 636, 480, 36, lift=3)
         ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "ENTER = start.   Drive with the arrow keys or the mouse", 268, 660, 14, ui.SOFT, 500, "center")
@@ -332,6 +336,11 @@ class Page:
             self.who, self.reverse = who, reverse
             self.new_world()
 
+    def other_world(self):
+        """The next room for this map; the road and the race stay the same"""
+        self.map.world = (self.map.world + 1) % len(WORLDS)
+        self.scene.world = WORLDS[self.map.world]
+
     def begin(self):
         """Off it goes: 3, 2, 1"""
         if self.engine is None:
@@ -350,6 +359,8 @@ class Page:
                 self.choose(who="program" if k == ord("1") else "you")
             elif k == ord("3"):
                 self.choose(reverse=not self.reverse)
+            elif k == ord("4"):
+                self.other_world()
             elif k in (ui.LEFT, ui.RIGHT):
                 self.choose(who="program" if k == ui.LEFT else "you")
             elif k in (ui.UP, ui.DOWN):
@@ -375,6 +386,8 @@ class Page:
                     return self.choose(reverse=bool(i))
             if self.b_start.hit(event, x, y):
                 self.begin()
+            elif self.b_world.hit(event, x, y):
+                self.other_world()
             elif self.b_back.hit(event, x, y):
                 self.app.go("maps", show=self.map.key)
         elif self.step == "drive":
