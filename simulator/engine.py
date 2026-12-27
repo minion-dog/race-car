@@ -307,7 +307,8 @@ class Show:
     def learned(self, pose):
         """What the program knows of the road, laid over the true board: it has its own idea of where things are, here its car is put on the true car"""
         m = (self.driver.seen_map() or {}) if self.driver is not None else {}
-        out = dict(mid=None, edges=[], plan=None, whole=None, closed=bool(m.get("closed")))
+        lens = getattr(sys.modules.get("lane"), "LENS", None)          # how the camera sits, as the program has measured it: with that its map lies right in its picture
+        out = dict(mid=None, edges=[], plan=None, whole=None, closed=bool(m.get("closed")), pose=tuple(float(q) for q in pose), lens=None if lens is None else [float(q) for q in lens])
         if m.get("car") is None:
             return out
         x, y, th = (float(q) for q in m["car"][:3])

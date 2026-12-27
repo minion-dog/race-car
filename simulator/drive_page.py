@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 import boards
+import detection
 import world3d
 import hud
 import ui
@@ -107,6 +108,7 @@ class Page:
         self.app, self.map, self.who, self.reverse = app, boards.find(board), who, reverse
         self.view, self.speed, self.pause, self.keys, self.early = 0, 1, False, Keys(), []
         self.name, self.engine, self.scene, self.step, self.wheel, self.go = program_name(), None, None, "loading", None, 0
+        self.look = detection.Look()
         x, y, w = 28, 96, 480
         self.b_who = [ui.Button(self.name, x + 24, y + 176, 212, 52, ui.BLUE, 20), ui.Button("YOU", x + 244, y + 176, 212, 52, ui.BLUE, 20)]
         self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 20), ui.Button("THE OTHER WAY", x + 244, y + 276, 212, 52, ui.BLUE, 20)]
@@ -203,9 +205,7 @@ class Page:
             img[:SKY] = room[:SKY]
             far = img[SKY:SKY + MISTY]
             far[:] = cv2.blendLinear(np.ascontiguousarray(room[SKY:]), np.ascontiguousarray(far), self.much, 1 - self.much)
-            for u, v in self.seen.get("marks") or ():               # the dashes that the program has found in it
-                cv2.circle(img, (int(2 * u), int(2 * v)), 10, ui.BLUE, 3, cv2.LINE_AA)
-            return img
+            return self.look.draw(img, self.seen)                   # what the program has found in it, and its path
         seen = self.seen or {}
         plan = seen["whole"] if view == "above" and seen.get("whole") is not None else seen.get("plan")
         if plan is not None:
