@@ -156,6 +156,11 @@ BUGS = [
     # ---- what is new in Race Car 13: every bug takes one change out again
     Bug("Nobody learns how much half-turned wheels hold the car", "lane.py", [("STICKS_MOST, STICKS_RATE, WEAK = 2.0, 0.04, 40.0", "STICKS_MOST, STICKS_RATE, WEAK = 2.0, 0.0, 40.0")], "TC-THR-1"),
     Bug("What was learned about the wheels goes on into the next drive", "lane.py", [("self.stick = 1.0 ", "self.stick = getattr(self, \"stick\", 1.0) ")], "TC-THR-2"),
+    Bug("Every car is taken for one with a weak battery", "lane.py", [("v = (v / self.power + self.held(bend)) / self.left(bend)", "v = (v / 0.7 + self.held(bend)) / self.left(bend)")], "TC-THR-3"),
+    Bug("The throttle ends at 0xB4 also for a weak car, as until Race Car 12", "lane.py", [("ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4,", "ABOVE_MOST, ABOVE_RATE = 0xB4, 0.4,")], "TC-THR-4"),
+    Bug("The throttle has no limit", "race_driver.py", [("else min(max(gas, 0x80), MOST_GAS)", "else max(gas, 0x80)")], "TC-THR-5"),
+    Bug("Nobody learns what a step over the table gives", "lane.py", [("ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.04", "ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.0")], "TC-THR-6"),
+    Bug("What a step over the table gives goes on into the next drive", "lane.py", [("self.above = ABOVE ", "self.above = getattr(self, \"above\", ABOVE) ")], "TC-THR-7"),
     Bug("Another board lies there and nobody pressed N: the clock runs from the key on, as in Race Car 12", "race_car.py", [("if raced < SAME or race is None: ", "if race is None: ")], "TC-PLY-2"),
 ]
 

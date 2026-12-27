@@ -14,6 +14,7 @@ import unittest
 
 import helpers
 import lane
+import race_driver
 
 # =====================================================================
 # CONSTANTS
@@ -22,9 +23,15 @@ import lane
 STRAIGHT, HALF_RIGHT = 0x80, 0xAD   # steering bytes: straight ahead, and the wheels half way to the right
 WEAK_GAS = 0x92                     # with this throttle the table says 22 cm/s straight ahead
 HELD_V, FREE_V = 6.0, 20.0          # half right with it: the real cars came to 5 to 10 cm/s. A car whose wheels do not rub would come to 20 (cm/s)
+TABLE_END = 0xB4                    # the last throttle that was measured
+MORE_GAS = 0xC0                     # twelve steps more
+STEP_GIVES = 1.2                    # so much faster every step makes the car if it goes on like the last ones of the table (cm/s)
+GOOD, WEAK = 1.0, 0.7               # battery: the table was measured with a good one, a weak one leaves 70 % of the speed
 RATE = 30                           # pictures a second
 LEARN_S = 3.0                       # after so long it must know it: that is one bend and a half of a warm-up lap (s)
 EXACT = 3.0                         # so exactly (cm/s)
+FASTEST = 80.0                      # no gear that the program chooses by itself plans more than this (cm/s)
+SLOWER = 20.0                       # a car that is so much slower than its plan is too slow (cm/s)
 
 # =====================================================================
 # PUBLIC
@@ -49,6 +56,49 @@ class TurnedWheelsTest(unittest.TestCase):
     def test_tc_thr_2_next_drive_begins_with_the_table(self) -> None:
         """TC-THR-2: the next start forgets what the wheels held: the battery, the floor or the whole car may be another one, and 3 seconds are enough to learn it again."""
         learned, left = after_the_next_start(HALF_RIGHT, WEAK_GAS, HELD_V)
+        self.assertGreater(learned, EXACT / 2, "it has learned nothing, so this shows nothing")
+        self.assertAlmostEqual(0.0, left, places=6)
+
+
+class WeakBatteryTest(unittest.TestCase):
+    """More throttle than the table knows (R6, R7).
+
+    Until Race Car 12 no command had more throttle than 0xB4. The requirement changed on 27 Dec: with a weak battery the car could not reach its planned speed any more. Now the limit is 0xC8.
+    """
+
+    def test_tc_thr_3_a_car_that_is_fast_enough_gets_no_more(self) -> None:
+        """TC-THR-3: a car with a good battery drives as fast as planned. It never gets more throttle than 0xB4, in no gear that the program chooses by itself."""
+        for v in range(20, int(FASTEST) + 1, 5):
+            with self.subTest(f"{v} cm/s"):
+                self.assertLessEqual(given(GOOD, float(v), float(v)), TABLE_END)
+
+    def test_tc_thr_4_a_car_that_is_too_slow_gets_more(self) -> None:
+        """TC-THR-4: with a weak battery the car is 20 cm/s slower than its plan: it gets more than 0xB4. When it has reached a slower plan it does not."""
+        self.assertGreater(given(WEAK, FASTEST, FASTEST - SLOWER), TABLE_END)
+        self.assertLessEqual(given(WEAK, FASTEST / 2, FASTEST / 2), TABLE_END)
+
+    def test_tc_thr_5_never_more_than_the_limit(self) -> None:
+        """TC-THR-5: whatever the plan, the speed, the battery and the bend are: no command has more throttle than 0xC8. Also when the car believes that a step more gives nothing."""
+        for power in (0.7, 0.85, 1.0, 1.35):
+            for gives in (0.0, lane.ABOVE, lane.ABOVE_MOST):
+                for bend in (lane.BEND[0], 0.0, lane.BEND[-1]):
+                    for goal in (20.0, 60.0, 95.0):
+                        for v in (0.0, 10.0, 40.0, 90.0):
+                            self.assertLessEqual(given(power, goal, v, bend, gives), helpers.MOST_GAS, f"battery {power}, plan {goal} cm/s, speed {v} cm/s")
+
+    def test_tc_thr_6_learns_what_a_step_more_gives(self) -> None:
+        """TC-THR-6: the car drives straight ahead with 0xC0, twelve steps over the table. Every step gives 1.2 cm/s, or nothing at all because the motor cannot do more. After 3 seconds the program knows that speed."""
+        for name, gives in {"goes on like the table": STEP_GIVES, "the motor cannot do more": 0.0}.items():
+            with self.subTest(name):
+                car = lane.Car()
+                car.power = WEAK
+                true = WEAK * (lane.SPEED[-1] + 12 * gives)
+                bend = drives(car, STRAIGHT, MORE_GAS, true)
+                self.assertAlmostEqual(true, car.top(MORE_GAS, bend), delta=EXACT)
+
+    def test_tc_thr_7_next_drive_begins_anew(self) -> None:
+        """TC-THR-7: what a step more gives is forgotten at the next start too."""
+        learned, left = after_the_next_start(STRAIGHT, MORE_GAS, lane.SPEED[-1] + 12 * STEP_GIVES)
         self.assertGreater(learned, EXACT / 2, "it has learned nothing, so this shows nothing")
         self.assertAlmostEqual(0.0, left, places=6)
 
@@ -78,6 +128,15 @@ def after_the_next_start(steer: int, gas: int, true: float) -> tuple[float, floa
     learned = abs(own.car.top(gas, bend) - new.top(gas, bend))
     own.restart()
     return learned, abs(own.car.top(gas, bend) - new.top(gas, bend))
+
+
+def given(power: float, goal: float, v: float, bend: float = 0.0, gives: float | None = None) -> int:
+    """Returns the throttle byte after one second for a car that drives v cm/s while its plan says `goal` (cm/s). power: how strong it is. gives: what a step over the table gives, as far as it knows (cm/s)."""
+    car, throttle = lane.Car(), race_driver.Throttle()
+    car.power = power
+    if gives is not None:
+        car.above = gives
+    return [throttle.byte(goal, v, car, bend, k / RATE, v) for k in range(RATE)][-1]
 
 
 if __name__ == "__main__":
