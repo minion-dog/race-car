@@ -32,6 +32,11 @@ LINE_KEEP, LINE_W = 25.0, 0.3                                                   
 AGAIN, BEFORE, GRID = 65.0, 100.0, 0.4                                               # has it come round? What was seen first in the last so many cm is laid on what was seen last so many cm ago; cm per cell of the quick look
 EDGE = 0.35                                                                         # a piece of an edge counts so much, a dash 1: there are many of them, and on a straight they do not say where along the road it is
 ENOUGH, SHARE, CLEAR = 8.0, 0.62, 2.6                                               # so much must fit, so much of everything seen lately, and so much more than at any other place
+PIECE, BACKWARDS = 4.0, 90.0                                                          # by_walk(): goes back over the last so many cm of way in pieces of so many cm
+DRIFT = (0.10, 0.06), (0.010, 0.25)                                                 # how far the two laps may drift apart from piece to piece: cm, share of the way; rad, share of the turning (in a tight bend no dash is in the picture, and the car misjudges its turning by up to 15 %)
+SAME, MISSED = (0.7, 0.5), (-2.0, -0.35)                                            # how exactly a dash and an edge lie where they lay a lap ago (cm); what one of them counts that is not there
+SURE, SURE_CM, SURER, LONG = 14.0, 0.6, 1.5, 30.0                                     # so much must speak for the best place (natural logarithm of the odds), and so much more for every cm of way; so much more than for any other one; over so many cm at least
+AGREED = 1.0                                                                            # the two older ways only count if by_walk() finds their place so much better than any other one
 NOT_YET = 0.0, 0.0, 9.0, 1.0                                                        # tilt() saw no road: the camera sits as believed, as unsure as can be
 
 def fits(d, much):
@@ -256,7 +261,10 @@ class Survey:
 
     def round(self):
         """Has the car come round? Gives [(dash now, dash one lap ago)], or None"""
-        return (self.by_edges() or self.by_dashes()) if self.far_enough() else None
+        if not self.far_enough():
+            return None
+        same = self.by_walk()
+        return same or next((q for q in (way() for way in (self.by_edges, self.by_dashes)) if q and self.agreed(q)), None)
 
     def beside(self, P, t, old):
         """Points of new edges P with their direction t: how far across from the old edges do they lie (cm, nan = none there), and the normal there"""
@@ -376,6 +384,140 @@ class Survey:
         self.report = best[0], best[1], len(new), best[2], other
         return best[3] if best[0] > 5.5 and best[0] > 0.55 * len(new) and best[0] > 1.35 * other else None
 
+    def agreed(self, same):
+        """Does by_walk() think so too, if only just? On a straight all dashes look alike, and one side of a road often looks like another one: alone, the two older ways were wrong on 26 of 160 made-up roads
+        on which the car misjudged its bends"""
+        if self.walked is None:
+            return False
+        clear, pairs, new, old = self.walked[:4]
+        now, then = {int(q): i for i, q in enumerate(new)}, {int(q): i for i, q in enumerate(old)}
+        q = [(now[a], then[b]) for a, b in same if a in now and b in then]
+        if not q:
+            return False
+        u, j = np.array(q).T
+        known = pairs[:, u] >= 0
+        like = known.any(1) & ((pairs[:, u] == j).sum(1) >= 0.5 * np.maximum(known.sum(1), 1))
+        return bool(like.any() and clear[like].max() > AGREED)
+
+    def by_walk(self, tell=None):
+        """The same, but walked back along the road piece by piece: what the car saw in the last lap may drift slowly against what it sees now. A long piece with a tight bend in it never fits as a whole,
+        because the turning in that bend was misjudged; piece by piece it does. All possible places at once, a Kalman filter for each: where the car of now lies on the map of then, and turned by how much"""
+        L, Q = self.L[:, 0] + 1j * self.L[:, 1], np.array(self.pose)
+        s = np.cumsum(np.abs(self.way))
+        k, end = self.near[:, 1].astype(int), s[-1]
+        good = (self.N >= 3) & (self.near[:, 0] < 16)
+        strong = self.ZW > 15
+        new, old = np.nonzero(good & (s[k] > end - BACKWARDS))[0], np.nonzero(good & (s[k] < end - BEFORE))[0]
+        zn, zo = np.nonzero(strong & (self.zlast > end - BACKWARDS))[0], np.nonzero(strong & (self.zlast < end - BEFORE))[0]
+        self.walked = None
+        if len(new) < 5 or len(old) < 5 or not len(zo):
+            return None
+        new = new[np.argsort(-s[k[new]])]
+        B, so, th = L[old], s[k[old]], Q[k[old], 2]
+        Zo, eo = self.Z[zo], self.along(zo)
+        P0 = Q[-1, 0] + 1j * Q[-1, 1]
+        start = []                                                                      # (old dash, turned by, picture of the car's place)
+        for a in new[:3]:                                                               # one of the last dashes is one of the old ones
+            f = wrap(th - Q[k[a], 2])
+            ok = np.abs(Q[k[a], 2] - th - math.copysign(2 * math.pi, self.bent)) < 1.2
+            for more in (-0.2, 0.0, 0.2):
+                g = f[ok] + more
+                start.append(np.stack([B[ok] + np.exp(1j * g) * (P0 - L[a]), g, so[ok] + end - s[k[a]]], 1))
+        H = np.concatenate(start)
+        if not len(H):
+            return None
+        z, f, at = H[:, 0], H[:, 1].real, H[:, 2].real                                  # where the car is on the old map, turned by, and at which way it was there
+        z0 = z.copy()
+        n = len(z)
+        C = np.zeros((n, 3, 3))
+        C[:, 0, 0] = C[:, 1, 1] = 1.0
+        C[:, 2, 2] = 0.15 ** 2
+        far_off = np.abs(z - P0) / (4.0 + 0.04 * end)
+        G = -0.5 * far_off ** 2 - 0.5 * (wrap(f) / 0.20) ** 2                           # what speaks for every place: at first only that it is not too far from where the car believes to be
+        hits, asked, pairs, walked = np.zeros(n, int), np.zeros(n, int), np.full((n, len(new)), -1), np.zeros(n)
+        story, last = [], np.zeros(n, int)                                              # what spoke for it after every piece, and its last piece
+        p, a = P0, Q[-1, 2]
+        sn, se = s[k[new]], self.zlast[zn]
+        for b in range(int(BACKWARDS / PIECE)):
+            here = end - b * PIECE
+            i = int(np.searchsorted(s, here))
+            q, d = Q[min(i, len(Q) - 1), 0] + 1j * Q[min(i, len(Q) - 1), 1], Q[min(i, len(Q) - 1), 2] - a
+            on = at - b * PIECE > 3.0                                                   # before its first dash the car had seen nothing
+            if not on.any():
+                break
+            m = np.exp(1j * f) * (q - p)
+            way = abs(q - p)
+            z = np.where(on, z + m, z)
+            F = np.zeros((n, 3, 3))
+            F[:, 0, 0] = F[:, 1, 1] = F[:, 2, 2] = 1.0
+            F[:, 0, 2], F[:, 1, 2] = -m.imag, m.real
+            N = F @ C @ np.swapaxes(F, 1, 2)
+            N[:, 0, 0] += (DRIFT[0][0] + DRIFT[0][1] * way) ** 2
+            N[:, 1, 1] += (DRIFT[0][0] + DRIFT[0][1] * way) ** 2
+            N[:, 2, 2] += (DRIFT[1][0] + DRIFT[1][1] * abs(d)) ** 2
+            C = np.where(on[:, None, None], N, C)
+            p, a = q, a + d
+            walked[on] += way
+            last[on] = b
+            for u in np.nonzero((sn <= here + 0.5 * PIECE) & (sn > here - 0.5 * PIECE))[0]:
+                v = np.exp(1j * f) * (L[new[u]] - p)
+                e = B - (z + v)[:, None]
+                j = np.abs(e).argmin(1)
+                e = e[np.arange(n), j]
+                J = np.zeros((n, 2, 3))
+                J[:, 0, 0] = J[:, 1, 1] = 1.0
+                J[:, 0, 2], J[:, 1, 2] = -v.imag, v.real
+                S = J @ C @ np.swapaxes(J, 1, 2) + SAME[0] ** 2 * np.eye(2)
+                inv = np.linalg.inv(S)
+                y = np.stack([e.real, e.imag], 1)
+                chi = np.einsum("ni,nij,nj->n", y, inv, y)
+                w = -0.5 * chi - np.log(2 * math.pi * np.sqrt(np.linalg.det(S))) + 4.2
+                hit = on & (np.abs(e) < 0.45 * self.gap) & (w > MISSED[0])
+                K = C @ np.swapaxes(J, 1, 2) @ inv
+                x = np.einsum("nij,nj->ni", K, y) * hit[:, None]
+                z, f = z + x[:, 0] + 1j * x[:, 1], f + x[:, 2]
+                C = np.where(hit[:, None, None], C - K @ J @ C, C)
+                G += np.where(on, np.where(hit, w, MISSED[0]), 0.0)
+                hits += hit
+                asked += on
+                pairs[hit, u] = j[hit]
+            E = np.nonzero((se <= here + 0.5 * PIECE) & (se > here - 0.5 * PIECE))[0]
+            for u in zn[E[:: max(len(E) // 6, 1)]]:
+                v = np.exp(1j * f) * (self.Z[u] - p)
+                g = np.exp(1j * f) * self.along(np.array([u]))[0]
+                r = (z + v)[:, None] - Zo
+                x, y = np.abs((r * np.conj(eo)).real), (r * np.conj(eo)).imag
+                c = np.where((x < 0.75 * LINE) & (np.abs((g[:, None] * np.conj(eo)).real) > 0.8), np.abs(y), 99.0)
+                j = c.argmin(1)
+                ok = on & (c[np.arange(n), j] < 2.0)
+                y, o = -y[np.arange(n), j], 1j * eo[j]                                  # so far across the old edge it has to move
+                J = np.stack([o.real, o.imag, (1j * v * np.conj(o)).real], 1)
+                S = np.einsum("ni,nij,nj->n", J, C, J) + SAME[1] ** 2
+                w = EDGE * (-0.5 * y * y / S - 0.5 * np.log(2 * math.pi * S) + 2.3)
+                hit = ok & (w > MISSED[1])
+                K = np.einsum("nij,nj->ni", C, J) / (S + SAME[1] ** 2 * (1 / EDGE - 1))[:, None] * hit[:, None]
+                z, f = z + (K[:, 0] + 1j * K[:, 1]) * y, f + K[:, 2] * y
+                C = C - np.einsum("ni,nj->nij", K, np.einsum("ni,nij->nj", J, C))
+                G += np.where(on, np.where(hit, w, MISSED[1]), 0.0)
+            story.append(G.copy())
+        if not story:
+            return None
+        # Two places are compared over the pieces that both have: one that lies a dash further along the road of then finds a dash more for nothing, for the dashes come one after the other everywhere
+        story = np.array(story)
+        m = np.minimum(last[:, None], last)
+        i = np.arange(n)
+        ahead = story[m, i[:, None]] - story[m, i]                                      # so much more speaks for the first place than for the second one
+        both = (pairs[:, None] >= 0) & (pairs >= 0)
+        others = ((pairs[:, None] == pairs) & both).sum(2) < 0.5 * np.maximum(both.sum(2), 1)       # the same dash lies on another one
+        clear = np.where(others, ahead, 99.0).min(1)
+        self.walked = clear, pairs, new, old, G, walked, hits, asked
+        best = int((clear + 1e-3 * G).argmax())
+        if tell is not None:
+            tell.append((float(G[best]), float(G[best] - clear[best]), int(hits[best]), len(new), float(walked[best]), abs(z0[best] - P0), float(wrap(H[best, 1].real)), float(at[best]), int(asked[best]), float(f[best] - H[best, 1].real)))
+        same = [(int(new[u]), int(old[j])) for u, j in enumerate(pairs[best]) if j >= 0]
+        far = walked[best]
+        return same if far >= LONG and G[best] > SURE + SURE_CM * far and clear[best] > SURER and hits[best] >= max(0.75 * asked[best], 5) else None
+
     # ---- the camera
     def tilt(self, hope):
         """How does the camera sit today? A knock turns it by a degree or two, and then every dash seems to be a third nearer. A dash that is far away comes nearer by exactly as many cm as one
@@ -418,6 +560,13 @@ class Survey:
         L = self.L.copy()
         K0, V0, U0 = (np.array(q) for q in zip(*self.pair))
         O0 = np.array([self.obs[k][v] for k, v in zip(K0, V0)])
+        if same:
+            P = self.bent_round(P, same, how)
+            x, y = self.worlds(P[K0], O0[:, 2] + AHEAD, O0[:, 3])
+            g = 1 / spread(np.hypot(O0[:, 2], O0[:, 3])) ** 2
+            s = np.maximum(np.bincount(U0, g, len(L)), 1e-9)
+            L = np.where((s > 1e-6)[:, None], np.stack([np.bincount(U0, g * x, len(L)), np.bincount(U0, g * y, len(L))], 1) / s[:, None], L)
+            yield
         S0 = np.sqrt(PIXEL ** 2 + INK ** 2 * (self.pixels(O0[:, 2], O0[:, 3]) ** 2).sum(2))
         E0 = np.array([q for q, _, _ in self.ink])
         Q0 = np.concatenate(self.solid)[np.r_[0, np.cumsum([len(q) for q in self.solid])][E0] + np.array([q for _, q, _ in self.ink])]
@@ -445,6 +594,38 @@ class Survey:
         z = AHEAD * (z - np.exp(1j * P[:, 2]))
         P[:, 0], P[:, 1] = P[:, 0] + z.real, P[:, 1] + z.imag
         self.who, self.ids, self.P, self.M, self.f = who, ids, P, M, f
+
+    @staticmethod
+    def worlds(P, x, y):
+        """world() for many places at once"""
+        c, s = np.cos(P[:, 2]), np.sin(P[:, 2])
+        return P[:, 0] + c * x - s * y, P[:, 1] + s * x + c * y
+
+    def bent_round(self, P, same, how):
+        """The start for fit(): the way of the car is bent so that the dashes of now lie on those of a lap ago, every step of it a little.
+        Without that they begin up to 40 cm apart, and what lies so far off counts as something else: the first rounds hardly pull it together, and the road stays bent wrongly"""
+        p, h, L, m = P[:, 0] + 1j * P[:, 1], P[:, 2], self.L[:, 0] + 1j * self.L[:, 1], len(P) - 1
+        A, B = np.array(same).T
+        ka, kb = self.near[A, 1].astype(int), self.near[B, 1].astype(int)
+        za, zb = (L[A] - p[ka]) * np.exp(-1j * h[ka]), (L[B] - p[kb]) * np.exp(-1j * h[kb])       # the dashes as the car saw them from there
+        a = np.diff(h)
+        d = np.diff(p) * np.exp(-1j * (h[:-1] + 0.5 * a))
+        much = np.r_[0.5 * how[1:, 0], 0.5 * how[1:, 1], np.full(m, 0.004), SCALE_ERR[0], 0.03] ** 2
+        x, k = np.zeros(3 * m + 2), np.arange(m)
+        on = (k >= kb[:, None]) & (k < ka[:, None])                                     # what happened between both looks
+        for _ in range(8):
+            turn = a * (1 + x[-1]) + x[2 * m:3 * m]
+            h1 = h[0] + np.r_[0, np.cumsum(turn)]
+            u = np.exp(1j * (h1[:-1] + 0.5 * turn))
+            p1 = p[0] + np.r_[0, np.cumsum((d * (1 + x[-2]) + x[:m] + 1j * x[m:2 * m]) * u)]
+            now = p1[ka] + np.exp(1j * h1[ka]) * za
+            e = now - p1[kb] - np.exp(1j * h1[kb]) * zb
+            T = on * 1j * (now[:, None] - 0.5 * (p1[:-1] + p1[1:]))                     # turned a little more there, the dash of now moves so
+            J = np.concatenate([on * u, on * 1j * u, T, (on * d * u).sum(1)[:, None], (T * a).sum(1)[:, None]], 1)
+            J = np.r_[J.real, J.imag]
+            S = (J * much) @ J.T + 0.36 * np.eye(len(J))
+            x = much * (J.T @ np.linalg.solve(S, J @ x - np.r_[e.real, e.imag]))
+        return np.stack([p1.real, p1.imag, h1], 1)
 
     def pieces(self, P, E, Q, w, J, m=0):
         """Where the points on the solid lines lie on the map now, and the pieces they make: points, direction at every point (squared), middle and direction of the pieces"""

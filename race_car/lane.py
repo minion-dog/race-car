@@ -153,7 +153,7 @@ class Car:
 
     def back(self, t):
         """Was it told to roll backwards a moment ago?"""
-        for q in reversed(self.cmd):
+        for q in reversed(list(self.cmd)):                                           # a copy: the other thread sends commands meanwhile
             if q[2] < 0x78 and q[0] <= t:
                 return True
             if q[0] < t - 0.6:

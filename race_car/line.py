@@ -5,7 +5,7 @@ that it gets slower gently, without braking. The line is moved to where the lap 
 the solid lines and needs no tighter bend than this car can drive.
 
     r = Line(x, y, th, left, right, limits, top, grip)      the middle of the road about every 2 cm (closed), distance to the solid lines, tightest bend left and right
-    for _ in r.work(): pass                                 a bit at a time (2 ms each)
+    for _ in r.work(8): pass                                a bit at a time (2 ms each); 8 = so many times the search goes on from the best path so far with its handles at other places
     r.time, r.X, r.Y, r.bend, r.v, r.mid                    seconds for a lap; at every step: the place, bend, speed (mid: cm that the middle of the car is left of the middle of the road)
     r.steer(i, x, y, th, now)                               the bend to drive for a car that is there (i = about at this step); it looks about 35 cm ahead"""
 import math
@@ -16,6 +16,7 @@ BODY, MIDDLE = 1.65, 1.9                                      # half the width o
 STRONG, UP, GENTLY = 76.0, 0.37, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
 SPARE, NEAR = 1.7, 2.8                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
 KNOT = 7.0                                                    # the path has a handle every so many cm of road
+RELAY = 7.0, 6.0, 5.0, 8.0                                    # and when the search goes on from the best path so far: at other places, every so many cm
 SHARE = 0.9                                                   # so much of the tightest bend is planned, the rest is for corrections
 # prices in seconds, for every cm of road
 EDGE, EDGE_NEAR = 0.04, 0.6                                   # too near to the solid line (for cm2)
@@ -64,10 +65,10 @@ class Line:
         self.z = np.zeros(self.h)
 
     # ---- the path
-    def basis(self, knot):
-        """The path is a cubic B-spline with one handle every few cm; only the handles move, straight to the left or right"""
+    def basis(self, knot, shift=0.0):
+        """The path is a cubic B-spline with one handle every few cm; only the handles move, straight to the left or right. shift: they all sit so many steps earlier"""
         m, h = self.m, max(int(round(self.m * self.space / knot)), 8)
-        u = np.arange(m) * h / m
+        u = (np.arange(m) + shift) * h / m
         i, f = np.floor(u).astype(int), u - np.floor(u)
         B, B1, B2 = np.zeros((m, h)), np.zeros((m, h)), np.zeros((m, h))
         for j, (p, q, r) in enumerate((((1 - f) ** 3 / 6, -(1 - f) ** 2 / 2, 1 - f), ((3 * f ** 3 - 6 * f ** 2 + 4) / 6, (3 * f ** 2 - 4 * f) / 2, 3 * f - 2),
@@ -75,9 +76,14 @@ class Line:
             for M, z in ((B, p), (B1, q), (B2, r)):
                 M[np.arange(m), (i + j - 1) % h] = z
         fit = np.linalg.solve(B.T @ B + 1e-3 * np.eye(h), B.T)
-        g = (np.arange(h) * m / h).astype(int) % m
+        g = np.floor(np.arange(h) * m / h - shift).astype(int) % m
         self.qx, self.qy, self.Nx, self.Ny = fit @ self.x, fit @ self.y, self.nx[g], self.ny[g]
         self.B, self.B1, self.B2, self.du, self.h = B, B1, B2, h / m, h
+
+    def take(self, X, Y):
+        """The same path with the handles that are there now"""
+        A, b = np.r_[self.B * self.Nx, self.B * self.Ny], np.r_[X - self.B @ self.qx, Y - self.B @ self.qy]
+        self.z = np.linalg.solve(A.T @ A + 1e-3 * np.eye(self.h), A.T @ b)
 
     def shape(self, z, slopes=False):
         """z = how far every handle is moved to the left -> bend, cm of path, place of the middle of the car beside the middle of the road; slopes: how they change with z"""
@@ -169,17 +175,39 @@ class Line:
                 break
         self.z, self.facts, self.total = z, facts, best
 
-    def work(self):
+    def work(self, relays=0):
         self.turns = 0
         for self.hard, self.rough in ((0.02, True), (0.02, False), (0.15, False), (1.0, False)):     # first roughly a short way with wide bends, then the time; at last the bends that are too tight are opened up
             for _ in self.improve():
                 self.turns += 1
                 yield
+        yield from self.relay(relays)
         self.creep, self.out = self.crawl, comes_out(*self.shape(self.z)[:2], self.kl, self.kr)
         self.bend, self.d, self.mid, self.v, self.time = self.price(self.z)[1][:5]
         self.shape(self.z)
         self.X, self.Y, self.H, self.side = self.last
         self.prepare()
+
+    def relay(self, n):
+        """The search ends where no small move of the handles helps any more, and on the same road that is a better or a worse path, just by where the handles happen to sit (camel board, highest gear:
+        6.5 to 7.0 s for a lap). With its handles at other places the best path so far finds ways on: after 8 times 0.4 s a lap are won, and it is nearly the same path every time"""
+        names = "B", "B1", "B2", "qx", "qy", "Nx", "Ny", "du", "h", "z", "total"
+        best = [getattr(self, q) for q in names]
+        for i in range(n):
+            self.shape(self.z)
+            X, Y = self.last[:2]
+            knot = RELAY[i % len(RELAY)]
+            self.basis(knot, (0.618 * (i + 1)) % 1.0 * knot / self.space)            # 0.618: the places never come again
+            self.take(X, Y)
+            for self.hard in (0.15, 1.0) if i % 2 else (1.0,):                       # every second time first with little care for the limits: that shakes it loose
+                for _ in self.improve():
+                    self.turns += 1
+                    yield
+            if self.total < best[-1]:
+                best = [getattr(self, q) for q in names]
+            else:
+                for q, value in zip(names, best):
+                    setattr(self, q, value)
 
     # ---- driving it
     def prepare(self):
