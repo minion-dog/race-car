@@ -54,7 +54,7 @@ SOON_CM = 5.0                       # the wheels would come over the line after 
 
 
 class CircleTest(unittest.TestCase):
-    """The wheels are at the stop and the car drives a circle: from two places and directions on it follows how tight it is (R5, R6)."""
+    """The wheels are at the stop and the car drives a circle: from two places and directions on it follows how tight it is (R4, R6)."""
 
     def test_tc_trn_1_measures_its_circle(self) -> None:
         """TC-TRN-1: after 60 cm in a circle the car knows how tightly it turns, to the left and to the right, to 2 %."""
@@ -82,7 +82,7 @@ class CircleTest(unittest.TestCase):
 
 
 class HangingTest(unittest.TestCase):
-    """SIMULATION: something holds the car as long as its wheels are turned far (R7)."""
+    """SIMULATION: something holds the car as long as its wheels are turned far (R4)."""
 
     def test_tc_trn_4_wheels_come_back(self) -> None:
         """TC-TRN-4: in a U-turn the car hangs on something with its wheels at the stop. It takes them back, gets free by itself before it would back up, and races on.
@@ -100,7 +100,7 @@ class HangingTest(unittest.TestCase):
 
 
 class SharpTurnTest(unittest.TestCase):
-    """The road is tighter than the car can (R2, R5)."""
+    """The road is tighter than the car can (R2, R4, R6)."""
 
     def test_tc_trn_5_believes_the_sharp_turn(self) -> None:
         """TC-TRN-5: in the warm-up lap the dashes show a turn with a radius of 8 to 9 cm. The bend that the car works out from them is not wider than the true one, and never tighter than a road can be.

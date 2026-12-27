@@ -40,7 +40,7 @@ FAR = 2 * COUNT_ERROR               # so far at least it must have come without 
 
 
 class WarmUpKeyTest(unittest.TestCase):
-    """W: the warm-up lap alone (R3)."""
+    """W: the warm-up lap alone (R3, R5)."""
 
     def test_tc_key_1_stops_on_a_straight(self) -> None:
         """TC-KEY-1: after the warm-up lap the car says MAP READY. It stands on the road, on a straight, sees the dashes and knows where it is."""
@@ -62,7 +62,7 @@ class WarmUpKeyTest(unittest.TestCase):
 
 
 class RaceKeyTest(unittest.TestCase):
-    """G after W: the race (R3, R6)."""
+    """G after W: the race (R3, R5)."""
 
     def test_tc_key_2_races_at_once(self) -> None:
         """TC-KEY-2: nobody has moved the car: it races half a second after G, without looking for its place, and its laps count from zero."""
@@ -112,7 +112,7 @@ class TurningTestKeyTest(unittest.TestCase):
 
 
 class CountTest(unittest.TestCase):
-    """The laps on the screen (R8)."""
+    """The laps on the screen: the counter that the recording also gets."""
 
     def test_tc_cnt_1_lost_for_a_while(self) -> None:
         """TC-CNT-1: in the race the car does not know its place for a while. When it has found it again the laps are right, also the way that it drove without knowing where."""

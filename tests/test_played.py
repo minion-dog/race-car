@@ -5,9 +5,14 @@ main() gets everything from the test: the keys, the clock, and the messages that
 Three things are guarded here that Race Car 11 did wrong or did not do: when the car had lost its place in a race and learned the road anew, time and laps began again at zero;
 nobody could see the result of a race before it was gone; and nobody was warned that the connection to the car was so old that its pictures might stop in the race.
 
+And two things that must always work: SPACE and the X of the window. The tests that press them in a real window (TC-E2E) only run when somebody asks for them. Here only the first half is looked at: the window
+passes the order to stop on at once. That the driving part obeys is the work of other tests (TC-LNK).
+
 Run only this file:  python -m unittest discover -s tests -p test_played.py -v
 """
 
+import itertools
+import math
 import queue
 import re
 import unittest
@@ -27,6 +32,7 @@ PICTURE_S = 0.04                    # the played clock goes on by this much from
 LAP_S = 4.0                         # so long is a lap of the played car (s)
 RACE_S = race_car.RACE_S            # a race (s)
 LOST_S, ANEW_S = 14.0, 20.0         # so long after the key G it loses its place in the race, and has learned the same road anew
+ENDS_S = 20.0                       # so long after the key G somebody ends the race with SPACE, Q or the X
 # Another board lies there and nobody pressed N or W. What the driver tells the window then, from a simulated drive (other_board in simulations.py, bean 5108, then S 5109): it looks for its place on the old road
 SEEKS_S, LEARNED_S = 3.7, 19.5      # for so long, then it learns the new road until here (s after G)
 SAID, SAYS = 1.6, 1.28              # and so many laps it tells just before that and just after it
@@ -71,6 +77,31 @@ class ResultTest(unittest.TestCase):
         self.assertEqual([], [text for t, text in after if t > end and "RESULT" in text], "the old result is still there")
 
 
+class EndTest(unittest.TestCase):
+    """Somebody ends the race in the middle. The window must pass that on at once, for only the driving part can stop the car (R7)."""
+
+    ORDERS = [("go", "race"), ("stop",), ("quit",)]
+
+    def test_tc_ply_5_space(self) -> None:
+        """TC-PLY-5: SPACE in the middle of a race: in the same moment the driving part gets the order to stop, and no order to drive comes after it. The drive is saved, and its result stands on the screen."""
+        seen = play(race_until(" "), wait(5.0))
+        self.assertEqual(self.ORDERS, [order for _, order in seen.orders])          # "quit" comes from the Q at the very end
+        self.assertAlmostEqual(ENDS_S, seen.orders[1][0] - seen.orders[0][0], delta=PICTURE_S / 2)
+        self.assertEqual(1, len(seen.saved))
+        self.assertRegex(seen.heads[-1][1], rf"^RESULT: {ENDS_S / LAP_S:.1f} LAPS in {ENDS_S:.0f} s")
+
+    def test_tc_ply_6_window_closed(self) -> None:
+        """TC-PLY-6: the X of the window, or the key Q, in the middle of a race: in the same moment the order to stop, and then the order to end. The drive is saved, and the window draws nothing more."""
+        for name, seen in (("X", play(race(), x_s=ENDS_S)), ("Q", play(race_until("q")))):
+            with self.subTest(name):
+                self.assertEqual(self.ORDERS, [order for _, order in seen.orders])
+                begun = seen.orders[0][0]
+                for moment, _ in seen.orders[1:]:
+                    self.assertAlmostEqual(ENDS_S, moment - begun, delta=PICTURE_S / 2)
+                self.assertEqual(1, len(seen.saved))
+                self.assertLess(seen.heads[-1][0] - begun, ENDS_S - PICTURE_S / 2)
+
+
 class OldWifiTest(unittest.TestCase):
     """When does the window ask how old the connection is? (wifi.py, R7)"""
 
@@ -96,6 +127,12 @@ def race(anew_s: float | None = None) -> Iterator[tuple]:
     yield from wait(0.5)
 
 
+def race_until(key: str) -> Iterator[tuple]:
+    """The key G on a known road, and in the middle of the race this key."""
+    yield from itertools.islice(race(), round(ENDS_S / PICTURE_S))
+    yield ord(key), "RACE", ENDS_S / LAP_S, dict(known=True, roads=1), True
+
+
 def other_board() -> Iterator[tuple]:
     """The key G, and another board lies there."""
     for k in range(int((LEARNED_S + RACE_S + 0.1) / PICTURE_S)):
@@ -116,10 +153,10 @@ def wait(seconds: float) -> Iterator[tuple]:
     yield from ((255, "STOP", 0.0, dict(known=True, roads=1), False) for _ in range(int(seconds / PICTURE_S)))
 
 
-def play(*parts: Iterator[tuple]) -> SimpleNamespace:
-    """Runs main() through these parts and then presses Q. Returns what it wanted to draw, with the time in the played clock: heads (the headline), thirds (the third line), and asked: when it asked for the age
-    of the connection."""
-    clock, seen, notes = SimpleNamespace(now=100.0), SimpleNamespace(heads=[], thirds=[], asked=[], saved=[]), queue.Queue()
+def play(*parts: Iterator[tuple], x_s: float = math.inf) -> SimpleNamespace:
+    """Runs main() through these parts and then presses Q. x_s: so long after the key G somebody closes the window with its X. Returns what it wanted to draw, with the time in the played clock: heads (the headline),
+    thirds (the third line), orders: what it told the driving part, and asked: when it asked for the age of the connection."""
+    clock, seen, notes = SimpleNamespace(now=100.0), SimpleNamespace(heads=[], thirds=[], asked=[], saved=[], orders=[]), queue.Queue()
     steps, number = (step for part in (wait(0.2), *parts) for step in part), iter(range(1, 10 ** 6))
     begin = clock.now + int(0.2 / PICTURE_S) * PICTURE_S            # time 0 = the first picture of the first part
 
@@ -142,6 +179,7 @@ def play(*parts: Iterator[tuple]) -> SimpleNamespace:
 
     def send(order: tuple) -> None:
         """An order to the driving part. It answers "stop" with the commands that were not written down yet."""
+        seen.orders.append((clock.now - begin, order))
         if order[0] == "stop":
             notes.put(("log", []))
 
@@ -174,7 +212,7 @@ def play(*parts: Iterator[tuple]) -> SimpleNamespace:
     process = SimpleNamespace(start=lambda: None, is_alive=lambda: True, join=lambda _: setattr(process, "is_alive", lambda: False), terminate=lambda: None)
     pipe = SimpleNamespace(send=send)
     wifi = SimpleNamespace(words=lambda: seen.asked.append(clock.now - begin) or OLD)
-    windows = SimpleNamespace(waitKey=key, imshow=lambda *_: None, getWindowProperty=lambda *_: 1, WND_PROP_VISIBLE=4, destroyAllWindows=lambda: None)
+    windows = SimpleNamespace(waitKey=key, imshow=lambda *_: None, getWindowProperty=lambda *_: not seen.orders or clock.now - begin - seen.orders[0][0] < x_s - PICTURE_S / 2, WND_PROP_VISIBLE=4, destroyAllWindows=lambda: None)
     with mock.patch.multiple(race_car, cv2=windows, draw=draw, Recording=Recording, IS_FILE=False, on_screen=lambda: None, first_in_line=lambda *_: None, stop_car=lambda: None,
                              only_one=lambda: SimpleNamespace(close=lambda: None), told_to_close=lambda _: False, when_black_window_closes=lambda _: None, laptop=lambda: ("played",),
                              Doctor=lambda _: SimpleNamespace(text=("NO PICTURE", ""), on=True), time=SimpleNamespace(perf_counter=lambda: clock.now, sleep=lambda _: None),

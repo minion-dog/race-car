@@ -5,7 +5,7 @@ Run:  python tools/planted_bugs.py            all bugs, more than 10 minutes
 
 The program in race_car/ is never changed: every bug goes into a copy in a temporary folder. The same tests run first without any bug: a
 test that is red there finds nothing. At the end comes a table for docs/TESTING.md. The exit code is 1 when a bug was not caught or could
-not be planted. Bugs of the window need the window tests: they are only tried when EX4_WINDOW is set (tests/test_whole_program.py).
+not be planted. A bug that only a window test can find is only tried when EX4_WINDOW is set (tests/test_whole_program.py). Now there is none.
 """
 
 import os
@@ -97,8 +97,8 @@ BUGS = [
     Bug("No other tilt of the camera is tried (drive 210445: the car stood for 12 seconds)", "race_driver.py", [("tilt = OTHERS[self.none % len(OTHERS)]", "tilt = LENS[4]")], "TC-TLT-5"),
     Bug("Somebody carried the car, and the tilt that the search had found stays", "race_driver.py", [("if self.searched and self.even_row(img, TILT):", "if False:")], "TC-TLT-6"),
     # ---- the window
-    Bug("SPACE does nothing during a drive", "race_car.py", [('(key == ord(" ") or clock(now) <', "(clock(now) <")], "TC-E2E-1"),
-    Bug("The X of the window does not end the drive", "race_car.py", [("or shut or leave.is_set()", "or leave.is_set()")], "TC-E2E-4"),
+    Bug("SPACE does nothing during a drive", "race_car.py", [('(key == ord(" ") or clock(now) <', "(clock(now) <")], "TC-PLY-5"),
+    Bug("The X of the window does not end the drive", "race_car.py", [("or shut or leave.is_set()", "or leave.is_set()")], "TC-PLY-6"),
     # ---- what is new in Race Car 11: every bug takes one change out again
     Bug("After a hole in the WiFi the clock of the pictures begins anew", "beat.py", [("HOLE_S, GONE_S = 0.14, 1.0", "HOLE_S, GONE_S = 0.14, 0.3")], "TC-CLK-8"),
     Bug("The clock does not notice that pictures were lost in the hole", "beat.py", [("self.gone + k, self.n + k", "self.gone, self.n")], "TC-CLK-9"),

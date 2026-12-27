@@ -54,7 +54,7 @@ def camera_sits(_lens: list, seen, _hope: tuple) -> Generator[None, None, tuple]
 
 
 class QuestionTest(unittest.TestCase):
-    """Two questions cross. Each of them must get its own answer (R3, R7)."""
+    """Two questions cross. Each of them must get its own answer (R7)."""
 
     def test_tc_cor_1_only_its_own_answer(self) -> None:
         """TC-COR-1: something else is asked while the driver waits for an answer. It does not take the wrong one, it asks once more and gets its own."""

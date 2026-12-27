@@ -78,7 +78,7 @@ class NewBoardTest(unittest.TestCase):
 
 
 class RaceTest(unittest.TestCase):
-    """The warm-up lap, and then the race on the road that the car has learned (R3, R6)."""
+    """The warm-up lap, and then the race on the road that the car has learned (R3, R4, R5)."""
 
     def test_tc_new_10_race_after_the_warm_up(self) -> None:
         """TC-NEW-10: the race begins by itself after the warm-up lap, and the car stays on the road in it."""
