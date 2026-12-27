@@ -42,6 +42,12 @@ STANDS = 1.0                        # slower than this the car stands (cm/s)
 LOOK_MOST_S = 6.0                   # so long first_look waits for the road (s)
 LOCKED = 0x00, 0xFF                 # the wheels as far to the left and to the right as they go
 FITS_CM, SWING_CM = 0.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm
+HAND_S = 2.0                        # lifted_after_w: so long the car is in the hand, and so long it stands after that before G (s)
+HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not start while its wheels are turned further than this (bytes from straight; the stops are 0x80 away)
+FREE_CM = 3.0                       # it is free again when it has driven so far (cm)
+FLAT_V = 40.0                       # planned_speeds: the plan is this speed everywhere (cm/s)
+UNSURE = 0.3                        # and so sure the driver is of its place, from 0 to 1. In good drives it is 0.9 and more
+STRAIGHT_CM = 20.0                  # two_keys: the direction of the road is looked at on so many cm before the car
 
 # =====================================================================
 # IN OTHER PROCESSES
@@ -276,9 +282,13 @@ def camera_pause(seed: int, shape: str, seconds: float) -> dict:
     return out
 
 
-def first_look(seed: int, shape: str, sight: float, stand: float) -> dict:
-    """The camera looks up by `sight` radians and not by the usual angle. The car stands so many seconds, then G. Returns when it saw the road for the first time (s after G), and if it drives then."""
-    race = new_race(seed, shape, sight=sight)
+def first_look(seed: int, shape: str, sight: float, stand: float, misled: bool = False, **more) -> dict:
+    """The camera looks up by `sight` radians and not by the usual angle. The car stands so many seconds, then G. Returns when it saw the road for the first time (s after G), and if it drives then.
+
+    misled: while it stood it took bright for dark and dark for bright. more: see new_race.
+    """
+    race = new_race(seed, shape, sight=sight, **more)
+    race.driver.flip = misled
     race.start(stand)
     begin, saw = race.t, None
     while saw is None and race.t < begin + LOOK_MOST_S and race.end is None:
@@ -287,6 +297,62 @@ def first_look(seed: int, shape: str, sight: float, stand: float) -> dict:
     tilt = lane.LENS[4]
     race.run(2.0)
     return dict(saw=saw, tilt=tilt, far=race.driven, story=race.story())
+
+
+def planned_speeds(seed: int, shape: str, seconds: float) -> dict:
+    """In the race the plan is made flat, FLAT_V everywhere. So it shows at once when the driver wants less than its plan: first it is not sure of its place, later no picture comes for so many seconds.
+
+    Returns the speeds that it wanted: when all was well, while it was unsure, and (how old the newest picture was, speed, throttle) while no picture came.
+    """
+    race = new_race(seed, shape)
+    race.start()
+    race.run(WARM_S, word="RACE")
+    out = dict(raced=race.command[2] == "RACE", before=race.story())
+    if out["raced"]:
+        driver, place = race.driver, race.driver.place
+        race.run(1.0)
+        driver.track["v"][:] = FLAT_V
+        race.run(0.2)
+        out["sure"], look = driver.goal, place.see
+
+        def see(*picture) -> None:
+            """The same look at the picture, but it is not sure afterwards."""
+            look(*picture)
+            place.sure = UNSURE
+        place.see = see
+        race.run(0.2)
+        out["unsure"], place.see = driver.goal, look
+        race.run(0.2)
+        race.view, out["old"] = "none", []
+        race.run(0.05)                                              # the pictures that are on their way still come
+        until = race.t_looked + seconds
+        while race.t < until:
+            race.run(sim.STEP)
+            out["old"].append((race.t - race.t_looked, driver.goal, race.command[1]))
+    return dict(out, story=race.story())
+
+
+def hang_in_a_turn(seed: int, shape: str) -> dict:
+    """In the race, as soon as the wheels are at the stop, something stops the car, and it does not start again before they come back (HANGS_AT). So it was six times on the thick outer line of a U-turn on 26 and 27 Dec.
+
+    Returns when it hung, how many seconds later it was free again, and how the race went on.
+    """
+    race = new_race(seed, shape)
+    race.start()
+    race.run(WARM_S, word="RACE")
+    out = dict(raced=race.command[2] == "RACE", before=race.story(), hung=None, free=None)
+    if out["raced"]:
+        until = race.t + RACE_S
+        while race.t < until and race.end is None and (race.command[0] not in LOCKED or race.command[2] != "RACE"):
+            race.run(0.02)
+        if race.command[0] in LOCKED and race.end is None:
+            race.stuck, race.car["v"], out["hung"], at = HANGS_AT, 0.0, race.t, race.driven
+            while race.driven - at < FREE_CM and race.t < out["hung"] + 6.0 and race.end is None:
+                race.run(0.02)
+            if race.driven - at >= FREE_CM:
+                race.stuck, out["free"] = None, race.t - out["hung"]
+                race.run(5.0)
+    return dict(out, end=race.end, story=race.story())
 
 
 def camera_touched(seed: int, shape: str, sight: float, usual: float) -> dict:
@@ -304,6 +370,26 @@ def camera_touched(seed: int, shape: str, sight: float, usual: float) -> dict:
     while not race.driver.n_see and race.t < begin + LOOK_MOST_S:
         race.run(0.05)
     return dict(out, saw=race.t - begin, story=race.story())
+
+
+def lifted_after_w(seed: int, shape: str, sight: float, held: float) -> dict:
+    """The key W. The camera looks up by `sight` radians. At MAP READY a hand lifts the car for HAND_S seconds, and there the camera looks up by `held` radians. Then the hand puts it back at the same place.
+
+    Returns which tilt the driver had measured in the warm-up lap, and in which one it believes when G could come.
+    """
+    race = new_race(seed, shape, sight=sight)
+    race.start(learn=True)
+    race.run(WARM_S, word="MAP READY")
+    out = dict(ready=race.command[2] == "MAP READY", before=race.story())
+    if out["ready"]:
+        race.driver.stop()
+        out["measured"] = lane.LENS[4]
+        for up in (held, sight):
+            race.eye["lens"] = (*race.eye["lens"][:4], up, *race.eye["lens"][5:])
+            race.lay(race.board)
+            race.stand(HAND_S)
+        out["at_g"] = lane.LENS[4]
+    return out
 
 
 def correct_tilt(seed: int, shape: str, learned: tuple, sure: float, corrections: tuple) -> list[tuple[list, list]]:
@@ -424,6 +510,75 @@ def drive_twice(first_seed: int, first_shape: str, seed: int, shape: str) -> tup
         race.run(4.0)
         commands.append(race.commands)
     return commands[0], commands[1]
+
+
+# =====================================================================
+# DRIVES FOR TC-KEY AND TC-CNT: W, then G, and the laps that the program counts
+# =====================================================================
+
+
+def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dict:
+    """The key W: the warm-up lap. At MAP READY the program is stopped, as race_car.py does it. A hand may put the car down somewhere else, so big a share of the lap further on. A second later the key G.
+
+    Returns how it stood after W, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is still on trial at the end.
+    """
+    race = new_race(seed, shape)
+    race.start(learn=True)
+    race.run(WARM_S, word="MAP READY")
+    out = dict(ready=race.command[2] == "MAP READY", before=race.story(), warm_up=race.t)
+    if not out["ready"]:
+        return out
+    driver, board = race.driver, race.board
+    driver.stop()
+    ahead = board.way[(race.place + int(STRAIGHT_CM / board.step)) % board.n]
+    out.update(speed=race.car["v"], beyond=race.beyond, dashes=len(driver.marks), bend=abs(float(np.angle(np.exp(1j * (ahead - board.way[race.place]))))), knows_place=driver.info["parked"])
+    if carried:
+        race.put(race.place + int(carried * board.n))
+    begin, laps = race.t, race.laps
+    race.start(1.0)
+    out["laps_at_g"] = float(driver.laps)
+    race.run(seconds)
+    out.update(words=[(t - begin, word) for t, _, _, word in race.commands if t >= begin], counted=float(driver.laps), laps=race.laps - laps, on_trial=driver.trial is not None,
+               end=race.end, story=race.story())
+    driver.stop()
+    driver.start(learn=True)                                        # W once more: it learns the road anew
+    return dict(out, forgets=driver.lane.track is None)
+
+
+def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> dict:
+    """In the race nothing in the pictures seems to fit any more, as after the hole in the WiFi in drive 000547. The program gives its place up, looks for it while it drives on, and races again.
+    For the first `unsure` seconds it cannot be sure of any place, as on a road with pieces that look alike.
+
+    Returns the way that it drove without knowing its place (laps), how far the first place that it believed after that was from the true one (cm), and the laps since the race began: those that
+    it counted, and those that it really drove.
+    """
+    race = new_race(seed, shape)
+    race.start()
+    race.run(WARM_S, word="RACE")
+    out = dict(raced=race.command[2] == "RACE", before=race.story())
+    if out["raced"]:
+        driver, place, where = race.driver, race.driver.place, place_of(race)
+        counted, laps, look, proven = driver.laps, race.laps, place.see, driver.proven
+        race.run(3.0)
+        begin, lost, wrong, before = race.t, 0.0, None, race.laps
+
+        def see(*picture) -> None:
+            """The same look at the picture, but nothing fits. Once the program has given this place up it looks for a new one, and that sees normally."""
+            look(*picture)
+            place.lost = True
+
+        def in_doubt(guess) -> bool | None:
+            """Is this found place the right one? None = not known yet."""
+            right = proven(guess)
+            return None if right and race.t < begin + unsure else right
+        place.see, driver.proven = see, in_doubt
+        while race.t < begin + seconds and race.end is None:
+            race.run(0.05)
+            lost, before = lost + (race.laps - before) * (driver.place is None), race.laps
+            if wrong is None and driver.place not in (None, place):
+                wrong = wrong_by(race, *where)
+        out.update(lost=lost, wrong=wrong, counted=driver.laps - counted, laps=race.laps - laps, end=race.end)
+    return dict(out, story=race.story())
 
 
 # =====================================================================

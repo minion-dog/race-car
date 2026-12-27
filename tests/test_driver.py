@@ -12,8 +12,8 @@ import race_driver
 import lane
 from helpers import MOST_BACK, MOST_GAS, PROGRAM, STOP
 from real_look import INK_BESIDE
-from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
-from simulations import background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, held_before_bends, throw_off
+from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
+from simulations import FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_look, held_before_bends, planned_speeds, throw_off
 
 # =====================================================================
 # CONSTANTS
@@ -27,6 +27,11 @@ FROM_RIGHT = background(drive_from_the_side, 5004, "rectangle", -1)
 THROWN = {"to the left": background(throw_off, 5008, "oval", 1), "to the right": background(throw_off, 5009, "rectangle", -1)}
 HELD = {"rectangle": background(held_before_bends, 4601, "rectangle", 12.0), "pink": background(held_before_bends, 1, "pink", 12.0)}
 PAUSES = {"rectangle": background(camera_pause, 4621, "rectangle", 1.5), "long": background(camera_pause, 1, "long", 1.5)}
+SPEEDS = background(planned_speeds, 5721, "rectangle", 0.6)
+WRONG_INK = {                                                       # G, and the driver has taken bright for dark or dark for bright. The seeds were written down before the first run
+    "dark road, G at once": background(first_look, 5731, "triangle", USUAL_SIGHT, 0.0, look=NIGHT_LANE),
+    "bright board, misled while it stood": background(first_look, 5732, "oval", USUAL_SIGHT, 0.0, misled=True),
+}
 TIGHT = LAB["white1"]                                               # its U-turn to the left is tighter than this car can turn: 16 cm at the least, where the middle of the road has less
 DRIVE = NEW["rectangle"]                                            # the warm-up lap and a race
 DELAYS = {"slowest car": NEW["S"], "quickest car": NEW["free, against the clock"]}
@@ -34,12 +39,19 @@ EVERY_RUN = {**LAB, **NEW, **KNOCKED, "pen runs on": PEN_RUNS_ON}
 
 OLD_S = 0.3                         # no new picture for this long: throttle off (R7)
 GIVE_UP_S = 6.0                     # nothing seen for this long: the car must have stopped for good (R7)
+CREEP_LEAST_CM = 15.0               # a car that has seen its road has driven at least so far two seconds later
 CREEP_CM = 40.0                     # and it must not have gone further than this without ever seeing a road
 LET_GO = 0x88                       # with this much throttle or less the motor does nothing, and the car brakes hard
+TURN_V = 20.0                       # a usual speed for a U-turn (cm/s)
 BACK_AFTER_S = 6.0                  # so long after a hit from the side the car must be back on the road and race again
 BACK_AT_SPEED_S = 0.6               # so long after something held it the car must drive 3/4 of its planned speed again. With just the throttle that holds the planned speed it would take
                                     # this long (0.15 s until the motor obeys, then a time constant of 0.4 s). Race Car 8 needed up to 0.72 s: its throttle was lower than that
 STANDS_AFTER_S = 1.0                # so soon after the last picture the car must stand
+FRESH_S = 0.15                      # a picture that is not older than this is a usual one: here nothing is slower
+HOLE_S = 0.25, 0.35                 # so long were the holes in the WiFi in the real drives. The car must be slower then, but not nearly stand
+SLOWER, SLOWEST = 0.95, 0.4         # slower = less than this share of the planned speed, but not less than this one
+LEAST_SURE = 0.8                    # a car that is not sure of its place drives at most this share of the planned speed
+UNDERSTANDS_S = 2.5                 # so soon after G it must have found out what is ink and what is road: later it would stop
 ROLLS_S = 0.6                       # and it may not go further than it drives in this time: 0.3 s until the throttle goes off, 0.2 s until the car obeys, 0.1 s of rolling
 ON_AGAIN_CM = 60.0                  # so far it must have driven 6 seconds after the pictures came again
 KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the way from one dash to the next
@@ -86,6 +98,42 @@ class SafetyTest(unittest.TestCase):
         self.assertIn("NO LINE", drive["words"])
         self.assertEqual({STOP}, {gas for t, gas in drive["throttle"] if t > GIVE_UP_S})
         self.assertLess(drive["speed"], 0.5)
+
+
+class CarefulTest(unittest.TestCase):
+    """What the driver does not know well makes it slower, not blind and not stiff (R7)."""
+
+    def test_tc_drv_19_slower_when_the_picture_is_old(self) -> None:
+        """TC-DRV-19: a hole in the WiFi. The older the newest picture is, the slower the car wants to drive, gently and never faster again before a new picture comes.
+
+        Until Race Car 10 nothing changed for 0.3 seconds, then the throttle went off. That is braking: the car nearly stood when the pictures came back.
+        """
+        drive = SPEEDS.result()
+        self.assertTrue(drive["raced"], drive["before"])
+        speeds = [(age, goal / FLAT_V) for age, goal, _ in drive["old"] if age < HOLE_S[1]]
+        self.assertTrue(all(share > 0.99 for age, share in speeds if age < FRESH_S - 0.05), "already slower with a usual picture")
+        old = [share for age, share in speeds if age >= HOLE_S[0]]
+        self.assertGreater(len(old), 3)
+        self.assertLess(max(old), SLOWER)
+        self.assertGreater(min(old), SLOWEST)
+        self.assertEqual(sorted((share for _, share in speeds), reverse=True), [share for _, share in speeds], "faster again without a new picture")
+
+    def test_tc_drv_20_slower_when_unsure(self) -> None:
+        """TC-DRV-20: the driver is not sure where on its road it is: it wants less speed than its plan. When it is sure again, the whole of it."""
+        drive = SPEEDS.result()
+        self.assertTrue(drive["raced"], drive["before"])
+        self.assertAlmostEqual(1.0, drive["sure"] / FLAT_V, delta=0.01)
+        self.assertLess(drive["unsure"] / FLAT_V, LEAST_SURE)
+        self.assertGreater(drive["unsure"] / FLAT_V, SLOWEST)
+
+    def test_tc_drv_21_bright_or_dark_ink(self) -> None:
+        """TC-DRV-21: while the car stood the driver has taken the road for ink and the ink for road, or it had no time to look. After G it finds that out by itself, before it gives up, and drives."""
+        for name, start in WRONG_INK.items():
+            with self.subTest(name):
+                start = start.result()
+                self.assertIsNotNone(start["saw"], f"it never saw the road: {start['story']}")
+                self.assertLess(start["saw"], UNDERSTANDS_S, start["story"])
+                self.assertGreater(start["far"], CREEP_LEAST_CM, start["story"])
 
 
 class SteeringTest(unittest.TestCase):
@@ -190,6 +238,18 @@ class ThrottleTest(unittest.TestCase):
         self.assertLess(fast, hold[35.0], "the car does not get slower before the bend")
         self.assertGreater(fast, LET_GO, "it lets go of the throttle, that is braking")
 
+    def test_tc_drv_18_too_fast_into_a_tight_bend(self) -> None:
+        """TC-DRV-18: the wheels are at the left stop and hold the car. When it is as slow as planned it gets more throttle for that. When it is 10 cm/s too fast it gets only what the slowest speed needs on a straight.
+
+        Until Race Car 10 it always got the extra throttle, and came into the U-turns 10 to 25 cm/s too fast.
+        """
+        car, turn = lane.Lane().car, float(lane.BEND[0])
+        right, fast = (throttle_after(car, v, goal=TURN_V, soon=TURN_V, bend=turn) for v in (TURN_V, TURN_V + 10.0))
+        self.assertGreater(right, car.gas(TURN_V, turn) - 1, "too weak for this bend, the car would die in it")
+        self.assertLess(fast, car.gas(race_driver.LEAST_V, 0.0) + 1, "it still pushes the car that is too fast")
+        self.assertGreater(fast, LET_GO, "it lets go of the throttle, that is braking")
+
+
 class NothingStoredTest(unittest.TestCase):
     """The car drives by its own camera only: nothing about any board is in the program (R1)."""
 
@@ -243,10 +303,10 @@ class RacingTest(unittest.TestCase):
 # =====================================================================
 
 
-def throttle_after(car, v: float) -> int:
-    """Returns the throttle byte for a car that drives v cm/s while its plan falls from 35 to 25 cm/s, after ten commands with the same measured speed."""
+def throttle_after(car, v: float, goal: float = 35.0, soon: float = 25.0, bend: float = 0.0) -> int:
+    """Returns the throttle byte for a car that drives v cm/s while its plan goes from `goal` to `soon` (cm/s), with its wheels turned for this bend (1/cm), after ten commands with the same measured speed."""
     throttle = race_driver.Throttle()
-    return [throttle.byte(35.0, v, car, 0.0, k / 25, v, 25.0) for k in range(10)][-1]
+    return [throttle.byte(goal, v, car, bend, k / 25, v, soon) for k in range(10)][-1]
 
 
 def longest_table(text: str) -> int:

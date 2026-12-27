@@ -47,7 +47,7 @@ SLOPE = [                           # the throttle of Race Car 8: it looked at h
 BUGS = [
     # ---- mistakes that really happened while Race Car 7 was made
     Bug("A second start throws away what was learned about the road, but not the road", "race_driver.py",
-        [("        if road:\n            self.care, self.redo", "        if True:\n            self.care, self.redo")], "TC-MEM-7"),
+        [("        if road:\n            self.parked = None\n            self.care, self.redo", "        if True:\n            self.parked = None\n            self.care, self.redo")], "TC-MEM-7"),
     Bug("The window may open partly beside the screen", "race_car.py",
         [("if x < left or y < top or x + w > left + wide or y + h > top + high:", "if x < left or y < top:")], "TC-WIN-1"),
     Bug("Nobody looks where the window opened", "race_car.py", [("    on_screen()\n    while True:", "    while True:")], "TC-WIN-3"),
@@ -58,7 +58,7 @@ BUGS = [
         [("            if i.any():\n                s, D, real = ", "            if False:\n                s, D, real = ")], "TC-MEM-9"),
     Bug("A road that is known is never replaced by another one", "race_driver.py", [("elif V.far_enough():", "elif V.far_enough() and lane.track is None:")], "TC-MEM-8"),
     Bug("On another road the car goes on in its high gear", "race_driver.py",
-        [("self.set_gear(FIRST if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
+        [("self.set_gear(FIRST - (self.backs > 0) if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
     Bug("The strengths of the steering are carried on when the tilt is corrected", "lane.py",
         [("X[5:7], X[7] = STRENGTH, X[7] / scale", "X[7] = X[7] / scale")], "TC-TLT-2"),
     Bug("The tilt of the camera is not measured", "race_driver.py",
@@ -95,8 +95,34 @@ BUGS = [
     Bug("No other tilt of the camera is tried (drive 210445: the car stood for 12 seconds)", "race_driver.py", [("tilt = OTHERS[self.none % len(OTHERS)]", "tilt = LENS[4]")], "TC-TLT-5"),
     Bug("Somebody carried the car, and the tilt that the search had found stays", "race_driver.py", [("if self.searched and self.even_row(img, TILT):", "if False:")], "TC-TLT-6"),
     # ---- the window
-    Bug("SPACE does nothing during a drive", "race_car.py", [('(key == ord(" ") or clock(now) < 0 or', "(clock(now) < 0 or")], "TC-E2E-1"),
+    Bug("SPACE does nothing during a drive", "race_car.py", [('(key == ord(" ") or clock(now) <', "(clock(now) <")], "TC-E2E-1"),
     Bug("The X of the window does not end the drive", "race_car.py", [("or shut or leave.is_set()", "or leave.is_set()")], "TC-E2E-4"),
+    # ---- what is new in Race Car 11: every bug takes one change out again
+    Bug("After a hole in the WiFi the clock of the pictures begins anew", "beat.py", [("HOLE_S, GONE_S = 0.14, 1.0", "HOLE_S, GONE_S = 0.14, 0.3")], "TC-CLK-8"),
+    Bug("The clock does not notice that pictures were lost in the hole", "beat.py", [("self.gone + k, self.n + k", "self.gone, self.n")], "TC-CLK-9"),
+    Bug("The long search keeps its last path, not its best one", "line.py", [("if self.total < best[-1]:", "if True:")], "TC-LIN-7"),
+    Bug("In a tight bend the car gets more throttle although it is too fast", "race_driver.py", [("bend * min(max(1.0 - self.over / EASE, 0.0), 1.0)", "bend")], "TC-DRV-18"),
+    Bug("The car stays fast while the pictures get older", "race_driver.py", [("ease = float(np.interp(t - note[0], EASE_S, (1.0, EASE_MOST)))", "ease = 1.0")], "TC-DRV-19"),
+    Bug("The car stays fast although it is not sure of its place", "race_driver.py", [(" * float(np.interp(self.place.sure, DOUBT, (DOUBT_SLOW, 1.0)))", "")], "TC-DRV-20"),
+    Bug("After G nobody asks any more if the ink is dark or bright", "race_driver.py",
+        [('if self.note is not None and self.note[4] == "NO LINE" and not self.n_see and self.lane.track is None:', "if False:")], "TC-DRV-21"),
+    Bug("The driver takes the answer to another question", "race_driver.py",
+        [("if asked != self.core.job:", "if asked is None:"), ("self.core.answer() if asked == self.core.job else None", "self.core.answer()")], "TC-COR-1"),
+    Bug("The answer about the next path is taken for the one about the lap", "race_driver.py", [("if self.asked and self.asked != self.core.job:", "if False:")], "TC-COR-6"),
+    Bug("The new question goes out too early, and the old answer is taken for the new one", "core.py",
+        [("            if not self.busy:\n", "            if True:\n"), ("self.out = out if job == self.job else None", "self.out = out")], "TC-COR-3"),
+    Bug("The other process is gone, and nobody does its work", "core.py", [("            self.bit()\n        if self.out is None or", "            pass\n        if self.out is None or")], "TC-COR-4"),
+    Bug("The measured circle is not used", "race_driver.py", [("k + n / (n + 1.0) * (SPARED * mean - k)", "k")], "TC-TRN-3"),
+    Bug("The car hangs, and its wheels stay at the stop", "race_driver.py", [("if self.t_move is not None and t - self.t_move > HANGS_S:", "if False:")], "TC-TRN-4"),
+    Bug("After the warm-up lap the car stops anywhere, also in a bend", "race_driver.py", [("return bool(most[i % len(bend)] < max(STRAIGHT, 1.1 * most.min()))", "return True")], "TC-KEY-1"),
+    Bug("After W the driver forgets where it stands", "race_driver.py", [("here, self.parked = self.parked, None", "here = self.parked = None")], "TC-KEY-2"),
+    Bug("The laps of the warm-up count too", "race_driver.py", [("self.passed, self.left, self.before_trial, self.still, self.t_stop = 0.0, None,", "self.left, self.before_trial, self.still, self.t_stop = None,"),
+                                                                ("        self.t_touch = -9.0\n", "        self.t_touch, self.passed = -9.0, getattr(self, \"passed\", 0.0)\n")], "TC-KEY-2"),
+    Bug("After the turning test stop() looks for a road", "race_driver.py",
+        [('ready = self.place is not None and not self.place.lost and self.note is not None and self.note[4] == "MAP READY"',
+          'ready = self.note is not None and self.note[4] == "MAP READY" and self.place is not None and not self.place.lost')], "TC-KEY-5"),
+    Bug("The way that the car drives without knowing its place does not count", "race_driver.py", [("self.passed += on / S + round((self.cm - self.left[1] - on) / S)", "pass")], "TC-CNT-1"),
+    Bug("A mistake in every picture does not stop the car", "race_car.py", [("        nonlocal error\n        halt()\n", "        nonlocal error\n")], "TC-LNK-6"),
 ]
 
 # =====================================================================

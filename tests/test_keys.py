@@ -1,0 +1,138 @@
+"""The keys W, G and T (TC-KEY), and the laps that the program counts (TC-CNT). The drives are SIMULATION, not a result of the real car.
+
+W = only the warm-up lap: when the car knows the road it drives on to the next straight, stops there and says MAP READY. G = the race begins from there at once, with the clock and the laps
+at zero. So the one minute can be timed by hand. Until Race Car 10 there was only G, and the race began by itself somewhere in the third lap.
+The laps are what counts in the race. On 27 Dec the window said 5.66 and the film shows about 4.8: the car had lost its place for a while. So the program is compared with the true laps here.
+
+Run only this file:  python -m unittest discover -s tests -p test_keys.py -v
+"""
+
+import unittest
+
+import numpy as np
+
+import helpers  # sets the paths for the next one
+import race_driver
+from helpers import STOP
+from simulations import background, lose_place, two_keys
+
+# =====================================================================
+# CONSTANTS
+# =====================================================================
+
+# The seeds were written down before the first run, see runs.py
+SAME_PLACE = {"rectangle": background(two_keys, 5701, "rectangle", 12.0), "pink": background(two_keys, 1, "pink", 12.0)}
+CARRIED = {"L": background(two_keys, 5702, "L", 20.0, carried=0.5), "long": background(two_keys, 1, "long", 20.0, carried=0.5)}         # half a lap further on
+LOST = {"L": background(lose_place, 5741, "L", 15.0, 6.0), "bean": background(lose_place, 5742, "bean", 15.0, 6.0)}
+
+STANDS = 2.0                        # slower than this the car stands (cm/s)
+STRAIGHT_RAD = 0.4                  # on a straight the direction changes by less than this in the next 20 cm: that is a radius of 50 cm
+DASHES = 3                          # and so many dashes it must see there: with these it starts
+AT_ONCE_S = 0.5                     # so soon after G it must race when nobody has moved it (s)
+FINDS_S = 8.0                       # and when somebody has: so soon it must have found its place on the road (s)
+COUNT_ERROR = 0.1                   # so exactly the laps must be counted (laps)
+FAR = 2 * COUNT_ERROR               # so far at least it must have come without knowing its place: if that were not counted, the test would see it (laps)
+
+# =====================================================================
+# PUBLIC
+# =====================================================================
+
+
+class WarmUpKeyTest(unittest.TestCase):
+    """W: the warm-up lap alone (R3)."""
+
+    def test_tc_key_1_stops_on_a_straight(self) -> None:
+        """TC-KEY-1: after the warm-up lap the car says MAP READY. It stands on the road, on a straight, sees the dashes and knows where it is."""
+        for name, drive in {**SAME_PLACE, **CARRIED}.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["ready"], drive["before"])
+                self.assertLess(abs(drive["speed"]), STANDS)
+                self.assertLess(drive["beyond"], 0.0, drive["before"])
+                self.assertLess(drive["bend"], STRAIGHT_RAD, drive["before"])
+                self.assertGreaterEqual(drive["dashes"], DASHES)
+                self.assertTrue(drive["knows_place"])
+
+    def test_tc_key_4_w_again_learns_anew(self) -> None:
+        """TC-KEY-4: W a second time forgets the road and learns it again. So a warm-up lap that went wrong can be repeated without the key N."""
+        for name, drive in SAME_PLACE.items():
+            with self.subTest(name):
+                self.assertTrue(drive.result()["forgets"])
+
+
+class RaceKeyTest(unittest.TestCase):
+    """G after W: the race (R3, R6)."""
+
+    def test_tc_key_2_races_at_once(self) -> None:
+        """TC-KEY-2: nobody has moved the car: it races half a second after G, without looking for its place, and its laps count from zero."""
+        for name, drive in SAME_PLACE.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["ready"], drive["before"])
+                self.assertLess(first_race(drive["words"]), AT_ONCE_S, drive["words"][:20])
+                self.assertEqual(0.0, drive["laps_at_g"])
+                self.assertAlmostEqual(drive["laps"], drive["counted"], delta=COUNT_ERROR, msg=drive["story"])
+                self.assertIsNone(drive["end"], drive["story"])
+
+    def test_tc_key_3_moved_before_g(self) -> None:
+        """TC-KEY-3: a hand has put the car down half a lap further on: after G it finds its place by itself, races, and its laps count from zero there too."""
+        for name, drive in CARRIED.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["ready"], drive["before"])
+                self.assertLess(first_race(drive["words"]), FINDS_S, drive["story"])
+                self.assertEqual(0.0, drive["laps_at_g"])
+                self.assertAlmostEqual(drive["laps"], drive["counted"], delta=COUNT_ERROR, msg=drive["story"])
+                self.assertIsNone(drive["end"], drive["story"])
+
+
+    def test_tc_key_6_trial_is_over(self) -> None:
+        """TC-KEY-6: a place that was just found is on trial: the car gives it up sooner than another one, and keeps all that it sees until it is sure. Some seconds after G the trial must be over,
+        also when the car never had to look for its place because it still stood where W had stopped it."""
+        for name, drive in {**SAME_PLACE, **CARRIED}.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["ready"], drive["before"])
+                self.assertFalse(drive["on_trial"], drive["story"])
+
+
+class TurningTestKeyTest(unittest.TestCase):
+    """T: four circles on the spot, to measure the steering."""
+
+    def test_tc_key_5_stop_after_the_turning_test(self) -> None:
+        """TC-KEY-5: the turning test ends, or SPACE ends it: stop() works, and the car stands. In the turning test the driver keeps no note about the road."""
+        driver, picture = race_driver.RaceDriver(auto=True), np.full((360, 640, 3), 200, np.uint8)
+        driver.start(True)
+        for k in range(10):
+            driver.see(picture, 1000.0 + k / 25, k)
+            driver.act(1000.0 + k / 25)
+        driver.stop()
+        self.assertEqual((STOP, STOP), driver.act(1001.0)[:2])
+
+
+class CountTest(unittest.TestCase):
+    """The laps on the screen (R8)."""
+
+    def test_tc_cnt_1_lost_for_a_while(self) -> None:
+        """TC-CNT-1: in the race the car does not know its place for a while. When it has found it again the laps are right, also the way that it drove without knowing where."""
+        for name, drive in LOST.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["raced"], drive["before"])
+                self.assertGreater(drive["lost"], FAR, "it did not come far without its place, so this shows nothing")
+                self.assertIsNotNone(drive["wrong"], drive["story"])
+                self.assertAlmostEqual(drive["laps"], drive["counted"], delta=COUNT_ERROR, msg=drive["story"])
+
+
+# =====================================================================
+# HELPERS
+# =====================================================================
+
+
+def first_race(words: list[tuple[float, str]]) -> float:
+    """Returns how many seconds after G the car said RACE for the first time. Infinite = never."""
+    return next((t for t, word in words if word == "RACE"), float("inf"))
+
+
+if __name__ == "__main__":
+    unittest.main()

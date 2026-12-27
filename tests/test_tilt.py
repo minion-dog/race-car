@@ -15,7 +15,7 @@ import helpers  # noqa: F401  (sets the paths)
 import lane
 import race_driver
 from runs import KNOCKED
-from simulations import background, camera_touched, correct_tilt, first_look
+from simulations import background, camera_touched, correct_tilt, first_look, lifted_after_w
 
 # =====================================================================
 # CONSTANTS
@@ -40,6 +40,12 @@ STARTS = {                          # (seconds in which the car stands on the ro
 CARRIED = {
     "rectangle": background(camera_touched, 4611, "rectangle", LOW, race_driver.TILT),
     "oval": background(camera_touched, 4612, "oval", LOW, race_driver.TILT),
+}
+
+HIGH = 0.065                        # a camera that looks a little higher than usual
+LIFTED = {                          # the seeds were written down before the first run
+    "rectangle": background(lifted_after_w, 4613, "rectangle", HIGH, LOW),
+    "oval": background(lifted_after_w, 4614, "oval", HIGH, LOW),
 }
 
 # =====================================================================
@@ -68,7 +74,7 @@ class LowCameraTest(unittest.TestCase):
         """TC-TLT-5: the camera looks 3 degrees lower than usual, as in drive 210445: the car sees the road within one second after G all the same, and drives.
 
         "a dash at the horizon" crashed Race Car 9 when this test was written (26 Dec): the search changes the tilt while the car drives, the farthest dash then lies above
-        the floor, its place is nan, and lane.py put that into its road: ValueError in Lane.known(). It stays here and stays red until the program can do it.
+        the floor, its place is nan, and lane.py put that into its road: ValueError in Lane.known(). Since Race Car 10 such a dash does not count.
         """
         for name, start in STARTS.items():
             with self.subTest(name):
@@ -85,6 +91,18 @@ class LowCameraTest(unittest.TestCase):
                 self.assertAlmostEqual(LOW, drive["before"], delta=LOW_ERROR, msg="the search had not even found the other tilt before")
                 self.assertAlmostEqual(race_driver.TILT, drive["after"], delta=1e-9)
                 self.assertLessEqual(drive["saw"], SEEN_S, drive["story"])
+
+
+class LiftedCarTest(unittest.TestCase):
+    """Between the keys W and G somebody takes the car in the hand."""
+
+    def test_tc_tlt_7_measured_tilt_stays(self) -> None:
+        """TC-TLT-7: after the warm-up lap a hand lifts the car, tips it, and puts it back. The tilt that a whole lap has measured stays: what the camera sees in the hand says nothing about how it sits."""
+        for name, drive in LIFTED.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["ready"], drive["before"])
+                self.assertAlmostEqual(drive["measured"], drive["at_g"], delta=1e-9)
 
 
 class CorrectionTest(unittest.TestCase):

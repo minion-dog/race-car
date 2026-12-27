@@ -90,6 +90,17 @@ class LineTest(unittest.TestCase):
                 self.assertLess((v ** 2 * np.abs(bend)).max(), CLOSE * GRIP)
                 self.assertLessEqual(v.max(), TOP)
 
+    def test_tc_lin_7_longer_search_never_worse(self) -> None:
+        """TC-LIN-7: the long search goes on from the path of the short one, with its handles at other places. Some of its attempts end worse, but it always goes on from the best path so far.
+
+        New since Race Car 11. On the camel board the short search ended with 6.5 to 7.0 s for a lap, only because of where its handles happened to sit.
+        """
+        for name in BOARDS:
+            with self.subTest(name):
+                prices = [*path(name).prices, path(name).total]
+                self.assertEqual(sorted(prices, reverse=True), prices, "an attempt that ended worse was kept")
+                self.assertLessEqual(path(name).total, path(name, more=0).total)
+
     def test_tc_lin_6_back_on_the_path(self) -> None:
         """TC-LIN-6: a car that is 2 cm beside the path and looks 10 degrees away from it is steered back onto it, wherever that happens, and never too tightly."""
         for name in BOARDS:
@@ -106,6 +117,17 @@ class LineTest(unittest.TestCase):
 # =====================================================================
 
 
+class Watched(line.Line):
+    """The same search. It only writes down the price of the path from which every new attempt begins: that is when the handles get new places."""
+
+    prices: tuple[float, ...] = ()
+
+    def basis(self, *places) -> None:
+        """New places for the handles."""
+        self.prices += (getattr(self, "total", math.inf),)
+        super().basis(*places)
+
+
 @functools.lru_cache(maxsize=None)
 def board(name: str) -> sim.Board:
     """Makes one of the boards."""
@@ -114,19 +136,20 @@ def board(name: str) -> sim.Board:
 
 
 @functools.lru_cache(maxsize=None)
-def path(name: str, shortest: bool = False) -> line.Line:
+def path(name: str, shortest: bool = False, more: int = race_driver.WAY_MORE) -> line.Line:
     """Works out the path for one of the boards, with a point about every 2 cm, just as race_driver.py does it.
 
     shortest: for a car that is as strong and as fast in every bend as on a straight. For this one the shortest way is the fastest.
+    more: so often the search goes on from the best path so far. 0 = the short search, all that there was until Race Car 10.
     Until Race Car 7 the driver had one fixed table of what a bend costs, KEEP_V. Since Race Car 8 every car learns that while it drives, so it is asked here
     what a car believes at the start, with the same formula as in best_way() of race_driver.py.
     """
     road, i, car = board(name), some_points(name), lane.Lane().car
     left = [max(car.left(q) - car.held(q) / race_driver.SPEED[-1], 0.2) for q in race_driver.KEEP_BEND]
     grip, keep = (NO_LIMIT, ((-1.0, 1.0), (1.0, 1.0))) if shortest else (GRIP, (race_driver.KEEP_BEND, left))
-    out = line.Line(*road.mid[i].T, road.way[i], road.half_left[i], road.half_right[i], (0.97 * LEFT, 0.97 * RIGHT), TOP, grip,
-                    strong=0.95 * race_driver.SPEED[-1], up=race_driver.UP_S, keep=keep)
-    for _ in out.work():
+    out = Watched(*road.mid[i].T, road.way[i], road.half_left[i], road.half_right[i], (0.97 * LEFT, 0.97 * RIGHT), TOP, grip,
+                  strong=0.95 * race_driver.SPEED[-1], up=race_driver.UP_S, keep=keep)
+    for _ in out.work(more):
         pass
     return out
 

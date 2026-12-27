@@ -3,7 +3,7 @@
     board = Board(4101, "oval")                 a board made from a seed (boards.py). The program never gets it, it only sees pictures
     board = Board(1, "pink")                    one of the three boards of the lab. The program never gets it either
     race = Race(board, driver, seed=1)          the car stands somewhere on the road, facing along it
-    race.start()                                the driver looks while the car stands, then G
+    race.start()                                the driver looks while the car stands, then G. start(learn=True): then W, only the warm-up lap
     race.run(120, word="RACE")                  the warm-up lap: until the driver says RACE, but at most 120 seconds
     race.run(60)                                60 seconds of simulated time: a busy laptop changes nothing
     print(race.story())                         what happened
@@ -44,6 +44,7 @@ STILL_S = 3.0                       # standing still for this long ends a race (
 SLACK = 3.0                         # so far may the middle of the car be over a solid line before the race ends: that is off the road, but it may come back by itself (cm)
 AGAIN_ON = 0.5                      # it is back on the road when it is so far inside the line (cm)
 HIT_S = 0.2                         # so long takes a hit from the side (s)
+STICKS_V = 1.0                      # slower than this the car stands (cm/s): only a standing car can be held by something, see Race.stuck
 STRAIGHT = 0.02                     # a road that bends less than this counts as straight (1/cm; it is a radius of 50 cm)
 
 # This car, in every race a bit different. A pair is (usual value, give or take) in LEFT and RIGHT and (least, most) in the others
@@ -366,6 +367,7 @@ class Race:
         self.outs: list[tuple] = []                                 # (time, word, how far) whenever the middle of the car went over a solid line: half of the car is off the road then (s, cm)
         self.end: str | None = None                                 # why the race is over
         self.referee = True                                         # False: the race goes on, also beside the road and with a standing car
+        self.stuck: int | None = None                               # a number: something holds the car. When it stands and its wheels are turned further than this (bytes from straight) it does not start
         self.lay(board)
         self.put(int(rng.integers(board.n)), rng.uniform(-2.5, 2.5), math.radians(rng.uniform(-6, 6)))
 
@@ -393,14 +395,18 @@ class Race:
         """Something hits the car: within HIT_S it is moved side cm to its left and turned by angle (radians, + = to the left), while it drives on."""
         self.hit = [round(HIT_S / STEP), side, angle]
 
-    def start(self, stand: float = STAND_S) -> None:
-        """The car stands for so many seconds and the driver looks (is the road bright or dark? how does the camera sit?), then G."""
+    def stand(self, seconds: float) -> None:
+        """The car stands and the driver looks: is the road bright or dark? How does the camera sit?"""
         self.command, self.coming, self.newest, self.looking = (0x80, 0x80, "STOP"), [], None, None
-        for _ in range(int(stand * 29)):
+        for _ in range(int(seconds * 29)):
             self.sent += 1
             self.driver.wait(self.shot(*self.pose(), self.walls.off), self.clock + self.t, self.sent)
             self.clock += 1 / 29
-        self.driver.start()
+
+    def start(self, stand: float = STAND_S, learn: bool = False) -> None:
+        """The car stands for so many seconds, then G. learn: W and not G, only the warm-up lap."""
+        self.stand(stand)
+        self.driver.start(learn=learn)
 
     def run(self, seconds: float = 60.0, laps: int | None = None, word: str | None = None) -> "Race":
         """Drives on for some seconds, or until so many whole laps are done, or until the driver says this word.
@@ -469,8 +475,11 @@ class Race:
     def car_step(self) -> None:
         """The car rolls on for 5 ms. Then: where on the road is it?"""
         steer, gas, _ = self.command
+        before = self.car
         self.car["bend"] = self.steer_left if steer < 0x80 else self.steer_right
         self.car = car_model.step(self.car, steer, gas + self.throttle_error if gas > 0x80 else gas, STEP)
+        if self.stuck is not None and before["v"] < STICKS_V and abs(car_model.arrived(self.car["line"], self.car["t"] - self.car["dead"], 1) - 0x80) > self.stuck:
+            self.car.update(x=before["x"], y=before["y"], th=before["th"], v=0.0)
         if self.hit is not None:
             steps, side, angle = self.hit
             self.car["x"] -= side * STEP / HIT_S * math.sin(self.car["th"])

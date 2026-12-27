@@ -10,7 +10,7 @@ import unittest
 import helpers  # noqa: F401  (sets the paths)
 import line
 from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
-from simulations import background, drive_twice, lift_car, other_board, start_again
+from simulations import background, drive_twice, lift_car, lose_place, other_board, start_again
 
 # =====================================================================
 # CONSTANTS
@@ -20,6 +20,7 @@ LIFTED = background(lift_car, 5104, "L")                            # no two pla
 TWICE = background(drive_twice, 5105, "bean", 5106, "oval")
 AGAIN = background(start_again, 5107, "L")
 OTHER = background(other_board, 5108, "bean", 5109, "S")
+LOST = {"L": background(lose_place, 5741, "L", 15.0), "bean": background(lose_place, 5742, "bean", 15.0)}
 
 SIZE = 0.15                         # share by which the car's map may be too large or too small: it cannot know how high its camera sits
 PLACE_ERROR_CM = 1.0                # so well the car knows its own place (race_driver.py)
@@ -87,6 +88,16 @@ class PlaceTest(unittest.TestCase):
         self.assertLess(drive["wrong_before"], PLACE_CM, "it did not even know its place before")
         end = [round(wrong, 1) for laps, wrong in drive["wrong"]][-3:]                      # after one and a quarter laps
         self.assertLess(max(end), PLACE_CM, f"{drive['story']}, cm away from the true place: {end}")
+
+    def test_tc_mem_10_finds_the_right_place(self) -> None:
+        """TC-MEM-10: in the race the car has lost its place, but nobody has touched it. The next place that it believes is the right one, not another piece of the road that looks like it."""
+        for name, drive in LOST.items():
+            with self.subTest(name):
+                drive = drive.result()
+                self.assertTrue(drive["raced"], drive["before"])
+                self.assertGreater(drive["lost"], 0.0, "it never lost its place, so this shows nothing")
+                self.assertIsNotNone(drive["wrong"], drive["story"])
+                self.assertLess(drive["wrong"], PLACE_CM, drive["story"])
 
     def test_tc_mem_7_starts_again(self) -> None:
         """TC-MEM-7: stopped, put down somewhere else and started again without the key N, the car finds its place, races on without a new warm-up lap, and does not crash.
