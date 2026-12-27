@@ -1478,7 +1478,7 @@ def curve(s, p, w, a, b, step, h):
     q, v, m = C[:, 0], C[:, 1] / h, 2 * C[:, 2] / h ** 2
     n = np.maximum(np.hypot(v[:, 0], v[:, 1]), 1e-6)
     th, k = np.unwrap(np.arctan2(v[:, 1], v[:, 0])), (v[:, 0] * m[:, 1] - v[:, 1] * m[:, 0]) / n ** 3
-    k = np.clip(k, -0.095, 0.095)
+    k = np.clip(k, -1.0 / TIGHTEST, 1.0 / TIGHTEST)
     for rng, sign in ((np.nonzero(g > hi)[0], 1), (np.nonzero(g < lo)[0][::-1], -1)):               # past the known part: an arc
         if len(rng):
             j = rng[0] - sign

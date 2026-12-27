@@ -17,6 +17,7 @@ SMOOTH = 2.2                                                                    
 ON = 1.1                                                                            # a dash belongs to the middle line if it is not further away from it (cm)
 BELIEVED = 2.0                                                                      # so much counts what the car believed when it was close by (a dash: 1, a solid line on both sides: 2)
 SEEN = 4                                                                            # and if it was seen in so many pictures
+LINE_SEEN = 5                                                                       # a solid line is known at a place if so many points of it were seen there
 
 
 def smooth(z, cm, step):
@@ -290,3 +291,16 @@ def lay(V, same):
     _, v, a = smooth(fine, 1.0, step)
     V.road = dict(q=np.array(Q), size=np.r_[(np.array(W[:-1]) - zero) % S, S], S=S, ghost=np.array(G), gap=gap, half=wide, wide=table, z=fine, th=np.unwrap(np.angle(v)), k=(np.conj(v) * a).imag / np.abs(v) ** 3)
     yield
+
+
+def unseen(road):
+    """The longest piece of the closed road of which the camera has seen nothing, no dash on it and no solid line beside it: how long it is (cm) and where it ends (cm along the road).
+    There the car was off the road, and the survey only knows how it came from one end to the other: that is no road"""
+    S, dashes = road["S"], np.sort(np.r_[road["size"][:-1], 0.0][~road["ghost"]])
+    longest = 0.0, 0.0
+    for a, b in zip(dashes, np.r_[dashes[1:], dashes[:1] + S]):
+        run = 0.0
+        for s in np.arange(a + 0.5, b, 1.0):
+            run = 0.0 if road["wide"][:, int((s % S) / WIDE_STEP), 1].max() >= LINE_SEEN else run + 1.0
+            longest = max(longest, (run, s % S))
+    return longest
