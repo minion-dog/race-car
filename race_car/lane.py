@@ -57,6 +57,7 @@ SEE_NEW, SEE_OLD = 32.0, 36.0                                                   
 CELL, NEAR, SIDE, GX, GY = 0.25, 3.0, 34.0, 160, 272                                # the floor in front of the camera from above, to follow the solid lines: cells of 2.5 mm, first row (cm ahead), cm to each side, rows, columns
 FINE = 3.2                                                                          # the road is smoothed over so many cm where a solid line shows its shape
 FORE_N, FORE_S = 512, 2.5                                                           # the middle of the road as the solid lines say it: one place for every cm; so long it is kept (s)
+FLAT = 0.04                                                                          # nobody has seen how it goes on: at most this bend (1/cm). 51 real first laps: where the known road ended in a bend, the road 12 cm further on lay 5.9 cm (median) beside that bend, 4.2 beside this one
 HALF = 5.8                                                                          # half a lane before the solid lines were measured (cm)
 BESIDE = 17.0                                                                       # a dash that was seen from nearer than this is surely one, also when it lies at the side: in a U-turn they all do (cm)
 BACK_CM = 15.0                                                                      # past the last dash the middle comes back to where the solid lines say it is within so many cm
@@ -1496,7 +1497,7 @@ def curve(s, p, w, a, b, step, h):
         if len(rng):
             j = rng[0] - sign
             if 0 <= j < len(g):
-                ka = float(np.mean(k[max(0, j - 8):j + 1])) if sign > 0 else 0.0
+                ka = float(np.clip(np.mean(k[max(0, j - 8):j + 1]), -FLAT, FLAT)) if sign > 0 else 0.0
                 d = np.arange(1, len(rng) + 1) * step * sign
                 t = th[j] + ka * d
                 q[rng, 0], q[rng, 1] = q[j, 0] + np.cumsum(np.cos(t - ka * step * sign / 2)) * step * sign, q[j, 1] + np.cumsum(np.sin(t - ka * step * sign / 2)) * step * sign

@@ -187,6 +187,8 @@ BUGS = [
     Bug("On a smeared floor the answer rolls on to any way that fits a hair better", "moved.py", [("< q[i] - FLAT:", "< q[i]:")], "TC-MOV-2"),
     # ---- what is new in Race Car 16
     Bug("In the middle of a tight turn three dashes are enough to send the wheels to the other side", "race_driver.py", [("STAY_SEES, STAY_KNOWN, STAY_CM = 4,", "STAY_SEES, STAY_KNOWN, STAY_CM = 0,")], "TC-TRN-11"),
+    # ---- what is new in Race Car 17
+    Bug("Past the last dash the guess keeps the whole bend of a tight turn", "lane.py", [("FLAT = 0.04 ", "FLAT = 0.4 ")], "TC-LAN-1"),
 ]
 
 # =====================================================================
