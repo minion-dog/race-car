@@ -12,6 +12,7 @@ import boards
 import drive_page
 import ui
 import world3d
+import worlds
 from worlds import WORLDS
 
 bad = []
@@ -49,7 +50,25 @@ def main():
             shots.append(img.astype(int))
         check("%s: sky() for the camera view" % w["name"], scene.sky(x, y, th, 462).shape == (462, 1280, 3))
     check("the card has drawn it, not the simple drawing", "broken" not in world3d._state)
-    check("a change takes less than a second (longest after the first: %.2f s)" % max(slow[1:]), max(slow[1:]) < 1.0)
+    check("the first visit of a world takes less than 3 s with 5 pictures (longest: %.2f s)" % max(slow[1:]), max(slow[1:]) < 3.0)
+    slow = []
+    for w in WORLDS:
+        t, scene.world = time.perf_counter(), w
+        scene.draw(dict(x=x, y=y, th=th, steer=0.0, v=20.0, back=False), "behind", None, None, b.start)
+        slow.append(time.perf_counter() - t)
+    check("the second visit takes less than a second (longest: %.2f s)" % max(slow), max(slow) < 1.0)
+    files = [p for p in (Path(worlds.__file__).parent / "places").glob("*.npz")]
+    check("every place has its file, none above 3 MB", all(p.stat().st_size < 3e6 for p in files) and len(files) == len({(w["place"], w.get("night", False)) for w in WORLDS if w.get("place")}))
+    for why, w in (("missing", dict(WORLDS[-1], name="NOWHERE", place="no_such_place")), ("damaged", dict(WORLDS[-1], name="BROKEN", place="t_damaged"))):
+        junk = Path(worlds.__file__).parent / "places" / "t_damaged.npz"
+        junk.write_bytes(b"this is not a place")
+        try:
+            scene.world = w
+            for _ in range(5):
+                img = scene.draw(dict(x=x, y=y, th=th, steer=0.0, v=20.0, back=False), "above", None, None, b.start)
+        finally:
+            junk.unlink()
+        check("the file of a place is %s: the lab is shown, nothing stops" % why, "broken" not in world3d._state and np.abs(img.astype(int) - shots[1]).mean() < 2.5)
     check("all look different", all(np.abs(shots[i] - shots[j]).mean() > 4 for i in range(0, len(shots), 2) for j in range(0, i, 2)))
     scene.world = WORLDS[0]
     for _ in range(5):
