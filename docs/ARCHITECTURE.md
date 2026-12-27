@@ -12,13 +12,18 @@
 |---|---|---|
 | **חלון** | `main()` | מקשים, ציור, שעון המרוץ, הקלטה |
 | **נהיגה** | `drive()` | תמונות מהרכב, החלטות, פקודות לרכב |
-| **חישוב** | `think()` | שלושה חישובים ארוכים: איך המצלמה מוטה, האם הרכב השלים הקפה, ואיך נראה כל הכביש |
+| **חישוב** | `think()` | ארבעה חישובים ארוכים: איך המצלמה מוטה, האם הרכב השלים הקפה, איך נראה כל הכביש, ומה הדרך המהירה עליו |
 
 בתהליך הנהיגה יש שלושה חוטים (threads):
 
 - **`Camera`** מקבל את הסרטון מהרכב ושומר רק את התמונה הכי חדשה.
 - **החוט הראשי** מסתכל על כל תמונה חדשה, ושולח פקודה מיד אחריה.
 - **`hands`** מקשיב לחלון. הוא שולח עוד פקודה כשתמונה לוקחת הרבה זמן, ועוצר את הרכב מיד כשמבקשים. אם החלון מת, הוא עוצר את הרכב בעצמו.
+
+גם בתהליך החלון יש שני חוטי עזר. הם לא שולחים פקודות לרכב:
+
+- **`Doctor`** בודק למה אין תמונה: האם המחשב ב-WiFi של הרכב, והאם המצלמה עונה.
+- **`Wifi`** שואל את Windows כמה זמן המחשב מחובר ל-WiFi של הרכב. רק כשהרכב עומד, ולכל היותר פעם ב-5 שניות.
 
 </div>
 
@@ -37,6 +42,7 @@ flowchart LR
     subgraph p1["Process 1: window"]
         main["main(), keys, drawing, recording"]
         doctor["Thread Doctor, why is there no picture"]
+        wifi["Thread of wifi.py, how old is the WiFi connection"]
     end
     subgraph p3["Process 3: calculation"]
         serve["serve(), core.py"]
@@ -55,12 +61,14 @@ flowchart LR
     look -->|"facts, commands, error, ended: Queue"| main
     hands -->|"error, Queue"| main
     doctor -->|"text"| main
+    windows["Windows, list of connections"] -->|"only read"| wifi
+    wifi -->|"warning"| main
     main -.->|"stop, only when process 2 is gone"| motor
 ```
 
 <div dir="rtl">
 
-- **הזמנות מהחלון** (`orders`): `go`, `stop`, `gear`, `new`, `quit`.
+- **הזמנות מהחלון** (`orders`): `go`, `stop`, `gear`, `new`, `quit`. עם `go` באה עוד מילה: `learn` (המקש W), `race` (G) או `test` (T).
 - **הודעות לחלון** (`notes`): `picture`, `log`, `error`, `ended`.
 - **הדלת:** החלון תופס כתובת מקומית אחת במחשב, `127.0.0.1:47123`. תוכנה שנייה דופקת עליה, והראשונה עוצרת ונסגרת. ככה רק אחת מדברת עם הרכב.
 
@@ -78,10 +86,13 @@ sequenceDiagram
     participant Win as Window process
     Car->>Cam: video
     Cam->>Main: newest picture
-    Main->>Brain: see(picture, time)
+    Main->>Brain: see(picture, time of arrival, number)
+    Brain->>Brain: beat.py says when it was taken
     Brain->>Brain: turned.py, moved.py, eyes.py, seen.py read the picture
     alt the place on the road is known
         Brain->>Brain: place.py says where the car is
+        Brain->>Calc: ask() for the fastest path, once for every gear
+        Calc-->>Brain: answer(), some pictures later
     else warm-up lap, or looking for the place
         Brain->>Brain: lane.py and survey.py learn the road
         Brain->>Calc: ask()
@@ -97,9 +108,10 @@ sequenceDiagram
 
 <div dir="rtl">
 
-- לפני G התוכנה קוראת ל-`wait()` במקום ל-`see()`: היא רק מחפשת פסים, ובודקת אם הכביש בהיר או כהה. הפקודה היא עצירה.
+- לפני W או G התוכנה קוראת ל-`wait()` במקום ל-`see()`: היא רק מחפשת פסים, ובודקת אם הכביש בהיר או כהה. אחרי W היא גם בודקת אם הזיזו את הרכב. הפקודה היא עצירה.
 - `act()` לא מסתכל על תמונה. הוא קורא את הפתק האחרון ש-`see()` השאיר, ומחשב איפה הרכב יהיה כשהפקודה תגיע. לכן גם `hands` יכול לקרוא לו.
-- פתק ישן מדי: `act()` מחזיר גז כבוי.
+- פתק ישן: `act()` מאט בעדינות. פתק ישן מדי: הוא מחזיר גז כבוי.
+- כל שאלה לתהליך החישוב מקבלת מספר. תשובה עם מספר אחר נזרקת.
 
 ## 3. איך המידע זורם בין הקבצים:
 
@@ -110,7 +122,11 @@ flowchart TD
     pic["Picture"] --> eyes["eyes.py<br/>dashes and solid lines"]
     pic --> turned["turned.py<br/>how far the car turned"]
     pic --> moved["moved.py<br/>how far the car drove"]
+    pic -->|"number, time of arrival"| beat["beat.py<br/>when was it taken"]
     turned --> moved
+    turned --> beat
+    moved --> beat
+    beat --> facts
     eyes --> seen["seen.py<br/>points on the solid lines"]
     eyes --> facts(["what this picture says"])
     seen --> facts
@@ -134,15 +150,16 @@ flowchart TD
 
 <div dir="rtl">
 
-לתהליך החישוב `race_driver.py` שולח שלוש שאלות, דרך `core.py`:
+לתהליך החישוב `race_driver.py` שולח ארבע שאלות, דרך `core.py`:
 
 | השאלה | הפונקציה | מה היא מפעילה |
 |---|---|---|
 | איך המצלמה מוטה היום | `how_it_sits()` | `survey.py` |
 | האם הרכב חזר להתחלה | `come_round()` | `survey.py` |
 | איך נראה כל הכביש | `whole_road()` | `survey.py`, `road.py`, והכנה בשביל `place.py`, לשני הכיוונים |
+| מה הדרך המהירה על הכביש, להילוך אחד | `fastest()` | `line.py`, החיפוש הארוך |
 
-כל השאר רץ בתהליך הנהיגה. את הדרך המהירה (`line.py`) מחשבים שם חתיכה קטנה בכל תמונה.
+כל השאר רץ בתהליך הנהיגה. אם תהליך החישוב לא נתן דרך מהירה, תהליך הנהיגה מחשב אותה בעצמו עם החיפוש הקצר, חתיכה קטנה בכל תמונה.
 
 ## 4. המצבים של נסיעה:
 
@@ -151,8 +168,8 @@ flowchart TD
 ```mermaid
 stateDiagram-v2
     [*] --> Waiting
-    Waiting --> Drive : G
-    Drive --> Stopped : SPACE, time is over, Q, X or error
+    Waiting --> Drive : W or G
+    Drive --> Stopped : MAP READY, time is over, SPACE, Q, X or error
     Stopped --> Waiting : recording saved
     Stopped --> [*] : Q or X
 
@@ -173,7 +190,11 @@ stateDiagram-v2
             [*] --> FIND : road known from before
             LEARN --> FIND : came round, road worked out
             FIND --> RACE : place is sure, path is ready
+            FIND --> LEARN : no place found for 1 m
             RACE --> FIND : place is lost
+            FIND --> READY : key W, path is ready
+            READY --> STOPPING : next straight
+            STOPPING --> MAP_READY : the car stands
         }
     }
 ```
@@ -182,10 +203,12 @@ stateDiagram-v2
 
 - המילים הגדולות הן המילים שעל המסך. מתי בדיוק כל אחת מופיעה ומה הרכב עושה בה: [`DESIGN.md`](DESIGN.md), חלק 5.
 - `Waiting`: הרכב עומד ועל המסך כתוב `READY`. `Stopped`: הרכב עומד וההקלטה נשמרת.
+- אחרי W אין `RACE`. הרכב עובר דרך `READY`, `STOPPING` ו-`MAP READY`, ואז חוזר ל-`Waiting`. משם G מתחיל ישר ב-`RACE`, או ב-`FIND` אם הזיזו את הרכב.
 - אחרי `HOLD`, `NO LINE` ו-`BACK` הרכב חוזר למצב שמתאים למה שהוא יודע עכשיו.
 - רכב תקוע, שמקבל גז ולא זז, עובר ל-`BACK` גם מ-`HOLD` ומ-`NO LINE`.
 - במצב `WRONG WAY` הגז כבוי. הרכב ממשיך כשסובבו אותו, או כשהתברר שהוא טעה.
-- לוח אחר בלי N: הרכב לומד את הכביש החדש, אבל על המסך כתוב `FIND` ולא `LEARN`, עד שהכביש החדש מחליף את הישן.
+- יש בכביש קטע שהרכב לא ראה: הוא נשאר ב-`LEARN` עד שראה גם אותו.
+- לוח אחר בלי N: הרכב מתחיל ב-`FIND`. אחרי מטר בלי למצוא את המקום שלו הוא עובר ל-`LEARN`, והכביש החדש מחליף את הישן.
 - במצב `NO LINE` הרכב זוחל, ואחרי כמה שניות הגז נכבה. הנסיעה עצמה נגמרת רק עם רווח או כשהזמן נגמר.
 
 ## 5. מי משתמש במי:
@@ -198,7 +221,9 @@ stateDiagram-v2
 flowchart TD
     race_car["race_car.py"] --> race_driver["race_driver.py"]
     race_car --> core["core.py"]
+    race_car --> wifi["wifi.py"]
     race_driver --> core
+    race_driver --> beat["beat.py"]
     race_driver --> eyes["eyes.py"]
     race_driver --> seen["seen.py"]
     race_driver --> turned["turned.py"]
@@ -224,17 +249,19 @@ flowchart TD
 
 | קובץ | התפקיד | במה הוא משתמש |
 |---|---|---|
-| `race_car.py` | חלון, מקשים, מצלמה, קשר לרכב, הקלטה. מפעיל את שלושת התהליכים | `race_driver.py`, `core.py`, OpenCV, numpy |
-| `race_driver.py` | הנהג: כמה היגוי, כמה גז, איזה הילוך ומה המצב. מחבר את כל שאר הקבצים | `core.py`, `eyes.py`, `seen.py`, `turned.py`, `moved.py`, `lane.py`, `way.py`, `survey.py`, `road.py`, `line.py`, `place.py`, OpenCV, numpy |
+| `race_car.py` | חלון, מקשים, מצלמה, קשר לרכב, הקלטה. מפעיל את שלושת התהליכים | `race_driver.py`, `core.py`, `wifi.py`, OpenCV, numpy |
+| `race_driver.py` | הנהג: כמה היגוי, כמה גז, איזה הילוך ומה המצב. מחבר את כל שאר הקבצים | `core.py`, `beat.py`, `eyes.py`, `seen.py`, `turned.py`, `moved.py`, `lane.py`, `way.py`, `survey.py`, `road.py`, `line.py`, `place.py`, OpenCV, numpy |
+| `wifi.py` | קורא מהרשימה של Windows מתי המחשב התחבר ל-WiFi של הרכב, ומזהיר לפני מרוץ שהתמונות יכולות להיעצר בו | רק Python |
 | `core.py` | מעביר חישוב ארוך לתהליך אחר ומביא את התשובה. חישוב של יותר מ-10 שניות נזרק. אם התהליך השני מת, החישוב נעשה כאן בחתיכות קטנות | רק Python |
+| `beat.py` | אומר מתי כל תמונה צולמה, גם אם היא הגיעה באיחור או אחרי נתק | רק Python |
 | `eyes.py` | מוצא בתמונה את הפסים ואת הקווים הרציפים | OpenCV, numpy |
 | `seen.py` | בוחר נקודות על הקווים הרציפים | `eyes.py`, numpy |
-| `turned.py` | מודד כמה הרכב הסתובב, לפי התזוזה של הקירות בתמונה | OpenCV, numpy |
+| `turned.py` | מודד כמה הרכב הסתובב, לפי התזוזה של הקירות בתמונה: בכולה, ובשלושה חלקים שלה | OpenCV, numpy |
 | `moved.py` | מודד כמה הרכב נסע, לפי התזוזה של הרצפה בתמונה | `lane.py`, OpenCV, numpy |
 | `lane.py` | הקפת החימום: בונה את הכביש מהפסים ויודע איפה הרכב עליו. גם המספרים של הרכב ושל המצלמה כתובים שם | OpenCV, numpy |
 | `way.py` | הקפת החימום: דרך טובה בקטע שכבר מכירים | numpy |
 | `survey.py` | שומר כל מה שהרכב ראה בהקפה, מודד את ההטיה של המצלמה, ומגלה שהרכב חזר להתחלה | `lane.py`, OpenCV, numpy |
-| `road.py` | עושה מכל זה כביש אחד מדויק וסגור | `lane.py`, numpy |
+| `road.py` | עושה מכל זה כביש אחד מדויק וסגור, ואומר אם יש בו קטע שהרכב לא ראה | `lane.py`, numpy |
 | `line.py` | המרוץ: מחשב את הדרך עם זמן ההקפה הקצר ביותר | numpy |
 | `place.py` | המרוץ: שוקל הרבה מקומות אפשריים על הכביש ואומר איפה הרכב | `lane.py`, OpenCV, numpy |
 
