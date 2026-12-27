@@ -23,7 +23,7 @@ import test_report  # noqa: E402
 FOLDER = "C:" + r"\Users\somebody\Python 3.12\Lib\concurrent\futures" + "\\"          # what stands in an error. In two parts, or this file itself would be a find in TC-COD-4
 PERSONAL = r"[A-Za-z]:[\\/]+Users[\\/]|WindowsApps[\\/]|[\w.]+@[\w-]+\.(?:com|net|org|il|ac)\b"       # a folder that shows who owns the laptop, or an e-mail address
 TEXT = {".py", ".md", ".bat", ".yml", ".txt"}
-DRIVE, OTHER = (SimpleNamespace(start=None, result=None) for _ in range(2))            # what test_report.py takes for simulated drives
+DRIVE, OTHER = (SimpleNamespace(start=lambda: None, result=lambda: None) for _ in range(2))            # what test_report.py takes for simulated drives. It starts the ones that a test names
 DRIVES = {"one": DRIVE}
 
 # =====================================================================
