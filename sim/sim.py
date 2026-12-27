@@ -382,7 +382,9 @@ class Race:
         """Puts the car on the road by hand: at point `place` of the middle line, side cm left of it, turned by angle. Nobody tells the driver.
 
         Its dead times are shorter than the measured ones by MEAN_LATE_S: here the pictures come late by themselves.
+        A hand takes a while: the pictures from before it have long arrived. And how far a hand turned the car says nothing about how wrong the walls look when it drives a bend.
         """
+        self.coming, self.newest, self.looking, self.walls.last = [], None, None, None
         way = float(self.board.way[place % self.board.n]) + angle
         x, y = self.board.mid[place % self.board.n] + side * self.board.normal[place % self.board.n] - MIDDLE * np.array([math.cos(way), math.sin(way)])
         own = dict(self.habits, **{q: self.habits[q] - MEAN_LATE_S for q in ("dead", "dead_gas")})
