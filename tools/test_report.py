@@ -2,7 +2,7 @@
 
 Run:  python tools/test_report.py                      or double click "Run Tests.bat"
       python tools/test_report.py TC-TRN TC-LIN-3      only some tests: all of TC-TRN, and TC-LIN-3. The report says that it was not a whole run
-      python tools/test_report.py signs                the tests of a program of its own, which lie in its folder: signs, qr_bridges, dark, hand_steering, manual_car, phone, virtual_car. One folder at a time
+      python tools/test_report.py signs                the tests of a program of its own, which lie in its folder: signs, qr_bridges, dark, hand_steering, manual_car, phone, virtual_car, web. One folder at a time
 
 The report says for every test if it passed and how long it took. No result is left out. The exit code is 1 when a test failed.
 The tests that open the window of the program are "not run", unless EX4_WINDOW is set (tests/test_whole_program.py).

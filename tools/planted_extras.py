@@ -1,4 +1,4 @@
-"""The planted bugs of the extras, for tools/planted_bugs.py: signs, qr_bridges, dark, hand_steering and virtual_car.
+"""The planted bugs of the extras, for tools/planted_bugs.py: signs, qr_bridges, dark, hand_steering, virtual_car and web.
 
 One bug: (name, file from race_car/ on, [(right text, wrong text)], the test that must fail). Every test has at least one, but for TC-SGN-28: it is skipped beside Race Car 17. TC-VIR-19 opens windows: EX4_WINDOW=1.
 Run:  python tools/planted_bugs.py signs           all of them, for one extra
@@ -218,5 +218,28 @@ EXTRAS = {
         ("Side by side is already overtaken", "../virtual_car/game.py", [("elif abs(ahead) > PASSED:", "elif abs(ahead) > 0:")], "TC-VIR-28"),
         ("The slow car drives as fast as the others", "../virtual_car/virtual_car.py", [('can[0].env, "1")', "can[0].env)")], "TC-VIR-29"),
         ("The referee lets a car pass at red", "../virtual_car/game.py", [("light(self.t) != \"light_red\" if name == \"light\"", "True if name == \"light\"")], "TC-VIR-25"),
+    ],
+    "web": [
+        # ---- a mistake that really happened: a comment in the middle of the line cut off its end, and the page did not start
+        ("Half a line of the picture program is a comment", "../web/scene.js", [("uniform vec3 paint; uniform float dim;", "uniform vec3 paint; // uniform float dim;")], "TC-WEB-8"),
+        # ---- and typical ones
+        ("The tyres never slide", "../web/car.js", [("const bend = Math.max(-most, Math.min(most, s.k));", "const bend = s.k;")], "TC-WEB-1"),
+        ("Two digits of the steering table are the wrong way round", "../web/car.js", [("-0.0287, -0.0395, -0.0491", "-0.0287, -0.0359, -0.0491")], "TC-WEB-1"),
+        ("The steering wheel is the wrong way round", "../web/car.js", [("const q = Math.max(-1, Math.min(1, wheel));", "const q = Math.max(-1, Math.min(1, -wheel));")], "TC-WEB-2"),
+        ("Gear 4 is slower than gear 3", "../web/car.js", [('{ name: "55", v: 55 }', '{ name: "55", v: 35 }')], "TC-WEB-2"),
+        ("The referee looks only one place ahead, and a quick car runs away from it", "../web/car.js", [("const BACK = 7, ON = 13;", "const BACK = 7, ON = 1;")], "TC-WEB-3"),
+        ("A car is out as soon as its wheel is over the line", "../web/car.js", [("over = Math.abs(this.side) - room;", "over = Math.abs(this.side) + WIDE / 2 - room;")], "TC-WEB-3"),
+        ("The clock starts with the page, not with the first move", "../web/car.js", [("const moves = this.t > 0 || Math.abs(this.car.v) > 0.5;", "const moves = true;")], "TC-WEB-4"),
+        ("Who is put back on the road keeps the way beside the road", "../web/car.js", [("      this.way -= back * this.board.step;\n", "")], "TC-WEB-4"),
+        ("The car drives on after the 60 seconds", "../web/car.js", [("while (this.left >= TICK && !this.over) {", "while (this.left >= TICK) {")], "TC-WEB-4"),
+        ("Driving backwards counts too", "../web/car.js", [("this.way += moved * b.step;", "this.way += Math.abs(moved) * b.step;")], "TC-WEB-5"),
+        ("Another board was made, but the file of the page is the old one", "../tools/make_web.py", [('("deep", "Deep bean", "deep bean", 5)', '("deep", "Deep bean", "deep bean", 6)')], "TC-WEB-6"),
+        ("The letters come from the internet", "../web/style.css", [(":root {\n", '@import url("https://fonts.googleapis.com/css2?family=Oswald");\n:root {\n')], "TC-WEB-7"),
+        ("Without a network the 3D picture is missing", "../web/sw.js", [('"scene.js", "app.js"', '"app.js"')], "TC-WEB-7"),
+        ("The result forgets the player", "../web/app.js", [('if (!watch) rows.push({ name: "You"', 'if (watch) rows.push({ name: "You"')], "TC-WEB-8"),
+        ("The left arrow steers to the right", "../web/app.js", [('ArrowLeft: "left"', 'ArrowLeft: "right"')], "TC-WEB-9"),
+        ("A key that was let go still counts", "../web/app.js", [("if (KEYS[e.code]) hand.keys.delete(KEYS[e.code]);", "")], "TC-WEB-9"),
+        ("A finger that was lifted still counts", "../web/app.js", [("hand[name].id === e.pointerId) hand[name] = null;", "hand[name].id === 1) hand[name] = null;")], "TC-WEB-10"),
+        ("Sliding down makes the car faster", "../web/app.js", [("(q.y - e.clientY) / (range() * 0.36)", "(e.clientY - q.y) / (range() * 0.36)")], "TC-WEB-10"),
     ],
 }

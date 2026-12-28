@@ -48,7 +48,7 @@ def loaded(name: str):
 class TheCar(unittest.TestCase):
     """The car, the hands and the referee."""
 
-    def test_same_car(self):
+    def test_tc_web_1_same_car(self):
         """TC-WEB-1: the car of the page drives like sim/car_model.py: 40 random drives of 6 s, less than a thousandth of a millimetre apart."""
         rng = random.Random(1)
         drives = []
@@ -67,7 +67,7 @@ class TheCar(unittest.TestCase):
                 far = max(far, *(abs(state[name] - v) for name, v in zip(("x", "y", "th", "v"), q)))
         self.assertLess(far, 1e-4)
 
-    def test_hands(self):
+    def test_tc_web_2_hands(self):
         """TC-WEB-2: the wheel to the left turns the car to the left, evenly; the gears are faster one after the other; without a hand on it the car drives straight."""
         q = in_node("""
             const wheel=[]; for(let i=-20;i<=20;i++) wheel.push(C.steerByte(i/20));
@@ -86,7 +86,7 @@ class TheCar(unittest.TestCase):
             self.assertAlmostEqual(got, want, delta=4)
         self.assertLess(q["back"], -15)
 
-    def test_referee(self):
+    def test_tc_web_3_referee(self):
         """TC-WEB-3: the page counts the laps of every ghost as the simulator counted them, and sees none of them leave the road."""
         q = in_node("""
             const out=[]; for(const raw of B){const b=C.unpack(raw); for(const g of G[raw.key]){
@@ -101,14 +101,14 @@ class TheCar(unittest.TestCase):
                 self.assertAlmostEqual(quickest, best, delta=0.12)
                 self.assertEqual(outs, 0)
 
-    def test_race(self):
+    def test_tc_web_4_race(self):
         """TC-WEB-4: the clock starts with the first move, a race ends after 60 s, and nothing counts after that. Beside the road the page says so, and R puts the car back without a present of road."""
         q = in_node("""
             const b=C.unpack(B[0]), r=new C.Race(b), said=[];
             r.run(0.2,0,0,0); r.run(0.2,0,0,0); const waits=r.t;
             for(let i=0;i<150;i++) said.push(...r.run(0.02,0,1,5));             // straight on, at full speed: into the first bend and out of it
             const off={out:r.referee.out,outs:r.referee.outs,said:said.slice(),laps:r.referee.laps,at:r.t};
-            r.back(); const back={out:r.referee.out,v:r.car.v,laps:r.referee.laps,way:r.referee.way/b.lap,side:Math.abs(r.referee.side)};
+            r.back(); const back={gift:r.referee.way-(r.referee.good-r.referee.first)*b.step,out:r.referee.out,v:r.car.v,laps:r.referee.laps,way:r.referee.way/b.lap,side:Math.abs(r.referee.side)};
             for(let i=0;i<40;i++) r.run(0.02,0,0,0); const m=C.middle(r.car); r.referee.look(m[0],m[1],r.t); back.side=Math.abs(r.referee.side);
             for(let i=0;i<4000;i++) said.push(...r.run(0.02,0,0,0));
             const end={t:r.t,over:r.over,ends:said.filter(x=>x==='end').length,laps:r.referee.laps,x:r.car.x};
@@ -121,13 +121,14 @@ class TheCar(unittest.TestCase):
         self.assertFalse(q["back"]["out"])
         self.assertEqual(q["back"]["v"], 0)
         self.assertLessEqual(q["back"]["way"], q["off"]["laps"])
+        self.assertLess(abs(q["back"]["gift"]), 0.6)                # cm: it has driven as far as the place where it stands now
         self.assertLess(q["back"]["side"], 0.3)
         self.assertAlmostEqual(q["end"]["t"], 60, places=6)
         self.assertTrue(q["end"]["over"])
         self.assertEqual(q["end"]["ends"], 1)
         self.assertEqual((q["after"]["laps"], q["after"]["x"], q["after"]["ends"]), (q["end"]["laps"], q["end"]["x"], 1))
 
-    def test_no_present(self):
+    def test_tc_web_5_no_present(self):
         """TC-WEB-5: who drives backwards over the line, or up and down, gets no lap."""
         q = in_node("""
             const b=C.unpack(B[0]), walk=places=>{const r=new C.Referee(b,...b.mid[0]); let at=0; for(const to of places){while(at!==to){at+=Math.sign(to-at); r.look(...b.mid[(at%b.n+b.n)%b.n],1)}} return r};
@@ -142,7 +143,7 @@ class TheCar(unittest.TestCase):
 class TheFiles(unittest.TestCase):
     """What the page is made of."""
 
-    def test_no_lab_board(self):
+    def test_tc_web_6_no_lab_board(self):
         """TC-WEB-6: only boards that a computer made up. The file is what tools/make_web.py makes today, and no board of the lab is in it (rule R1)."""
         import make_web
         there = loaded("boards.js")
@@ -157,7 +158,7 @@ class TheFiles(unittest.TestCase):
                 mid = np.reshape(q["mid"], (-1, 2)) / make_web.UNIT
                 self.assertGreater(abs(np.hypot(*(np.roll(mid, -1, 0) - mid).T).sum() - lap), 1.0, "%s is as long as %s" % (q["name"], name))
 
-    def test_nothing_from_outside(self):
+    def test_tc_web_7_nothing_from_outside(self):
         """TC-WEB-7: the page loads nothing from the internet and sends nothing, and every file that it names is there: it works without a network."""
         texts = {q.name: q.read_text(encoding="utf-8") for q in WEB.iterdir() if q.suffix in (".html", ".js", ".css", ".webmanifest")}
         for name, text in texts.items():
@@ -190,7 +191,7 @@ class ThePage(unittest.TestCase):
         cls.q = json.loads(html.unescape(told.group(1))) if told else None
         cls.why = done.stdout[-300:] + done.stderr[-300:]
 
-    def test_whole_page(self):
+    def test_tc_web_8_whole_page(self):
         """TC-WEB-8: the page opens without a mistake, shows seven boards, paints a 3D picture and drives; after 60 s it shows the result of all four cars."""
         self.assertIsNotNone(self.q, "the page did not start: " + self.why)
         self.assertEqual(self.q["errors"], [])
@@ -200,7 +201,7 @@ class ThePage(unittest.TestCase):
         self.assertEqual(self.q["word"], "SIMULATION")
         self.assertEqual((self.q["end"]["mode"], self.q["end"]["rows"], self.q["end"]["verdict"]), ("end", 4, "The bots win"))
 
-    def test_keys(self):
+    def test_tc_web_9_keys(self):
         """TC-WEB-9: every key does what the page says: arrows and WASD, 1 to 6, C, R and Escape."""
         q = self.q["keys"]
         self.assertGreater(q["go"]["v"], 20)
@@ -217,7 +218,7 @@ class ThePage(unittest.TestCase):
         self.assertFalse(q["again"]["out"] or q["again"]["warns"])
         self.assertEqual(q["home"]["mode"], "start")
 
-    def test_fingers(self):
+    def test_tc_web_10_fingers(self):
         """TC-WEB-10: two thumbs on a phone: the left one steers by sliding, the right one drives while it holds, faster further up, back further down. A finger that is lifted lets go."""
         q = self.q["fingers"]
         self.assertGreater(q["go"]["v"], 25)

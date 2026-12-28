@@ -4,7 +4,7 @@
     python tools/make_web.py ghosts "Race Car 27=race_car" "Race Car 25=<its folder>" ...       web/ghosts.js: one simulated race of every version on every board
     python tools/make_web.py pictures                           the icons and the QR code of the address
 
-SIMULATION. No board of the lab is ever written here (rule R1): KEEP_OUT, and test TC-WEB-3 looks at the finished file.
+SIMULATION. No board of the lab is ever written here (rule R1): KEEP_OUT, and test TC-WEB-6 looks at the finished file.
 A ghost: the car stands at the start, drives its warm-up lap (W), stops, and then races for 60 s (G), as on the real board. Its clock starts when it begins to move,
 like the clock of the player. All versions get the same car on the same board (the same seed). When one of them leaves the road, the next seed is tried for all of them:
 so the ghosts are races that went well, not a comparison of the versions.
