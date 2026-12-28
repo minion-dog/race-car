@@ -524,7 +524,7 @@ def main():
     doctor = Doctor(seen)
     black, leave = np.zeros((360, 640, 3), np.uint8), threading.Event()
     keep = when_black_window_closes(lambda: (leave.set(), time.sleep(4.8)))  # noqa: F841
-    rec, start, race, note, result, lap_t, laps, laps0, raced, problem, closing, done, gear, t_dashes, known, roads, learn = None, None, None, "", "", [], 0.0, 0.0, 0.0, None, None, False, 0, -9.0, False, 0, False      # gear 0 = automatic
+    rec, start, race, note, result, lap_t, laps, laps0, raced, problem, closing, done, gear, t_dashes, known, roads, learn, whole = None, None, None, "", "", [], 0.0, 0.0, 0.0, None, None, False, 0, -9.0, False, 0, False, None      # gear 0 = automatic; whole = laps in the first 60 seconds from the key on, with the warm-up lap
     clock = lambda now: RACE_S - (now - race) if race else WARM_S - (now - start)                                         # seconds left of the race, or of the warm-up
     cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
     on_screen()
@@ -548,7 +548,7 @@ def main():
             if (test or learn or key in (ord("g"), ord("G"), 13, 0xF2, 0xE2)) and seen.img is not None:
                 rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "warm-up lap only" if learn else "gear %d: %s" % (gear, GEARS[gear - 1]) if gear else "automatic gear", laptop()[0]))
                 orders.send(("go", "test" if test else "learn" if learn else "race"))
-                rec.t0, start, note, result, laps, laps0, raced, problem, closing, done = now, now, "", "", 0.0, 0.0, 0.0, None, None, False
+                rec.t0, start, note, result, laps, laps0, raced, problem, closing, done, whole = now, now, "", "", 0.0, 0.0, 0.0, None, None, False, None
                 race = now if known and not test and not learn else None                  # it knows the road: the time runs from the key on
                 lap_t = [now] if race else []
             elif ord("1") <= key < ord("1") + len(GEARS):
@@ -603,6 +603,9 @@ def main():
                 if race is None and word == "RACE":            # the warm-up is over: now the 60 seconds count
                     race, laps0, lap_t = now, way, [now]
                 laps = way - laps0
+                both = race is not None and race - start > 1.0           # the warm-up lap and the race in one go: whoever counts from the key on sees these laps too
+                if both and whole is None and now - start >= RACE_S:
+                    whole = way
                 raced = laps if word == "RACE" else raced         # what it drives while it looks for its place or learns another board is not raced
                 if race and laps >= len(lap_t):
                     lap_t.append(now)
@@ -615,7 +618,7 @@ def main():
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
                              (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),
                               ("%2.0f cm/s now%s   steering %d   throttle %d %%   SPACE = stop   Q = quit" % (info.get("v") or 0.0, last_lap, steer, round((gas - 128) / 1.27)), WHITE)),
-                             "ERROR " + problem if problem else "", marks, road)
+                             "ERROR " + problem if problem else "From the key on, with the warm-up lap: %.1f laps in %.0f s" % ((way, now - start) if whole is None else (whole, RACE_S)) if both else "", marks, road)
                 if t >= start:
                     info.setdefault("laps", laps)
                     rec.add(img, shown, ["%.4f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks[0]), errors,
@@ -627,6 +630,9 @@ def main():
             best = ", best lap %.1f s" % min(b - a for a, b in zip(lap_t, lap_t[1:])) if len(lap_t) > 1 else ""
             what = "Turning test" if test else "Warm-up lap: it knows the road after %.0f s. Now press G" % (now - start) if learn and done else "RACE: %.1f laps in %.0f s%s" % (laps, min(now - race, RACE_S), best) if race else "Stopped in the warm-up after %.0f s" % (now - start)
             result = "RESULT: %.1f LAPS in %.0f s%s" % (laps, min(now - race, RACE_S), best.replace(",", "  ")) if race and not test else ""
+            if whole is not None:
+                result += "  (first %.0f s from the key: %.1f laps)" % (RACE_S, whole)
+                what += ". The first %.0f s from the key on, with the warm-up lap: %.1f laps" % (RACE_S, whole)
             note = "%s. Saved: Drives\\%s" % (what, rec.close(rec.t0))
             print(note + ("   ERROR " + problem if problem else ""), flush=True)
             rec = start = race = closing = None

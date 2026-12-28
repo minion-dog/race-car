@@ -144,7 +144,7 @@ BUGS = [
     Bug("The same moment: the laps before it are gone", "race_driver.py", [("self.passed = self.laps  ", "self.passed = 0.0  ")], "TC-CNT-2"),
     Bug("The result of the race is not shown", "race_car.py", [("*((result, GREEN, (ready,)) if result else", "*((result, GREEN, (ready,)) if False else")], "TC-PLY-3"),
     Bug("The old result comes back after the next warm-up lap", "race_car.py",
-        [("rec.t0, start, note, result, laps, laps0, raced, problem, closing, done = now, now, \"\", \"\", 0.0,", "rec.t0, start, note, laps, laps0, raced, problem, closing, done = now, now, \"\", 0.0,"),
+        [("rec.t0, start, note, result, laps, laps0, raced, problem, closing, done, whole = now, now, \"\", \"\", 0.0,", "rec.t0, start, note, laps, laps0, raced, problem, closing, done, whole = now, now, \"\", 0.0,"),
          ("if race and not test else \"\"\n", "if race and not test else result\n")], "TC-PLY-3"),
     Bug("It asks Windows about the WiFi in every picture, also during a race", "race_car.py", [("                if start is None:\n                    ok = t", "                wifi.words()\n                if start is None:\n                    ok = t")], "TC-PLY-4"),
     Bug("The time of the connection is read as the time on the wall", "wifi.py", [(".replace(tzinfo=datetime.timezone.utc)", "")], "TC-WIF-1"),
@@ -232,6 +232,7 @@ BUGS = [
     Bug("The map gives back a road that the car has left", "scan.py", [("if r[i] > ON_IT:", "if False:")], "TC-MAP-2"),
     Bug("A road may cross a solid line", "scan.py", [(" + 4.0 * (d < 1.0)).sum())", ").sum())"), ("0.20 * np.maximum(half - 1.7 - d, 0.0) ** 2", "0.0")], "TC-MAP-3"),
     Bug("The first lap believes the last picture, whatever it has seen before, as until Race Car 17", "race_driver.py", [("if found is not None and lane.mend(*found[0][:2], found[1]):", "if False:")], "TC-LAN-6"),
+    Bug("The laps from the key on leave out the warm-up lap", "race_car.py", [("                    whole = way\n", "                    whole = laps\n")], "TC-PLY-7"),
 ]
 
 # =====================================================================

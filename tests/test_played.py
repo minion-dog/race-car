@@ -32,6 +32,7 @@ PICTURE_S = 0.04                    # the played clock goes on by this much from
 LAP_S = 4.0                         # so long is a lap of the played car (s)
 RACE_S = race_car.RACE_S            # a race (s)
 LOST_S, ANEW_S = 14.0, 20.0         # so long after the key G it loses its place in the race, and has learned the same road anew
+FIRST_S = 10.0                      # the first lap on a new road takes the played car so long (s)
 ENDS_S = 20.0                       # so long after the key G somebody ends the race with SPACE, Q or the X
 # Another board lies there and nobody pressed N or W. What the driver tells the window then, from a simulated drive (other_board in simulations.py, bean 5108, then S 5109): it looks for its place on the old road
 SEEKS_S, LEARNED_S = 3.7, 19.5      # for so long, then it learns the new road until here (s after G)
@@ -75,6 +76,17 @@ class ResultTest(unittest.TestCase):
         self.assertGreater(end, RACE_S + 29.0)
         self.assertEqual({"RESULT: 15.0 LAPS in 60 s   best lap 4.0 s"}, {text for t, text in after if t < end})
         self.assertEqual([], [text for t, text in after if t > end and "RESULT" in text], "the old result is still there")
+
+    def test_tc_ply_7_also_counted_from_the_key(self) -> None:
+        """TC-PLY-7: G on a road that the car does not know: the warm-up lap and the race in one go. The headline counts the race only. For whoever counts from the key on, the third line also says the laps since then, with the warm-up lap. After the first 60 seconds this second number stands still, and it comes with the result, too."""
+        seen = play(wait(1.0, known=False), first_race(), wait(1.0))
+        said = [(t - 1.0, float(q[1]), float(q[2])) for t, text in seen.thirds if (q := re.match(r"From the key on, with the warm-up lap: ([\d.]+) laps in (\d+) s$", text))]
+        self.assertGreater(len(said), 1000)
+        for t, laps, seconds in said:
+            until = min(t, RACE_S)
+            self.assertAlmostEqual(until, seconds, delta=0.6, msg=f"{t:.1f} s after G")
+            self.assertAlmostEqual(1 + (until - FIRST_S) / LAP_S, laps, delta=0.15, msg=f"{t:.1f} s after G")
+        self.assertEqual("RESULT: 15.0 LAPS in 60 s   best lap 4.0 s  (first 60 s from the key: 13.5 laps)", seen.heads[-1][1])
 
 
 class EndTest(unittest.TestCase):
@@ -127,6 +139,15 @@ def race(anew_s: float | None = None) -> Iterator[tuple]:
     yield from wait(0.5)
 
 
+def first_race() -> Iterator[tuple]:
+    """The key G on a road that the car does not know: the warm-up lap, and right after it a whole race."""
+    for k in range(int((FIRST_S + RACE_S + 0.1) / PICTURE_S)):
+        t = k * PICTURE_S
+        learned = t >= FIRST_S
+        yield ord("g") if k == 0 else 255, "RACE" if learned else "LEARN", 1 + (t - FIRST_S) / LAP_S if learned else t / FIRST_S, dict(known=learned, roads=int(learned)), True
+    yield from wait(0.5)
+
+
 def race_until(key: str) -> Iterator[tuple]:
     """The key G on a known road, and in the middle of the race this key."""
     yield from itertools.islice(race(), round(ENDS_S / PICTURE_S))
@@ -148,9 +169,9 @@ def warm_up(seconds: float) -> Iterator[tuple]:
     yield from ((ord("w") if k == 0 else ord(" ") if k == n - 1 else 255, "LEARN", k * PICTURE_S / LAP_S, dict(known=False, roads=1), True) for k in range(n))
 
 
-def wait(seconds: float) -> Iterator[tuple]:
-    """Nobody presses anything, the car stands on its road."""
-    yield from ((255, "STOP", 0.0, dict(known=True, roads=1), False) for _ in range(int(seconds / PICTURE_S)))
+def wait(seconds: float, known: bool = True) -> Iterator[tuple]:
+    """Nobody presses anything, the car stands on a road. known: it has learned it."""
+    yield from ((255, "STOP", 0.0, dict(known=known, roads=int(known)), False) for _ in range(int(seconds / PICTURE_S)))
 
 
 def play(*parts: Iterator[tuple], x_s: float = math.inf) -> SimpleNamespace:
