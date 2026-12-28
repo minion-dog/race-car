@@ -70,4 +70,6 @@ WORLDS = [
     dict(OUT, name="SNOW MOUNTAIN", rich=1.16, hard=0.10, dust=(0.90, 0.95, 1.0), dusty=0.9, place="snow", sunAt=(0.55, 0.62, 0.50), sun=(2.25, 1.98, 1.60), up=(0.030, 0.150, 0.560), low=(0.36, 0.57, 0.86), clouds=0.24, haze=0.15, bright=0.50, floor=8, a=(0.018, 0.085, 0.145), b=(0.085, 0.250, 0.340)),
     dict(OUT, name="RACE TRACK", rich=1.18, hard=0.12, dust=(0.78, 0.78, 0.80), dusty=0.8, place="track", sun=(2.45, 2.12, 1.62), sunAt=(0.46, 0.56, 0.66), up=(0.045, 0.20, 0.64), low=(0.50, 0.67, 0.86), clouds=0.45, haze=0.22, lens=0.18, bright=0.50, floor=9, a=(0.080, 0.190, 0.022), b=(0.10, 0.22, 0.03)),
     dict(OUT, name="JUNGLE", rich=1.15, hard=0.12, dust=(0.52, 0.42, 0.28), dusty=0.6, place="jungle", sunAt=(0.46, 0.56, 0.69), sun=(2.5, 2.12, 1.45), up=(0.045, 0.21, 0.56), low=(0.50, 0.66, 0.74), clouds=0.55, haze=0.34, bright=0.52, floor=4, a=(0.062, 0.135, 0.018), b=(0.30, 0.265, 0.185)),
+    # PALM CITY
+    dict(OUT, name="PALM CITY", rich=1.20, hard=0.13, shade=(-0.010, 0.002, 0.016), light=(0.026, 0.008, -0.018), dust=(0.80, 0.66, 0.46), dusty=0.6, place="palm", sun=(3.10, 2.04, 1.08), sunAt=(0.78, -0.44, 0.42), up=(0.014, 0.290, 0.600), low=(0.64, 0.87, 0.84), clouds=0.27, haze=0.17, lens=0.14, bright=0.47, floor=10, a=(0.47, 0.415, 0.33), b=(0.080, 0.086, 0.098)),
 ]
