@@ -51,6 +51,24 @@ class DefinedOnceTest(unittest.TestCase):
                     self.assertEqual({}, more_than_once(functions(place)))
 
 
+class ExtrasTest(unittest.TestCase):
+    """An extra (signs, names, night eyes) drives with the driver of the race and adds something to it, in a class of its own."""
+
+    def test_tc_cod_9_names_of_their_own(self) -> None:
+        """TC-COD-9: what an extra adds to the driver has a name that the driver does not use yet, and a function that it replaces still calls the old one.
+        That happened: the sign driver kept a sign in self.crossing, the race driver has a function crossing(), and in some races the car stopped for good."""
+        driver = next(q for q in ast.parse((PROGRAM / "race_driver.py").read_text(encoding="utf-8")).body if isinstance(q, ast.ClassDef) and q.name == "RaceDriver")
+        can, has, extras = {name for name, _ in functions(driver)}, kept(driver), []
+        for file in (q for q in ROOT.glob("*/*.py") if q.parent != PROGRAM):
+            extras += [(file.name, q) for q in ast.walk(ast.parse(file.read_text(encoding="utf-8-sig"))) if isinstance(q, ast.ClassDef) and "RaceDriver" in [getattr(z, "id", "") for z in q.bases]]
+        self.assertIn("SignDriver", [q.name for _, q in extras])
+        for file, extra in extras:
+            with self.subTest(f"{extra.name} in {file}"):
+                own = {name for name, _ in functions(extra)}
+                self.assertEqual(set(), (kept(extra) - own) & (can | has), "the driver uses this name for something else")
+                self.assertEqual(set(), {q.name for q in extra.body if isinstance(q, ast.FunctionDef) and q.name in can and not calls_the_old_one(q)}, "the driver needs this function")
+
+
 class VersionTest(unittest.TestCase):
     """Which version is this? The tests, the reports and the tools read it from the program, no number is typed there."""
 
@@ -145,6 +163,16 @@ def functions(place: ast.Module | ast.ClassDef) -> list[tuple[str, int]]:
     """Returns (name, line) for every function and class that is defined directly in a file or directly in a class. A setter of a property belongs to its getter."""
     return [(q.name, q.lineno) for q in place.body if isinstance(q, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
             and not any(isinstance(d, ast.Attribute) and d.attr in ("setter", "getter", "deleter") for d in q.decorator_list)]
+
+
+def kept(place: ast.ClassDef) -> set[str]:
+    """Returns the names under which the objects of a class keep something: self.name = ..."""
+    return {q.attr for q in ast.walk(place) if isinstance(q, ast.Attribute) and isinstance(q.ctx, ast.Store) and isinstance(q.value, ast.Name) and q.value.id == "self"}
+
+
+def calls_the_old_one(function: ast.FunctionDef) -> bool:
+    """Does it say super().its_own_name somewhere?"""
+    return any(isinstance(q, ast.Attribute) and q.attr == function.name and isinstance(q.value, ast.Call) and getattr(q.value.func, "id", "") == "super" for q in ast.walk(function))
 
 
 def more_than_once(names: list[tuple[str, int]]) -> dict[str, list[int]]:

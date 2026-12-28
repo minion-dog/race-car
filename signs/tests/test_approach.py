@@ -69,7 +69,7 @@ class Drive:
             D.cm = D.lane.at = old
             D.road[0]["at"] = old
             clean = D.obey(img, t)
-            if D.crossing is not None and D.others is not None:
+            if D.people_card is not None and D.others is not None:
                 D.lane.X[0] = D.lane.at = s
                 D.others.look(clean, t, sign_driver.LENS, sign_driver.near_road(sign_driver.Further(D), 0.0, 0.0, race_driver.HALF))
                 D.beside_sign(t)
