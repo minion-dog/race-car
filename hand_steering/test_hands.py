@@ -437,6 +437,15 @@ class ProgramTest(unittest.TestCase):
         self.assertTrue(seen.closed)
         self.assertIn("Saved: Drives", seen.said)
 
+    def test_tc_hnd_25_printed_cards(self) -> None:
+        """TC-HND-25: markers.png is ready to be printed: both cards are read, WHEEL on the left and GEAR STICK on the right, and on paper a marker is 6 cm wide."""
+        sheet = cv2.imread(str(HERE / "markers.png"))
+        self.assertIn(b"pHYs" + (11811).to_bytes(4, "big") * 2, (HERE / "markers.png").read_bytes(), "the file does not say that it has 300 dots per inch")
+        wheel, stick = he.HandEyes().find_markers(sheet)
+        self.assertLess(1 - wheel.x, 1 - stick.x, "the wrong name stands on the cards")
+        for card in (wheel, stick):
+            self.assertAlmostEqual(6.0, card.r / he.MARKER_R * sheet.shape[1] / 300 * 2.54, delta=0.05)
+
     def test_tc_hnd_26_other_cameras(self) -> None:
         """TC-HND-26: cameras with other pictures, 640 x 480 (higher than usual) and 1920 x 1080: the hands are learned, and gear 3 comes."""
         for name, other in (("640 x 480", lambda img: cv2.copyMakeBorder(img, 0, 120, 0, 0, cv2.BORDER_REPLICATE)), ("1920 x 1080", lambda img: cv2.resize(img, (1920, 1080)))):
