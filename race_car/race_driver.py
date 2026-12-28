@@ -124,6 +124,7 @@ SLOW_CM, SLOW = 45.0, 0.72                  # so far after it was pulled back it
 # a turn that does not fit in one go: the wheels are at the stop and still the car would cross the outer line. Before it is there it backs up a few cm with the wheels turned the other way: that turns it into the bend
 WIDER = 0.98                                # full left the real car turned with 17.6 cm radius (12 films of 26 Dec), what it believes is 17.2
 LOCKED_N, CROSSES, LAST_CM = 4, -1.0, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
+INNER = 0.8, 1.0, 0.9                       # the plan of the first lap in a bend that is tighter than this share of what the car can turn: so many cm less room at the inner line, so many more at the outer one
 SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave the picture: what it believed of the road where it was last sure of it is good for so many cm more; and the turn has to fit for so many cm, also where the road is a guess
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
@@ -1114,6 +1115,16 @@ class RaceDriver:
         T = BEND * np.where(BEND > 0, X[5], X[6]) + X[7] * PULL
         return np.minimum.accumulate(T * grip(v))
 
+    def wide_way(self, bend, left, right):
+        """The room for the plan of the first lap. In a bend that is tighter than the car can turn: a little less at the inner line, a little more outside"""
+        sides = [np.broadcast_to(np.asarray(q, float), bend.shape).copy() for q in (left, right)]
+        for i, most in enumerate(self.limits()):
+            sharp = np.clip(((bend if i == 0 else -bend) / most - INNER[2]) / 0.3, 0.0, 1.0)
+            sharp = np.max([np.r_[sharp[j:], [sharp[-1]] * j] if j > 0 else np.r_[[sharp[0]] * -j, sharp[:len(sharp) + j]] for j in range(-2, 4)], 0)      # from 6 cm before it until 4 cm after it
+            sides[i] -= INNER[0] * sharp
+            sides[1 - i] += INNER[1] * sharp
+        return sides
+
     def follow(self, t, near):
         """The road known so far, from a little behind the car to the last dash"""
         lane = self.lane
@@ -1136,7 +1147,7 @@ class RaceDriver:
         slow, fast = (q * self.narrow() for q in (WARM if lane.track is None and not self.backs and "learn" not in self.other else self.g["learn"]))
         tight = np.clip((np.abs(bend) - 0.03) / 0.035, 0, 1) * np.sign(bend)         # nobody knows yet how the bend goes on: rather stay outside, from there also a tighter one can be driven
         aim = -self.outer * np.convolve(np.r_[[tight[0]] * 3, tight, [tight[-1]] * 3], np.ones(7) / 7, "valid")
-        way = Way(bend, *self.half(n, s0), self.limits(), aim=aim, **dict(dict(middle=self.hug), **self.price))
+        way = Way(bend, *self.wide_way(bend, *self.half(n, s0)), self.limits(), aim=aim, **dict(dict(middle=self.hug), **self.price))
         road = dict(x=x, y=y, th=th, k=k, s0=s0, way=way, ring=None, at=lane.at, known=known)
         X = self.ahead((t, lane.X.copy()), t)
         s, side, a = self.on(road, X[0], X[1], X[2])

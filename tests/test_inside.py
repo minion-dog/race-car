@@ -38,6 +38,9 @@ ONE_IS_ENOUGH = 10.0, 16.0, 21.0    # radius, cm into the turn, cm known: here i
 LATE_IN_IT = (11.0, 16.0), (12.0, 16.0), (13.0, 12.0)               # radius of the turn, and so far behind its beginning the car is: more than half of the turn is behind it (cm)
 TO_THE_END_CM = 40.0                # it has seen the dashes until behind the turn (cm)
 OUTER_ROOM_CM = 1.0                 # there its middle keeps so much room to the outer line (cm)
+HAIRPINS_CM, GENTLE_CM = (9.0, 11.0, 12.0), 20.0    # radius of turns to the left that are tighter than the car can, and of a gentle bend (cm)
+BEFORE_IT = -12.0, 60.0             # so far before the turn the car is, and so many cm of the road ahead it has seen: the whole turn
+INSIDE_CM, INNER_ROOM_CM = 2.0, 3.0 # it is so far on the inner side of the middle of the road, and its middle keeps so much room to the inner line (cm)
 ROLLS_BACK_V = -8.0                 # (cm/s)
 FASTEST = 40.0                      # and not faster than this (cm/s)
 BESIDE_ITS_WAY = [(begin, off, turned) for begin in range(0, 320, 10) for off in (-3.5, -2.5, -1.5, 1.5, 2.5, 3.5) for turned in (-0.3, 0.0, 0.3)]     # cm along the road, cm to the left of the planned way, rad
@@ -117,13 +120,29 @@ class StopsBeforeTheLineTest(unittest.TestCase):
         for start, known in INTO_IT:
             with self.subTest(f"{start} cm into the turn, {known} cm known"):
                 self.assertLess(first_time_round(TOO_TIGHT_CM, start, known, UNSURE)[0], 0.0, "cm over the line")
-        self.assertEqual(1, first_time_round(*ONE_IS_ENOUGH, UNSURE)[1], "so often it backed up")
+        self.assertEqual(1, first_time_round(*ONE_IS_ENOUGH, UNSURE)[2], "so often it backed up")
 
     def test_tc_ins_9_not_only_when_it_would_be_over(self) -> None:
         """TC-INS-9: in the first lap the car knows its road, and late in a turn that is too tight for it its middle would come nearer than 1 cm to the outer line. That is a reason to stop and back up, too: what it believes of the road is not better than that. It keeps 1 cm of room."""
         for radius, start in LATE_IN_IT:
             with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
                 self.assertLess(first_time_round(radius, start, TO_THE_END_CM, 1.0)[0], -OUTER_ROOM_CM, "cm over the line")
+
+
+class InnerLineTest(unittest.TestCase):
+    """In the first lap the car plans its way along a road that it has only just seen."""
+
+    def test_tc_ins_10_rather_wide_than_inside(self) -> None:
+        """TC-INS-10: before a turn to the left that is tighter than the car can, the car is 2 cm on the inner side of the road. It does not turn in too early: its middle keeps 3 cm of room to the inner line. In a gentle bend it steers exactly as without this rule.
+
+        5 of 22 times that the real car left the road in a first lap it was over the inner line of such a turn, and it had seen the road rightly. At the outer line it stops and backs up, at the inner line nothing helps.
+        """
+        for radius in HAIRPINS_CM:
+            with self.subTest(f"radius {radius} cm"):
+                self.assertLess(first_time_round(radius, *BEFORE_IT, 1.0, INSIDE_CM)[1], -INNER_ROOM_CM, "cm over the inner line")
+        with mock.patch.object(race_driver, "INNER", (0.0, 0.0, race_driver.INNER[2])):
+            without = first_time_round(GENTLE_CM, *BEFORE_IT, 1.0, INSIDE_CM)
+        self.assertEqual(without, first_time_round(GENTLE_CM, *BEFORE_IT, 1.0, INSIDE_CM), "the rule changes something in a gentle bend")
 
 
 class RailsTest(unittest.TestCase):
@@ -137,7 +156,7 @@ class RailsTest(unittest.TestCase):
         for radius in TURNS_CM:
             for start in STARTS_CM:
                 with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
-                    self.assertLess(over_the_outer_line(*in_a_left_turn(radius, start, KNOWN_CM, READ_WRONG_CM), UNTIL_THERE_S), 0.0, "cm over the line")
+                    self.assertLess(over_the_lines(*in_a_left_turn(radius, start, KNOWN_CM, READ_WRONG_CM), UNTIL_THERE_S)[0], 0.0, "cm over the line")
 
     def test_tc_ins_3_not_from_every_line(self) -> None:
         """TC-INS-3: what looks like a solid line can be a spot on the floor or the line of another lane. The car turns away only when two pictures one after the other show the line, and never from a line that runs 3 cm beside the dashes.
@@ -215,25 +234,25 @@ def guarded(driver: race_driver.RaceDriver, quick: bool) -> tuple[list[float], i
     return bends, long
 
 
-def in_a_left_turn(radius: float, start: float, known: float, too_far_out: float) -> tuple[race_driver.RaceDriver, dict, tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """The real driver in the warm-up lap, `start` cm into a turn to the left. It has seen the dashes of the next `known` cm, and read the last one so many cm too far out. Returns the driver, its car as in car_model.py,
-    and the true middle of the road (x, y, direction)."""
-    x, y, way = half_circle(radius, 1)
+def in_a_left_turn(radius: float, start: float, known: float, too_far_out: float, inside: float = 0.0) -> tuple[race_driver.RaceDriver, dict, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """The real driver in the warm-up lap, `start` cm into a turn to the left (minus = before it) and `inside` cm on the inner side of the middle of the road. It has seen the dashes of the next `known` cm, and read the last
+    one so many cm too far out. Returns the driver, its car as in car_model.py, and the true middle of the road (x, y, direction)."""
+    (x, y, way), bend = half_circle(radius, 1), 1 / radius if start >= 0 else 0.0
     along, driver = np.arange(1.0, BEFORE_CM + start + known, GAP_CM), race_driver.RaceDriver()
     dashes, begin, last = dashes_of(x, y, along), int((BEFORE_CM + start) / STEP_CM), way[int(along[-1] / STEP_CM)]
     dashes[-1] += too_far_out * np.array([math.sin(last), -math.cos(last)])
-    driver.running, driver.k_now, driver.cm, driver.marks, driver.rolls = True, 1 / radius, 100.0, [None] * SEES, 1.0
-    driver.turns.extend((NOW - k / 25, FIRST_LAP_V / 25 / radius, FIRST_LAP_V) for k in range(20, -1, -1))             # so it has turned until now
+    driver.running, driver.k_now, driver.cm, driver.marks, driver.rolls = True, bend, 100.0, [None] * SEES, 1.0
+    driver.turns.extend((NOW - k / 25, FIRST_LAP_V / 25 * bend, FIRST_LAP_V) for k in range(20, -1, -1))               # so it has turned until now
     remembers(driver.lane, dashes, along, BEFORE_CM + start)
-    return driver, dict(car_model.new(x[begin], y[begin], way[begin], v=FIRST_LAP_V), k=1 / radius), (x, y, way)
+    return driver, dict(car_model.new(x[begin] - inside * math.sin(way[begin]), y[begin] + inside * math.cos(way[begin]), way[begin], v=FIRST_LAP_V), k=bend), (x, y, way)
 
 
-def first_time_round(radius: float, start: float, known: float, sure: float) -> tuple[float, int]:
-    """The first lap, `start` cm into a turn to the left. The car has seen the dashes of the next `known` cm. It was sure of its road until now, and from here on it is only so sure (1 = sure). Returns how far its middle comes
-    over the outer line (cm), less than 0 = it stays inside; and how often it backed up."""
-    driver, car, road = in_a_left_turn(radius, start, known, 0.0)
+def first_time_round(radius: float, start: float, known: float, sure: float, inside: float = 0.0) -> tuple[float, float, int]:
+    """The first lap, `start` cm into a turn to the left (minus = before it), `inside` cm on the inner side of the middle of the road. The car has seen the dashes of the next `known` cm. It was sure of its road until now, and
+    from here on it is only so sure (1 = sure). Returns how far its middle comes over the outer and over the inner line (cm), less than 0 = it stays inside; and how often it backed up."""
+    driver, car, road = in_a_left_turn(radius, start, known, 0.0, inside)
     driver.lane.quality, driver.cm_firm, driver.astray = sure, driver.cm, lambda _: 0          # no line in the picture says that it is off the road
-    return over_the_outer_line(driver, car, road, AGAIN_S, sees_line=False, may_back_up=True), driver.backs
+    return *over_the_lines(driver, car, road, AGAIN_S, sees_line=False, may_back_up=True), driver.backs
 
 
 def looks(driver: race_driver.RaceDriver, car: dict, t: float, line: np.ndarray | None, seen: float, may_back_up: bool = False) -> tuple[int, int]:
@@ -253,9 +272,10 @@ def looks(driver: race_driver.RaceDriver, car: dict, t: float, line: np.ndarray 
     return driver.act(t)[:2]
 
 
-def over_the_outer_line(driver: race_driver.RaceDriver, car: dict, road: tuple[np.ndarray, np.ndarray, np.ndarray], seconds: float, sees_line: bool = True, may_back_up: bool = False) -> float:
-    """From here on the driver sees no new dash, only the solid line on the outer side, or not even that. Returns how far the middle of the car comes over that line in so many seconds (cm), less than 0 = it stays inside."""
-    (x, y, way), t, most, line = road, NOW, -math.inf, beside(*road, HALF_CM) if sees_line else None
+def over_the_lines(driver: race_driver.RaceDriver, car: dict, road: tuple[np.ndarray, np.ndarray, np.ndarray], seconds: float, sees_line: bool = True, may_back_up: bool = False) -> tuple[float, float]:
+    """From here on the driver sees no new dash, only the solid line on the outer side, or not even that. Returns how far the middle of the car comes over the outer and over the inner line in so many seconds (cm), less than
+    0 = it stays inside."""
+    (x, y, way), t, outer, inner, line = road, NOW, -math.inf, -math.inf, beside(*road, HALF_CM) if sees_line else None
     while t < NOW + seconds:
         steer, gas = looks(driver, car, t, line, t, may_back_up)
         for _ in range(round(LOOK_S / sim.STEP)):
@@ -263,8 +283,9 @@ def over_the_outer_line(driver: race_driver.RaceDriver, car: dict, road: tuple[n
         t, driver.cm = t + LOOK_S, driver.cm + LOOK_S * car["v"]
         middle = car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])
         k = int(np.hypot(x - middle[0], y - middle[1]).argmin())
-        most = max(most, math.sin(way[k]) * (middle[0] - x[k]) - math.cos(way[k]) * (middle[1] - y[k]) - HALF_CM)
-    return most
+        out = math.sin(way[k]) * (middle[0] - x[k]) - math.cos(way[k]) * (middle[1] - y[k])                         # cm on the outer side of the middle of the road
+        outer, inner = max(outer, out - HALF_CM), max(inner, -out - HALF_CM)
+    return outer, inner
 
 
 def beside(x: np.ndarray, y: np.ndarray, way: np.ndarray, cm: float) -> np.ndarray:
