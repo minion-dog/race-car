@@ -275,6 +275,8 @@ BUGS = [
     Bug("The eyes for cones and people are always on", "other.py", [('if os.environ.get("RACE_SMALL") == "1":', "if True:")], "TC-SMA-5"),
     Bug("Three looks at two legs are a person", "other.py", [("FOUR, LEGS_S = 4, 0.45", "FOUR, LEGS_S = 3, 0.45")], "TC-SMA-6"),
     Bug("With ink between its legs a person is a car", "small.py", [("OPEN = 0.80", "OPEN = 0.45")], "TC-SMA-7"),
+    Bug("It stays in gear 6 although it is slower there, as until Race Car 26", "race_driver.py", [("took >= self.took.get(self.gear - 1, 99.0)", "took >= 99.0")], "TC-TRN-22"),
+    Bug("A lap behind another car speaks against the gear", "race_driver.py", [('leg["alone"] = leg["alone"] and self.note[2] is road', 'leg["alone"] = True')], "TC-TRN-22"),
 ]
 
 # =====================================================================

@@ -327,7 +327,7 @@ class RaceDriver:
         """on: it finds the fastest gear for this road by itself"""
         if on and not self.auto:
             self.set_gear(FIRST)
-            self.bad, self.lost_in = {}, {}
+            self.bad, self.lost_in, self.took = {}, {}, {}
         self.auto = on
 
     def forget(self, road=True):
@@ -342,7 +342,7 @@ class RaceDriver:
             self.care["last"] = None                                                 # the lessons belong to the road and stay with it; only the car stands somewhere else now
         self.leg, self.more_job, self.down, self.t_down, self.clean = None, None, False, -9.0, 0      # going one gear down as soon as its way is ready; when the last trouble was; clean laps since then
         if road:
-            self.plans, self.bad, self.lost_in = {}, {}, {}                          # for every gear: how often there was trouble; how often it did not know its place
+            self.plans, self.bad, self.lost_in, self.took = {}, {}, {}, {}           # for every gear: how often there was trouble; how often it did not know its place; its fastest lap (s)
             if self.auto:
                 self.set_gear(FIRST)
             LENS[7] *= 0.5
@@ -991,7 +991,7 @@ class RaceDriver:
             self.full_lock(s, *P, sent)
         self.arc = []
         self.known, self.gap, self.strikes, self.trial = (lane.track, ring), V.gap, 0, None
-        self.plans, self.bad, self.lost_in, self.leg, self.more_job, self.down, self.clean = {}, {}, {}, None, None, False, 0      # another road, or the same one learned anew: what went wrong before says nothing about it
+        self.plans, self.bad, self.lost_in, self.took, self.leg, self.more_job, self.down, self.clean = {}, {}, {}, {}, None, None, False, 0      # another road, or the same one learned anew: what went wrong before says nothing about it
         if self.auto:
             self.set_gear(FIRST - (self.slips > 0) if self.narrow() > 0.8 else 1)    # on a narrow road the race begins in the lowest gear, and a turn it could not take forwards in the warm-up wants care
         self.passed = self.laps                                                      # in a race it was lost and has learned the road anew: what it drove since then counts too
@@ -1342,8 +1342,9 @@ class RaceDriver:
         lane, road = self.lane, self.track
         self.plans = {g: q for g, q in self.plans.items() if q["at"] is lane.track}
         if self.leg is None or self.leg["road"] is not road:
-            self.leg = dict(road=road, way=lane.way, least=9.0, t=None)
+            self.leg = dict(road=road, way=lane.way, least=9.0, t=None, began=t, alone=True, told=False)
         leg = self.leg
+        leg["alone"] = leg["alone"] and self.note[2] is road                                # slower because another car may be near: that lap says nothing about the gear
         s, side, a = self.on(road, *lane.X[:3])
         i, mid = int(s * road["scale"] / STEP) % len(road["v"]), side + MIDDLE * math.sin(a)
         if self.note[4] != "RACE" or self.back is not None:
@@ -1368,6 +1369,11 @@ class RaceDriver:
                 self.bad[self.gear], self.down = self.bad.get(self.gear, 0) + 1, self.gear > 1
             self.t_down, self.clean = t, 0
         clean = self.leg is not None and lane.way - leg["way"] > lane.ring           # a whole lap without trouble
+        if clean and leg["alone"] and not leg["told"]:                                # every lap in a faster gear is a try: it has to beat the best lap of the gear below, else one gear back
+            took, leg["told"] = t - leg["began"] - (lane.way - leg["way"] - lane.ring) / max(float(lane.X[3]), 10.0), True
+            self.took[self.gear] = min(took, self.took.get(self.gear, 99.0))
+            if self.auto and self.gear > self.top and took >= self.took.get(self.gear - 1, 99.0) and not self.down:
+                self.bad[self.gear], self.down, self.leg, self.clean, self.t_down, clean = self.bad.get(self.gear, 0) + 1, True, None, 0, t, False
         if clean and self.gear > self.top and self.auto and leg["least"] <= CLEAN and not self.down:      # too near to a line in the gear above the highest one: back
             self.bad[self.gear], self.down, self.leg, self.clean, self.t_down, clean = self.bad.get(self.gear, 0) + 1, True, None, 0, t, False
         up = self.gear if self.redo and not self.down else self.gear + (-1 if self.down else 1)

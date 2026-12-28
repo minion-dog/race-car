@@ -67,6 +67,7 @@ FOR_GEAR_6, NOT_FOR_6, A_LOT = 1.5, 1.3, 5.0               # so much room to the
 TOO_LITTLE, JUST_ENOUGH = 0.7, 0.9  # and in gear 6: with so much room it goes back, with so much it stays (cm)
 WORTH_IT = 0.01                     # by so much of the lap time gear 6 must be faster than gear 5, at the least
 TYRES = 170.0                       # so hard the plan may pull the car sideways in a bend (cm/s2). The real tyres begin to slide at 200, and the car is often faster than its plan
+BEST_S, WORSE_S, BETTER_S = 4.90, 5.05, 4.75               # its best lap in gear 5; a lap in gear 6 that was slower than that, and one that was faster (s)
 ON_CM = 2.0                         # so far the car drives from one picture to the next (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
@@ -131,13 +132,14 @@ def ways_of(name: str) -> tuple[race_driver.RaceDriver, dict[int, dict], dict]:
     return driver, driver.plans, copy.deepcopy(driver.care)
 
 
-def a_lap_later(name: str, gear: int, room: float) -> race_driver.RaceDriver:
-    """Returns a driver that has just raced one whole lap in this gear without trouble, with this much room to the solid lines at the least (cm)."""
+def a_lap_later(name: str, gear: int, room: float, lap_s: float = BETTER_S, alone: bool = True) -> race_driver.RaceDriver:
+    """Returns a driver that has just raced one whole lap in this gear without trouble, with this much room to the solid lines at the least (cm). It took lap_s seconds; its best lap in the gear below took BEST_S. alone: no other car was near."""
     driver, plans, care = ways_of(name)
     driver.plans, driver.care = {g: dict(way) for g, way in plans.items()}, copy.deepcopy(care)
     driver.gear, driver.g, driver.track = gear, dict(race_driver.GEARS[gear - 1], **driver.other), driver.plans[gear]
     driver.bad, driver.clean, driver.down, driver.redo, driver.more_job, driver.t_touch = {}, 0, False, False, None, 0.0
-    driver.leg = dict(road=driver.track, way=driver.lane.way - driver.lane.ring - 1.0, least=room, t=None)
+    driver.leg = dict(road=driver.track, way=driver.lane.way - driver.lane.ring - 1.0, least=room, t=None, began=NOW - lap_s, alone=alone, told=False)
+    driver.took = {gear - 1: BEST_S}
     return driver
 
 
@@ -336,6 +338,15 @@ class SharpTurnTest(unittest.TestCase):
                 self.assertLess(float((ways[gear]["v"] ** 2 * np.abs(ways[gear]["way"].bend)).max()), TYRES)
         lap = {gear: float((race_driver.STEP / ways[gear]["v"]).sum()) for gear in (5, 6)}
         self.assertLess(lap[6], (1.0 - WORTH_IT) * lap[5])
+
+    def test_tc_trn_22_a_faster_gear_has_to_be_faster(self) -> None:
+        """TC-TRN-22: every lap in gear 6 is a try, and the best lap in gear 5 is what it has to beat. That one took 4.90 s. After a lap of 5.05 s in gear 6 the car goes back to gear 5, after 4.75 s it stays. When another car was near in the slow lap it stays, too: that lap says nothing about the gear.
+
+        On 28 Dec gear 6 was slower than gear 5 on the printed white board (5.5 against 5.1 s) and on the camel board (7.1 against 6.8 s), and until Race Car 26 the car stayed in it.
+        """
+        for lap_s, alone, gear in ((WORSE_S, True, 5), (BETTER_S, True, 6), (WORSE_S, False, 6)):
+            with self.subTest(lap_s=lap_s, alone=alone):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 6, A_LOT, lap_s, alone)))
 
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
