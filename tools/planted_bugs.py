@@ -248,6 +248,7 @@ BUGS = [
     Bug("The habits of the car in front are not used", "foresee.py", [("        return self.ring is not None and self.cm > ENOUGH * self.ring and self.net is not None\n", "        return False\n")], "TC-FOR-1"),
     Bug("What stands beside the road counts, too", "other.py", [("(beside < L + more) & (beside > -R - more)", "(beside < 99.0) & (beside > -99.0)")], "TC-OTH-2"),
     Bug("The eyes for other cars are always on", "race_driver.py", [('Others() if Others is not None and os.environ.get("RACE_OTHERS") == "1" else None', "Others() if Others is not None else None")], "TC-OTH-4"),
+    Bug("The window does not say that it passes another car", "race_car.py", [('if info.get("car") and word in', 'if False and word in')], "TC-PLY-8"),
 ]
 
 # =====================================================================

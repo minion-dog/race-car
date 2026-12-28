@@ -32,6 +32,7 @@ PICTURE_S = 0.04                    # the played clock goes on by this much from
 LAP_S = 4.0                         # so long is a lap of the played car (s)
 RACE_S = race_car.RACE_S            # a race (s)
 LOST_S, ANEW_S = 14.0, 20.0         # so long after the key G it loses its place in the race, and has learned the same road anew
+PASSES_S = 20.0, 22.0               # so long after the key G it drives past another car on the left side
 FIRST_S = 10.0                      # the first lap on a new road takes the played car so long (s)
 ENDS_S = 20.0                       # so long after the key G somebody ends the race with SPACE, Q or the X
 # Another board lies there and nobody pressed N or W. What the driver tells the window then, from a simulated drive (other_board in simulations.py, bean 5108, then S 5109): it looks for its place on the old road
@@ -89,6 +90,20 @@ class ResultTest(unittest.TestCase):
         self.assertEqual("RESULT: 15.0 LAPS in 60 s   best lap 4.0 s  (first 60 s from the key: 13.5 laps)", seen.heads[-1][1])
 
 
+class TwoCarsTest(unittest.TestCase):
+    """The start file "... two cars.bat": somebody else drives on the road, too."""
+
+    def test_tc_ply_8_says_what_it_does(self) -> None:
+        """TC-PLY-8: while the car stays behind another one or passes it, the headline says so in words, and only then. The window also says that this is the program for two cars, so nobody races with it by mistake."""
+        for two in (True, False):
+            with self.subTest(two_cars=two), mock.patch.object(race_car, "TWO", two):
+                seen = play(wait(1.0), passes_a_car(), wait(1.0))
+                for t, text in seen.heads:
+                    if 1.0 + 2 * PICTURE_S < t < 1.0 + RACE_S and min(abs(t - 1.0 - q) for q in PASSES_S) > 2 * PICTURE_S:
+                        self.assertEqual(PASSES_S[0] < t - 1.0 < PASSES_S[1], "PASS LEFT" in text, f"{t - 1.0:.2f} s after G: {text}")
+                self.assertEqual({two}, {"TWO CARS" in text for t, text in seen.seconds if 1.0 + 2 * PICTURE_S < t < 1.0 + RACE_S})
+
+
 class EndTest(unittest.TestCase):
     """Somebody ends the race in the middle. The window must pass that on at once, for only the driving part can stop the car (R7)."""
 
@@ -139,6 +154,12 @@ def race(anew_s: float | None = None) -> Iterator[tuple]:
     yield from wait(0.5)
 
 
+def passes_a_car() -> Iterator[tuple]:
+    """The key G on a known road, and in the race the car drives past another one."""
+    for k, (key, word, laps, info, drives) in enumerate(race()):
+        yield key, word, laps, dict(info, gear=3, car="PASS LEFT" if PASSES_S[0] < (k + 0.5) * PICTURE_S < PASSES_S[1] else ""), drives
+
+
 def first_race() -> Iterator[tuple]:
     """The key G on a road that the car does not know: the warm-up lap, and right after it a whole race."""
     for k in range(int((FIRST_S + RACE_S + 0.1) / PICTURE_S)):
@@ -176,8 +197,8 @@ def wait(seconds: float, known: bool = True) -> Iterator[tuple]:
 
 def play(*parts: Iterator[tuple], x_s: float = math.inf) -> SimpleNamespace:
     """Runs main() through these parts and then presses Q. x_s: so long after the key G somebody closes the window with its X. Returns what it wanted to draw, with the time in the played clock: heads (the headline),
-    thirds (the third line), orders: what it told the driving part, and asked: when it asked for the age of the connection."""
-    clock, seen, notes = SimpleNamespace(now=100.0), SimpleNamespace(heads=[], thirds=[], asked=[], saved=[], orders=[]), queue.Queue()
+    seconds, thirds (the second and the third line), orders: what it told the driving part, and asked: when it asked for the age of the connection."""
+    clock, seen, notes = SimpleNamespace(now=100.0), SimpleNamespace(heads=[], seconds=[], thirds=[], asked=[], saved=[], orders=[]), queue.Queue()
     steps, number = (step for part in (wait(0.2), *parts) for step in part), iter(range(1, 10 ** 6))
     begin = clock.now + int(0.2 / PICTURE_S) * PICTURE_S            # time 0 = the first picture of the first part
 
@@ -195,6 +216,7 @@ def play(*parts: Iterator[tuple], x_s: float = math.inf) -> SimpleNamespace:
     def draw(img: np.ndarray, head: str, color: tuple, lines: tuple = (), third: str = "", *_) -> np.ndarray:
         """Takes the place of race_car.draw()."""
         seen.heads.append((clock.now - begin, head))
+        seen.seconds.append((clock.now - begin, "   ".join(q[0] for q in lines)))
         seen.thirds.append((clock.now - begin, third))
         return img
 

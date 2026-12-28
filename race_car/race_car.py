@@ -24,6 +24,7 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS",
                       "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
+TWO = os.environ.get("RACE_OTHERS") == "1"              # the second start file: it looks for another car on the road
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -617,6 +618,8 @@ def main():
                     ok = t - t_dashes < 0.3
                     known, roads = bool(info.get("known")), info.get("roads", 0)
                     hint = "It knows this road from its own drive. The car may stand anywhere. Another board: it notices that by itself (or press N)." if known else "The car may stand anywhere on the road. W: it learns the road and stops by itself, then G = 60 s from zero."
+                    if TWO:
+                        hint = "TWO CARS: it looks for a car in front, stays behind it and passes where there is room. For most laps use the other start file."
                     old = "" if IS_FILE else wifi.words()
                     ready = ("READY: press G   (it knows this road%s)" % (" and starts from here" if info.get("parked") else "") if known else "READY: press W for the warm-up lap   (or G for warm-up and race in one go)") if ok else "Put the car on the road, dashes in front of it", GREEN if ok else RED
                     shown = page(img, *((result, GREEN, (ready,)) if result else (*ready, (speed, (KEYS, WHITE)))),      # the result of the last race stays big on the screen until the next start
@@ -640,8 +643,10 @@ def main():
                 last_lap = "   last lap %.1f s   best %.1f s" % (lap_t[-1] - lap_t[-2], min(b - a for a, b in zip(lap_t, lap_t[1:]))) if len(lap_t) > 1 else ""
                 done = done or word in ("TEST DONE", "MAP READY")                     # one more picture with STOP can come before the drive is closed
                 what, color = WORDS.get(word, (word, YELLOW))
+                if info.get("car") and word in ("RACE", "LEARN", "NO LINE", "HOLD", "FIND"):          # another car: CAR AHEAD, PASS LEFT, PASS RIGHT
+                    what, color = info["car"], YELLOW
                 if not gear and info.get("gear"):
-                    speed = "SPEED %d of %d, automatic" % (info["gear"], len(GEARS)), YELLOW
+                    speed = "SPEED %d of %d, automatic%s" % (info["gear"], len(GEARS), "   TWO CARS" if TWO else ""), YELLOW
                 shown = page(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
                              (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),
