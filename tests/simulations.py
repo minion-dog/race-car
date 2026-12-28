@@ -41,7 +41,7 @@ CAUGHT_UP, HELD_MOST_S = 0.75, 3.0  # it has caught up when it drives this share
 STANDS = 1.0                        # slower than this the car stands (cm/s)
 LOOK_MOST_S = 6.0                   # so long first_look waits for the road (s)
 LOCKED = 0x00, 0xFF                 # the wheels as far to the left and to the right as they go
-FITS_CM, SWING_CM = 0.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm
+FITS_CM, SWING_CM = 1.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm. 1 cm: since Race Car 17 it stops on purpose when it would come nearer. 0.5 cm: it cannot know its road better
 WHEELS_CM = 1.65                    # half as wide is the car: with its middle nearer to a line than this its wheels are over it (cm, measured on the real car)
 HAND_S = 2.0                        # lifted_after_w: so long the car is in the hand, and so long it stands after that before G (s)
 HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not start while its wheels are turned further than this (bytes from straight; the stops are 0x80 away)
@@ -142,11 +142,11 @@ def road_facts(race: sim.Race) -> dict:
 def needless_backs(race: sim.Race) -> list[float]:
     """Returns the moments (s) when the car began to roll back without a good reason. There are three: its middle was over a solid line within the last second;
     or it still learned the road, its wheels were at the stop, and the turn did not fit all the same (see does_not_fit);
-    or it is on the road that it has learned, and in this turn its wheels would come over the line even with the steering at the stop."""
+    or it is on the road that it has learned (it still looks for its place there: FIND), and in this turn its wheels would come over the line even with the steering at the stop."""
     begins = [(b[0], a[1], a[3]) for a, b in zip(race.commands, race.commands[1:]) if b[3] == "BACK" and a[3] != "BACK"]
     return [t for t, steer, word in begins if max((beyond(race.board, q) for q in race.path if t - 1.0 < q[0] <= t), default=-9.0) < 0
             and not (word == "LEARN" and steer in LOCKED and does_not_fit(race, t, steer, FITS_CM))
-            and not (word in ("RACE", "READY") and does_not_fit(race, t, LOCKED[steer > helpers.STOP], WHEELS_CM))]
+            and not (word in ("RACE", "READY", "FIND") and does_not_fit(race, t, LOCKED[steer > helpers.STOP], WHEELS_CM))]
 
 
 def does_not_fit(race: sim.Race, t: float, steer: int, room: float) -> bool:

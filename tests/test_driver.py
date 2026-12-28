@@ -173,9 +173,9 @@ class SteeringTest(unittest.TestCase):
         """TC-DRV-12: the car never rolls back in a normal lap. It may when its middle was over a solid line in the last second, or when a turn does not fit in one go: in the warm-up lap for its middle,
         on the learned road for its wheels.
 
-        The second reason is new since Race Car 8, the wheels since Race Car 12: in the race the car crossed the outer line of the U-turn in every lap (drive 031826). The test does not take the program's word
-        for it: simulations.does_not_fit() works out from the true board, the true place and the true turning circle if the car would really have come over the line. A car that backs up before a turn
-        that it could have driven still fails here.
+        The second reason is new since Race Car 8, the wheels since Race Car 12: in the race the car crossed the outer line of the U-turn in every lap (drive 031826). Since Race Car 17 a turn does not fit in the
+        warm-up lap either when its middle would come nearer than 1 cm to the line. The test does not take the program's word for it: simulations.does_not_fit() works out from the true board, the true place
+        and the true turning circle how near the car would really have come. A car that backs up before a turn that it could have driven still fails here.
         """
         for name, run in EVERY_RUN.items():
             with self.subTest(name):
