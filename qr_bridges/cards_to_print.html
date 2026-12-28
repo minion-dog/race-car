@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<!-- The pattern for cards_to_print.html. "python card.py" puts the sizes and the codes into it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QR Bridges: cards to print</title>
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.5 Arial, sans-serif; color: #111; background: #fff; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 24px 60px; }
+  h1 { font-size: 30px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 28px 0 8px; }
+  button { font: bold 17px Arial, sans-serif; padding: 10px 18px; margin: 0 8px 8px 0; border: 2px solid #111; background: #fff; color: #111; cursor: pointer; border-radius: 6px; }
+  button:hover, button:focus-visible { background: #111; color: #fff; }
+  #print { background: #111; color: #fff; }
+  select { font: 17px Arial, sans-serif; padding: 6px; }
+  ol { margin: 0; padding-left: 24px; }
+  li { margin: 4px 0; }
+  #road { border-collapse: collapse; }
+  #road td { padding: 4px 14px 4px 0; }
+  .two { display: flex; flex-wrap: wrap; gap: 32px; align-items: flex-start; }
+  .two > div { flex: 1 1 380px; }
+  #sheets { display: flex; flex-wrap: wrap; gap: 16px; }
+  .sheet { width: 210mm; height: 297mm; background: #fff; }
+  .sheet svg { display: block; width: 210mm; height: 297mm; }
+  @media screen { .sheet { zoom: 0.38; border: 3px solid #999; } }
+  @media print { main { max-width: none; padding: 0; margin: 0; } .screen { display: none; } #sheets { display: block; } .sheet { break-after: page; overflow: hidden; } .sheet:last-child { break-after: auto; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="screen">
+    <h1>QR Bridges: cards to print</h1>
+    <p>Every card tells the car its number and where the next card is. The car drives from card to card, without a road.</p>
+    <div class="two">
+      <div>
+        <h2>1. Choose a road</h2>
+        <button data-set="LEFT">RING TO THE LEFT, 4 cards</button>
+        <button data-set="RIGHT">RING TO THE RIGHT, 4 cards</button>
+        <button data-set="ROUTE">ROUTE WITH AN END, 5 cards</button>
+        <p>Or your own road: <label>cards <select id="many"></select></label></p>
+        <table id="road"></table>
+        <h2>2. Print</h2>
+        <button id="print">PRINT</button>
+        <p>A4, one side, <b>size 100 % ("actual size")</b>, no headers. On the back of every card there is a line: measure it, it has to be 10 cm long. A bit shorter is no problem, the car then thinks the card is a bit further away.</p>
+      </div>
+      <div>
+        <h2>3. Put them on the floor</h2>
+        <ol>
+          <li>Fold every page once in the middle. It stands like a tent, the black frame in front. Thick paper is better. With thin paper tape the two lower edges to a strip of cardboard, about 8 cm apart.</li>
+          <li>The front of a card looks at the car that comes to it.</li>
+          <li>The arrow is for somebody who looks at the card. The next card stands there, <b>80 to 120 cm further</b>.</li>
+          <li>Free floor: half a metre around every card. The car does not see walls, legs or stairs.</li>
+          <li>Put the car 40 to 80 cm in front of card 1, looking at it.</li>
+        </ol>
+        <svg viewBox="0 0 300 250" width="380" role="img" aria-label="A ring of four cards seen from above: the car drives to card 1, turns left before it, drives to card 2 and so on">
+          <g fill="none" stroke="#111" stroke-width="2">
+            <path d="M75 190 H190 Q215 190 215 165 V80 Q215 55 190 55 H100 Q75 55 75 80 V165 Q75 190 100 190" stroke-dasharray="7 5"/>
+            <path d="M150 184 l12 6 l-12 6 M209 125 l6 -12 l6 12 M150 49 l-12 6 l12 6 M69 118 l6 12 l6 -12"/>
+          </g>
+          <g stroke="#111" stroke-width="7"><path d="M250 172 V208 M197 20 H233 M40 37 V73 M57 225 H93"/></g>
+          <g font-family="Arial" font-size="17" font-weight="bold" text-anchor="middle"><text x="270" y="196">1</text><text x="215" y="14">2</text><text x="22" y="61">3</text><text x="75" y="247">4</text></g>
+          <g font-family="Arial" font-size="12" text-anchor="middle"><text x="145" y="120">seen from above</text><text x="145" y="136">RING TO THE LEFT</text></g>
+        </svg>
+      </div>
+    </div>
+    <h2>These cards will be printed</h2>
+  </div>
+  <div id="sheets"></div>
+</main>
+<script>
+const S = {"wide": 21.0, "high": 14.85, "frame": 13.0, "thick": 1.3, "code": 8.0, "cells": 21, "middle": 7.6};
+const ARROWS = {"LEFT": [[-1.0, 0.0], [0.0, -0.9], [0.0, -0.35], [1.0, -0.35], [1.0, 0.35], [0.0, 0.35], [0.0, 0.9]], "RIGHT": [[1.0, 0.0], [-0.0, -0.9], [-0.0, -0.35], [-1.0, -0.35], [-1.0, 0.35], [-0.0, 0.35], [-0.0, 0.9]], "AHEAD": [[0.0, -1.0], [-0.9, 0.0], [-0.35, 0.0], [-0.35, 1.0], [0.35, 1.0], [0.35, 0.0], [0.9, 0.0]]};
+const CODES = {
+"1 TO 2 LEFT": "febbfc16906ea4bb7575dbae2ec10d07faafe018006b5aff6f8728e4e3f1380de2398079abfa4110417cbae27dd3a8aea5fb05f9ffe36c8",
+"1 TO 2 RIGHT": "feebfc14506eaebb75d5dbaeaec10d07faafe018006b72f9eb2f389f63e213003da180726bfb4b30429fbaa27dd214aeaa7b0505ffe4ac8",
+"1 TO 2 AHEAD": "fe33fc15906eb4bb74d5dba4aec10507faafe006007658326954a7bd9bd01685aeb9007927f953d05811ba7a1dd79aaeb2b90509cfe44f0",
+"1 TO 3 LEFT": "fe43fc14d06ebabb74d5dba52ec13907faafe00d00767031cbe49acadb60cb88a781006227f879f054f2ba029dd526aebd1905774fe78f0",
+"1 TO 3 RIGHT": "fe13fc16106eb0bb7475dba5aec13907faafe00d007658374f4c8ab15b73e08578190069e7f973d05711ba429dd49aaeb299058b4fe04f0",
+"1 TO 3 AHEAD": "fecbfc17d06eaabb7575dbafaec13107faafe013006b72fccd371593a341e500eb018062abfb6b304d9fba9afdd114aeaa5b05877fe0ac8",
+"1 TO 4 LEFT": "fe4bfc10506ea6bb7445dba92ec14507faafe004004af5a0699c7ea6395aa123a87080401ff90cb043eebae6edd373ee833905709fe5258",
+"1 TO 4 RIGHT": "fe1bfc12906eacbb74e5dba9aec14507faafe004004adda6ed346eddb9498a2e77e8804bdff80690400dbaa6edd2cfee8cb9058c9fe2e58",
+"1 TO 4 AHEAD": "fe53fc15506e92bb7565dbad2ec12d07faafe01d005e9ed10e88f8dbd263fe69add480631ff857505260ba933dd5792e8f1705f16fe4dd0",
+"1 TO 5 LEFT": "fe23fc10506e98bb7535dba6aec14d07faafe01700622347e96d97e5b7cb52a4a4ec807f03f934504bd6ba4f2dd2022ea0b705939fe6398",
+"1 TO 5 RIGHT": "fea3fc14106ea6bb7535dbab2ec12507faafe01d006b5afbc76f12cb6372d30c2e21805e6bfb6b30429fbada7dd114aeba6305c53fe4ac8",
+"1 TO 5 AHEAD": "fe3bfc11106ea8bb7445dba8aec17907faafe00f004adda3cb2c43d179ea7c2ea148805b1ff826904f0dba9e6dd1cfee8c99050e1fe6e58",
+"1 TO 6 LEFT": "fe23fc12506e8ebb75e5dba62ec16d07faafe01400621343292dace3b672e2a13eec805b03f9545042d6ba7f2dd3022eb0b705535fe4398",
+"1 TO 6 RIGHT": "fe03fc10d06ea6bb74a5dba9aec16907faafe00a004acda2a1f444fbb8592a2d26688057dff866904f0dbaceedd2cfee9cb9054cdfe4e58",
+"1 TO 6 AHEAD": "fe9bfc15d06ea8bb75d5dbaa2ec13507faafe018006b4afaadb715e1a2c1850fa9018052abfb2b30429fba8afdd214aeaa430587ffe6ac8",
+"1 TO 7 LEFT": "fe3bfc12106e92bb7575dba6aec16107faafe01900623343a5adbdc3b6dbf2a7f56c806303f9545044d6ba272dd2022eb0b70553dfe0398",
+"1 TO 7 RIGHT": "febbfc16506eacbb7575dbab2ec10907faafe013006b4aff8baf38ed6262730f7fa180426bfb0b304d9fbab27dd114aeaa6305057fe2ac8",
+"1 TO 7 AHEAD": "fe83fc15906eb4bb7545dbaaaec13907faafe015006b6afa213704c1a26895096281806aabfb2b30449fbad2fdd314aeaa4305877fe2ac8",
+"1 TO 8 LEFT": "fee3fc15106ea4bb7525dbab2ec11d07faafe017006b5afeeb870ad0e312b80632b98061abfa6110467cbab27dd1a8aeadf305f9bfe56c8",
+"1 TO 8 RIGHT": "fe63fc15106e9ebb7575dbacaec12907faafe01c005eb6d780d0ddb712b3486eb8748047dff877505a60ba83bdd7792e972705b36fe6dd0",
+"1 TO 8 AHEAD": "fe8bfc14106eb6bb75b5dbaa2ec12d07faafe011006b52fdc5b72687a30b750df0018042abfb4b304c9fba92fdd214aea2530587bfe2ac8",
+"2 TO 1 LEFT": "fe3bfc17d06e96bb75b5dbab2ec12107faafe01e005e9ed1c07826d295b1a37b736c80701ff91d705183bac3bdd5c52e98af054fefe51d0",
+"2 TO 1 RIGHT": "febbfc17d06eacbb75e5dbacaec11507faafe015006b72f8ab2ff1b564105313f9a180566bfb0b304d9fbaf27dd314aea27b05053fe6ac8",
+"2 TO 1 AHEAD": "fe63fc16106eb6bb74e5dba6aec11d07faafe00b0076583329546e979c2256966ab9005d27f913d05711ba2a1dd69aaebab905090fe64f0",
+"2 TO 3 LEFT": "fe13fc15506eaebb7435dba7aec10107faafe003007640344ba468e6dd2b3b9ef981006227f859f052f2ba629dd526aea51905b74fe78f0",
+"2 TO 3 RIGHT": "fe43fc17906ea4bb7495dba72ec10107faafe00300766832cf0c789d5d38109326190069e7f953d05111ba229dd49aaeaa99054b4fe04f0",
+"2 TO 3 AHEAD": "fe9bfc13506ebabb7595dba72ec14107faafe0190057d7694d77f5f681433186b5018070e3fb02105b9fba5e6dd586ee925b050e5fe1880",
+"2 TO 4 LEFT": "fe1bfc11d06eb2bb74a5dbabaec17d07faafe00a004ac5a5e9dc8c8a3f115135f67080401ff92cb045eeba86edd373ee9b3905b09fe5258",
+"2 TO 4 RIGHT": "fe0bfc17d06eacbb7475dba2aec12907faafe00600764030e34c52c95da8d09f35990045e7f973d05111ba5a9dd79aaeba81058b8fe04f0",
+"2 TO 4 AHEAD": "fe33fc14106eb4bb7445dba32ec11907faafe0000076603549d46ee59da2369928b9006d27f953d05811ba3a1dd59aaebaa105098fe04f0",
+"2 TO 5 LEFT": "fea3fc12506ebcbb7575dba32ec15507faafe0170057d768c387e2d5c1632c87afb98047e3fa0830577cba5eedd43aee8de305b01fe2480",
+"2 TO 5 RIGHT": "fe53fc13506ea4bb7495dbabaec17107faafe007004acda3e1f48dd1bfab6a3ee2688073dff82690400dba9eedd3cfee94b9054c1fe6e58",
+"2 TO 5 AHEAD": "fe2bfc14506ea8bb74d5dba3aec11507faafe00d00764035c5547fc59d0b269fe339005527f953d05e11ba621dd49aaebaa105090fe44f0",
+"2 TO 6 LEFT": "fe73fc17906e9ebb7555dbaeaec10907faafe01b005eb6d3ec380c869521637760ec805c1ff93d705183babbbdd6c52e88b7058f2fe51d0",
+"2 TO 6 RIGHT": "fe53fc11506eb2bb7445dbab2ec15107faafe004004afda721b4b6d7be12da3b78688057dff84690490dbaaeedd2cfee84b9058cdfe4e58",
+"2 TO 6 AHEAD": "fecbfc11506eb8bb7535dba2aec14507faafe0120057ef6f2df7f58480c35189f7018040e3fb4210549fba4e6dd686ee9243050edfe7880",
+"2 TO 7 LEFT": "febbfc15106eb2bb7535dba92ec13107faafe01d006b52fc8f47dabae43aa814fe398049abfa2110487cba927dd0a8aebde305397fe56c8",
+"2 TO 7 RIGHT": "fe3bfc15106e88bb7565dbaeaec10507faafe016005ebed5e4100ddd159b587c74f4806fdff837505460baa3bdd6792e87370573afe6dd0",
+"2 TO 7 AHEAD": "fe33fc16106ea2bb7495dba3aec13907faafe00300765031899455e39c1b869cb2b9004927f933d05111ba0a1dd49aaeaaa105c94fe24f0",
+"2 TO 8 LEFT": "fe53fc16906eb2bb74f5dba22ec11d07faafe0010076603543245bf2dd61ab93e281004227f879f053f2ba6a9dd626aead1105b78fe58f0",
+"2 TO 8 RIGHT": "fee3fc13506ebebb7565dba32ec16d07faafe01d0057d76def6fface4103478db321807823fb0210539fba36edd486ee9a73058c9fe3880",
+"2 TO 8 AHEAD": "fedbfc15906ea2bb7555dba8aec11507faafe01f006b62f845f7d4aba540851bae018042abfb6b304a9fbaf2fdd214aeba530547bfe2ac8",
+"3 TO 1 LEFT": "fe23fc17906e86bb7575dba92ec10907faafe01c005ebed4cbb89ca2905b0353eeed00601ff8bd705e83badbbdd4c52e88af054fefe11d0",
+"3 TO 1 RIGHT": "fea3fc17906ebcbb7525dbaeaec13d07faafe017006b52fda0ef4bc561faf33b642000466bfaab30429fbaea7dd214aeb27b05053fe2ac8",
+"3 TO 1 AHEAD": "fe3bfc12906eb2bb7455dbad2ec16107faafe005004ad5a5acac1adf7b625c19eb4900431ff9e6904f0dbaae6dd2cfee848105ce1fe0e58",
+"3 TO 2 LEFT": "fef3fc12506ea4bb7555dba4aec15507faafe0100057df6fe40772f1c4194ca321b8007be3fb8830587cba3eedd63aee8dfb0570dfe6480",
+"3 TO 2 RIGHT": "fe03fc13506ebcbb74b5dbac2ec17107faafe000004ac5a4c6741df5bad10a1a6c69004fdff9a6904f0dbafeedd1cfee94a1058cdfe2e58",
+"3 TO 2 AHEAD": "fe9bfc16506eb2bb75c5dbafaec12d07faafe012006b42fcca374cefa049a538e300004aabfaeb30429fbabafdd114aea25b0547ffe0ac8",
+"3 TO 4 LEFT": "fe73fc15906e84bb75d5dbacaec10d07faafe017005e86d2ab389cd091db635caced00501ff8fd705183bacbbdd7c52e88b7054f6fe71d0",
+"3 TO 4 RIGHT": "fe23fc13106e8abb7525dba62ec15107faafe01600623b416ac5dee234d039917375005cc3f9be704735ba2f2dd3be2ea73705af1fe1f98",
+"3 TO 4 AHEAD": "fecbfc16506ea6bb75b5dbaaaec10907faafe01a006b4afe6af7779ba07075323b00005eabfacb30449fba9afdd314aeb2430587bfe4ac8",
+"3 TO 5 LEFT": "febbfc17106ea8bb75b5dbab2ec13507faafe011006b62fdc8474aece0c0a83f32380045abfbe110487cbae27dd1a8aebde305f93fe76c8",
+"3 TO 5 RIGHT": "fe3bfc17106e92bb75e5dbacaec10107faafe01a005e8ed4a3109d8b11615857b8f50063dff9f7505460bad3bdd7792e873705b3efe4dd0",
+"3 TO 5 AHEAD": "fed3fc16106ebabb7525dbaa2ec10507faafe017006b6afee67766bba0d96534f0800066abfacb30429fbac2fdd214aeb24305873fe0ac8",
+"3 TO 6 LEFT": "fe6bfc17d06e8ebb7595dbacaec12107faafe019005e96d6e7f8b6f690cbc35ffd6d004c1ff89d705e83baa3bdd7c52e98b7058f2fe11d0",
+"3 TO 6 RIGHT": "feebfc17d06eb4bb75c5dbab2ec11507faafe012006b7aff8caf6191616a333777a0006a6bfa8b30429fba927dd114aea26305c5ffe2ac8",
+"3 TO 6 AHEAD": "fed3fc14106eacbb75f5dbaaaec12507faafe014006b5afa26375dbda160d5316a800042abfaab304b9fbaf2fdd314aea2430547ffe2ac8",
+"3 TO 7 LEFT": "fe73fc13d06e96bb7555dba62ec17107faafe015006223432e2df59fb57aa29936ed007303f8d4504dd6ba5f2dd3022eb8b70593dfe4398",
+"3 TO 7 RIGHT": "fe13fc15906eaabb7465dba02ec12107faafe0070076503128ccd3bf59fbc0b232188071e7f8b3d05711ba729dd79aaeba81054b4fe64f0",
+"3 TO 7 AHEAD": "fecbfc14506eb0bb7565dbaa2ec12907faafe019006b7afaaab74c9da1c9c537a100007aabfaab304d9fbaaafdd214aea24305477fe6ac8",
+"3 TO 8 LEFT": "fe0bfc12106eb6bb7445dba9aec16107faafe00f004aeda3c6dc2fba3a21a11c6371005c1ff88cb04beebaeeedd273ee932905709fe3258",
+"3 TO 8 RIGHT": "fe5bfc10d06ebcbb74e5dba92ec16107faafe00f004ac5a542743fc1ba328a11bce90057dff98690480dbaaeedd3cfee9ca9058c9fe4e58",
+"3 TO 8 AHEAD": "fec3fc15d06eb2bb7595dbaaaec13d07faafe01d006b42fd4e376edba0aa253333800052abfacb30459fbaeafdd314aeaa530547bfe6ac8",
+"4 TO 1 LEFT": "fe53fc11506ebabb74c5dba82ec16107faafe001004aeda0cc5cef923ba981293ef0005c1ff88cb041eebab6edd373ee932105701fe5258",
+"4 TO 1 RIGHT": "fe03fc13906eb0bb7465dba8aec16107faafe001004ac5a648f4ffe9bbbaaa24e1680057dff98690420dbaf6edd2cfee9ca1058c1fe2e58",
+"4 TO 1 AHEAD": "fe9bfc16906ebebb7515dbab2ec13d07faafe013006b42fe44b7aef3a12205066e010052abfacb304f9fbab2fdd214aeaa5b05473fe0ac8",
+"4 TO 2 LEFT": "fe23fc17506e8abb75a5dbadaec11907faafe01d005ebed645387ebe9130a36d63ec00781ff89d705383bad3bdd7c52e80af054f2fe11d0",
+"4 TO 2 RIGHT": "fe43fc15506eb2bb74c5dba1aec11507faafe00e00765831068c0ad758a9b0866719807de7f8b3d05c11ba5a9dd69aaea299058bcfe24f0",
+"4 TO 2 AHEAD": "fe4bfc16506e98bb7535dbacaec12907faafe01b005eb6d56b0852e9d1296e66a154005b1ff9b7505960baf33dd4792e8f0f05312fe6dd0",
+"4 TO 3 LEFT": "fe0bfc17d06ea4bb74f5dba1aec11907faafe003007650370ea40b8cd8138b8d7301804e27f9b9f059f2ba429dd626aead1905774fe18f0",
+"4 TO 3 RIGHT": "febbfc17106eacbb7565dbaaaec12107faafe01b006b72ffa2efb8f96038430322a100666bfa8b30499fbaba7dd014aeba7b05057fe6ac8",
+"4 TO 3 AHEAD": "fe63fc16d06eb6bb7465dba0aec12907faafe00500765834209427db980a4686b1b9806d27f893d05311ba621dd59aaea2b905094fe64f0",
+"4 TO 5 LEFT": "fe1bfc13106ea4bb74f5dbad2ec16907faafe007004af5a6205cfec03a80f120b77000541ff8ccb048eebafeedd173ee933905701fe7258",
+"4 TO 5 RIGHT": "fe4bfc11d06eaebb7455dbadaec16907faafe007004adda0a4f4eebbba93da2d68e8005fdff9c6904b0dbabeedd0cfee9cb9058c1fe0e58",
+"4 TO 5 AHEAD": "fe73fc12106eb6bb7465dbac2ec15907faafe001004afda50e6cd2977a993c2b75c800771ff9e690420dbade6dd2cfee9c99050e1fe0e58",
+"4 TO 6 LEFT": "febbfc12d06ea0bb7565dba5aec16d07faafe0140057f76f46c7bab9c5e22c91bf39004fe3fb8830557cba4eedd63aee95e305b0dfe6480",
+"4 TO 6 RIGHT": "feebfc10106eaabb75c5dba52ec16d07faafe0140057df69c26faac245f1079c60a1004423fa8210569fba0eedd786ee9a63054cdfe1880",
+"4 TO 6 AHEAD": "fed3fc16d06eb6bb75f5dbaeaec11507faafe016006b6afc68f784a7a1b2c50a7d81007eabfaeb304f9fbacafdd114aeba430587ffe0ac8",
+"4 TO 7 LEFT": "fea3fc12906ebcbb75f5dba52ec16107faafe0190057d76fca47ab99c54b3c9774b90077e3fb8830537cba16edd73aee95e305b05fe2480",
+"4 TO 7 RIGHT": "fef3fc10506eb6bb7555dba5aec16107faafe0190057ff694eefbbe24558179aab21007c23fa8210509fba56edd686ee9a63054c5fe5880",
+"4 TO 7 AHEAD": "fe2bfc14906ea8bb7455dba5aec12107faafe00300764032cc9436899923368f3839806527f8d3d05a11ba2a1dd79aaea2a105094fe44f0",
+"4 TO 8 LEFT": "fe7bfc14d06e8abb75f5dba8aec10907faafe012005ebed7c1385c8a91d32366b36c00601ff8bd705483ba83bdd5c52e88a7054f6fe71d0",
+"4 TO 8 RIGHT": "fe5bfc12106ea6bb74e5dbad2ec15107faafe00d004af5a30cb4e6dbbae09a2aabe8006bdff9c6904c0dba96edd1cfee84a9054c9fe6e58",
+"4 TO 8 AHEAD": "fe63fc11d06ebebb74d5dbacaec16107faafe00b004ad5a6a62cdaf77aea7c2cb6c800431ff9e690450dbaf66dd3cfee848905ce9fe6e58",
+"5 TO 1 LEFT": "fe7bfc16106eacbb7495dba7aec13107faafe00100763835c76488ecde02ababe00000762ff859f050f2ba529dd726aea51905f70fe18f0",
+"5 TO 1 RIGHT": "fecbfc16d06ea4bb7505dbacaec10907faafe019006b1afd6b2f3b9966296325b1a0805e63fb6b30409fbaaa7dd114aeb27b05853fe6ac8",
+"5 TO 1 AHEAD": "fef3fc15106ebcbb7535dbad2ec13907faafe01f006b3af8c1b707b5a6238523ac808076a3fb4b30499fbacafdd314aeb25b05073fe6ac8",
+"5 TO 2 LEFT": "fe9bfc13106ebcbb7575dba6aec16107faafe01e0057976f2fc702adc3cadcbdf4388063ebfa48305a7cba7eedd53aee8dfb05f0dfe2480",
+"5 TO 2 RIGHT": "fe6bfc12106ea4bb7495dbae2ec14507faafe00e004a8da40db46da9bd029a04b9e98057d7f866904d0dbabeedd2cfee94a1050cdfe6e58",
+"5 TO 2 AHEAD": "fe13fc15106ea8bb74d5dba62ec12107faafe0040076003229149fbd9fa2d6a5b8b800712ff913d05311ba421dd59aaebab90549cfe44f0",
+"5 TO 3 LEFT": "fe23fc10906eb2bb74a5dbae2ec14907faafe003004a85a2059c6cf23db8a10fadf1806417f96cb048eebaa6edd273ee9b2105f05fe5258",
+"5 TO 3 RIGHT": "fed3fc14906eaebb7545dbacaec12507faafe017006b0af927ef11bf6739c326e020804263fb0b304f9fbac27dd114aea27b05457fe0ac8",
+"5 TO 3 AHEAD": "fe0bfc15506eb4bb7445dba6aec12d07faafe00900762032a5948e9d9f0bc6a3733800492ff913d05511ba1a1dd49aaebab905494fe04f0",
+"5 TO 4 LEFT": "fe6bfc10d06ebabb7445dbabaec16107faafe006004aada029dc46a63d286103be71804817f94cb048eebadeedd173ee8b3905309fe5258",
+"5 TO 4 RIGHT": "fe7bfc16d06ea4bb7495dba2aec13507faafe00a00762835234c98e55f91e0a97d98004deff913d05c11ba029dd59aaeaa81050b8fe04f0",
+"5 TO 4 AHEAD": "fe43fc15106ebcbb74a5dba32ec10507faafe00c0076083089d4a4c99f9b06af60b800652ff933d05511ba621dd79aaeaaa105898fe04f0",
+"5 TO 6 LEFT": "fe33fc16506ea4bb7475dba22ec11907faafe00400761037eb24a2b8de926ba7f380005a2ff879f050f2ba2a9dd426aeb5010537cfe18f0",
+"5 TO 6 RIGHT": "fe63fc14906eaebb74d5dba2aec11907faafe004007638316f8cb2c35e8140aa2c180051eff973d05311ba6a9dd59aaeba8105cbcfe64f0",
+"5 TO 6 AHEAD": "febbfc15506eb4bb75d5dba8aec11107faafe01a006b12faedf72de1a6b3452fbf00805aa3fb6b30499fbab2fdd014aea24305c7ffe6ac8",
+"5 TO 7 LEFT": "fecbfc11106ebebb75d5dba32ec16507faafe0150057af694f4702dfc24abcb2b6388053ebfa0830557cba6eedd63aee8de305f05fe4480",
+"5 TO 7 RIGHT": "fe7bfc14d06eb2bb7445dba22ec11507faafe00900761831e30ca3e35e2850ace7980069eff973d05511ba329dd49aaeba8105cb4fe24f0",
+"5 TO 7 AHEAD": "fe43fc17106eaabb7475dba3aec12507faafe00f0076383449949fcf9e22b6aafab800412ff953d05c11ba521dd69aaebaa105494fe24f0",
+"5 TO 8 LEFT": "fec3fc15906eb8bb7525dba9aec13907faafe015006b02feabc732d0e760782624b88069a3fa21104d7cba8a7dd3a8aea5f305b9bfe56c8",
+"5 TO 8 RIGHT": "fe33fc11906ea4bb74c5dbab2ec15507faafe001004a8da589b44f9dbde11a0f6969804fd7f846904a0dbaeeedd0cfee9ca9050c9fe0e58",
+"5 TO 8 AHEAD": "feabfc14906eaabb75b5dba8aec10907faafe013006b0afd85f71e87a779b52de600804aa3fb0b30479fbaaafdd014aeaa5305c7bfe2ac8",
+"6 TO 1 LEFT": "fe7bfc12906eb2bb74d5dbaf2ec15907faafe00e004acda2859c8688393b913f6371806817f92cb04eeebae6edd273ee9b2105701fe7258",
+"6 TO 1 RIGHT": "fe8bfc16906eaebb7535dbadaec13507faafe01a006b42f9a7effbc563baf3162ea0804e63fb4b30499fba827dd114aea27b05c53fe2ac8",
+"6 TO 1 AHEAD": "fe53fc17506eb4bb7435dba7aec13d07faafe00400766832259464e79b88f693bdb800452ff953d05311ba5a1dd49aaebab905c90fe24f0",
+"6 TO 2 LEFT": "fe0bfc10d06e86bb75e5dba0aec17d07faafe01300620b4149ad45edb6bac2bb3e6d804b0bf9745049d6ba272dd3022ea8af05535fe2398",
+"6 TO 2 RIGHT": "fe2bfc12506eaebb74a5dbaf2ec17907faafe00d004ad5a0c174adf5b8910a3726e98047d7f84690440dba96edd2cfee84a1054cdfe2e58",
+"6 TO 2 AHEAD": "feb3fc12506ea4bb75d5dba6aec16d07faafe01b0057c768cd37eea686408185a9808050ebfb4210599fba766dd686ee925b05cedfe1880",
+"6 TO 3 LEFT": "fec3fc13106eaabb75d5dba72ec15107faafe0100057ef6b6f87d3d1c6f05c88a0b8804bebfa6830557cba0eedd43aee9dfb05b05fe2480",
+"6 TO 3 RIGHT": "fe73fc16d06ea6bb7445dba62ec12107faafe00c00765833c3cc72ed5a92b096f1180071eff913d05511ba529dd69aaeaa99058b4fe44f0",
+"6 TO 3 AHEAD": "fe4bfc15106ebebb7475dba7aec11107faafe00a0076783669544ec19a985690ec3800592ff933d05c11ba321dd49aaeaab905094fe44f0",
+"6 TO 4 LEFT": "fe8bfc13506ea2bb7535dba2aec17907faafe0150057c76943c7f985c6609c84b3388067ebfa4830557cba76edd73aee8de305709fe2480",
+"6 TO 4 RIGHT": "fedbfc11906ea8bb7595dba22ec17907faafe0150057ef6fc76fe9fe4673b7896ca0806c2bfb4210569fba36edd686ee8263058c9fe5880",
+"6 TO 4 AHEAD": "fe43fc11906ea2bb74e5dbabaec16d07faafe003004afda7cb2caaad78a23c3be3c9807b17f846904b0dbad66dd2cfee9499050e9fe6e58",
+"6 TO 5 LEFT": "fe73fc14106eb8bb7495dba3aec10507faafe00400767837e7a459e2dab84b91f680006e2ff839f050f2ba329dd526aeb50105b70fe78f0",
+"6 TO 5 RIGHT": "fe63fc12106ea6bb7445dbaaaec15107faafe008004afda2ed3487a1b801ca3b3569806bd7f86690440dbaeeedd1cfee94b9058c1fe2e58",
+"6 TO 5 AHEAD": "fe5bfc11d06ebebb7475dbab2ec16107faafe00e004adda747acbb8d780b2c3d2849804317f846904d0dba8e6dd3cfee9499050e1fe2e58",
+"6 TO 7 LEFT": "fe6bfc16506eb2bb74d5dba3aec12907faafe00a00766833ab6473c4dba8eb92a70000722ff859f05ff2ba5a9dd526aea50105774fe18f0",
+"6 TO 7 RIGHT": "fe3bfc14906eb8bb7475dba32ec12907faafe00a007640352fcc63bf5bbbc09f78980079eff953d05c11ba1a9dd49aaeaa81058b4fe64f0",
+"6 TO 7 AHEAD": "fee3fc15506ea2bb7575dba92ec12107faafe014006b6afeadb7fc9da389c51aeb808072a3fb4b30469fbac2fdd114aeb24305877fe6ac8",
+"6 TO 8 LEFT": "fe53fc13506e86bb75b5dba5aec16d07faafe01c00620b40cdad67d9b65942b0eeed80530bf954504ed6ba772dd1022ea0a705531fe4398",
+"6 TO 8 RIGHT": "fe73fc11d06eaebb74f5dbaa2ec16907faafe002004ad5a145748fc1b8728a3cf669805fd7f86690430dbac6edd0cfee8ca9054c9fe4e58",
+"6 TO 8 AHEAD": "fe4bfc12106eb6bb74c5dbabaec15907faafe004004af5a4efecb3ed78786c3aeb49807717f846904a0dbaa66dd2cfee8c8905ce9fe4e58",
+"7 TO 1 LEFT": "feabfc17106ea2bb7525dbad2ec11107faafe010006b0afbc5c742f4e49b080f7c398049a3fae110487cbab27dd0a8aebdfb05b93fe16c8",
+"7 TO 1 RIGHT": "fe2bfc13506e9cbb7525dba0aec17907faafe01a00627347ebc5c7da302289a7f6f48068cbf8be704135ba272dd3be2ea72f05ef9fe3f98",
+"7 TO 1 AHEAD": "fe23fc14106eb2bb7485dba7aec11907faafe00e00760836c314cdad9cba268730b900492ff9f3d05111ba2a1dd49aaeaab905490fe64f0",
+"7 TO 2 LEFT": "feabfc15106eb4bb75f5dbadaec13107faafe013006b3aff058779f2e522b80ae639806da3fa8110417cba827dd1a8aeadfb0579ffe36c8",
+"7 TO 2 RIGHT": "fefbfc12d06ebabb7555dba72ec17907faafe01700578769812f7bc04178b79739a180742bfbc210529fba66edd486ee827b05ccdfe5880",
+"7 TO 2 AHEAD": "fec3fc14106ea6bb7565dbacaec10107faafe015006b32fc2bb755a5a53b75012481804ea3fbab304b9fbaa2fdd214aea25b0507ffe4ac8",
+"7 TO 3 LEFT": "fe63fc17906e98bb7595dbaa2ec10907faafe015005eded066f8afce9439736978ec807817f99d705883baabbdd7c52e98af05cfafe31d0",
+"7 TO 3 RIGHT": "fee3fc17906ea2bb75c5dbadaec13d07faafe01e006b32f90daf78a965988301f221805e63fb8b30449fba9a7dd114aea27b05857fe0ac8",
+"7 TO 3 AHEAD": "fe0bfc16906e8abb7505dbab2ec13907faafe013005ed6d348c88399d420be62ba54805b17f8b7505260ba8b3dd4792e970f05b1afe4dd0",
+"7 TO 4 LEFT": "fe5bfc13d06eb6bb74c5dbaaaec17907faafe00f004a95a0039c2fb03f892124ac70805417f9ccb043eeba86edd173ee8b3905f09fe5258",
+"7 TO 4 RIGHT": "feabfc12d06eaebb7525dba22ec15d07faafe01f00578f6b21ef40b44141679de1a180602bfbe210549fba46edd686ee9263050c9fe1880",
+"7 TO 4 AHEAD": "fe33fc12d06ea4bb7455dbabaec14907faafe009004a9da32dac03e77f90ec2f6ec8807717f8e690490dbaa66dd2cfee8499058e9fe2e58",
+"7 TO 5 LEFT": "fe33fc13d06e88bb75b5dba52ec17107faafe01c00624347836dc6f3b118d2a3a0ec806b0bf9f4504bd6ba2f2dd0022ea8b705139fe6398",
+"7 TO 5 RIGHT": "feb3fc17906eb6bb75b5dba8aec11907faafe016006b3afbad6f43dd65a1530b2a21804a63fbab30429fbaba7dd314aeb26305453fe4ac8",
+"7 TO 5 AHEAD": "fe8bfc14506eaebb7585dba92ec12907faafe010006b1afe07f77ff1a5abb50d37018062a3fb8b304b9fbadafdd114aeb24305c73fe4ac8",
+"7 TO 6 LEFT": "fe33fc15906e9abb7535dbafaec10d07faafe01e005ee6d60678afbc95b913663aec804817f9dd705783babbbdd4c52e98b705cf2fe51d0",
+"7 TO 6 RIGHT": "fe53fc17906ea2bb7455dba3aec10107faafe00d0076003145ccdbd55c20008d3e19004deff9f3d05811ba329dd59aaeba81050bcfe64f0",
+"7 TO 6 AHEAD": "fe6bfc14506ebabb7465dba22ec13107faafe00b00762034ef54e7f99c2ae68b233900652ff9d3d05111ba521dd79aaebaa10589cfe64f0",
+"7 TO 8 LEFT": "fef3fc16906eb4bb75a5dba8aec12107faafe01c006b3afe81875bc6e5c1380136b98075a3faa110467cbad27dd3a8aea5f30579bfe56c8",
+"7 TO 8 RIGHT": "fe03fc12906ea8bb7445dbaa2ec14d07faafe008004ab5a5a3f4268bbf405a287b688053d7f8c690410dbab6edd0cfee9ca905cc9fe0e58",
+"7 TO 8 AHEAD": "fe9bfc17906ea6bb7535dba9aec11107faafe01a006b32fdafb77791a5d8f50af4018056a3fb8b304c9fbaf2fdd014aeaa530507bfe2ac8",
+"8 TO 1 LEFT": "fe73fc11d06ea6bb74c5dbaaaec14507faafe003004ab5a08c1cd7923fdb410928f1005417f8ccb04aeeba8eedd173ee9b2105301fe5258",
+"8 TO 1 RIGHT": "fe63fc17d06eb8bb7415dba3aec11107faafe00f00763035868c09d15d62c0a3eb188051eff893d05e11ba529dd59aaeba99050b0fe04f0",
+"8 TO 1 AHEAD": "fe6bfc10906e96bb75b5dba4aec17107faafe01b00624b44ae5d03a6f1fa6f832d5500700bf9de704e35ba5fadd2be2eb70f05ad9fe5f98",
+"8 TO 2 LEFT": "fe03fc17d06e96bb75a5dbaf2ec13d07faafe01f005ee6d6057846be9542634d75ed007017f8dd705883baebbdd5c52e88af050f2fe11d0",
+"8 TO 2 RIGHT": "fe83fc17d06eacbb75f5dba8aec10907faafe014006b0aff6e2f91d964e39325ff20005663facb30449fbada7dd314aeb27b0545ffe2ac8",
+"8 TO 2 AHEAD": "febbfc14106eb4bb75c5dba92ec13907faafe012006b2afac4b7adf5a4e97523e200007ea3faeb304d9fbabafdd114aeb25b05c7ffe2ac8",
+"8 TO 3 LEFT": "fe1bfc17906e8abb7535dbafaec13107faafe012005ec6d689f8579e95eb734bbe6d004817f8dd705e83bab3bdd4c52e88af050fafe51d0",
+"8 TO 3 RIGHT": "fe9bfc12906eb4bb7565dba22ec14d07faafe01d0057bf6fe2af92b04003a7b334a0007c2bfa8210529fba26edd686ee927b050c5fe7880",
+"8 TO 3 AHEAD": "fea3fc11506eacbb7555dba3aec17d07faafe01b00579f6a4837ae9c800941b529800054ebfaa2105b9fba466dd486ee925b058e5fe7880",
+"8 TO 4 LEFT": "fe53fc17d06e82bb75d5dbaa2ec11907faafe017005eeed4a5b87dca957bb347aded006417f8fd705e83bacbbdd7c52e98b705cf6fe51d0",
+"8 TO 4 RIGHT": "fe33fc15d06ebabb74b5dba62ec11507faafe00400760833e60c09a35ce2a0aca9188061eff8d3d05111ba429dd69aaeba81050b8fe64f0",
+"8 TO 4 AHEAD": "fe0bfc16106ea2bb7485dba7aec12507faafe002007628364c94358f9ce846aab43880492ff8f3d05811ba221dd49aaebaa105898fe64f0",
+"8 TO 5 LEFT": "fe4bfc17906e9ebb7545dbaaaec11507faafe01a005eced429386cea95d2a341666d005c17f8fd705883ba93bdd6c52e98b705cfefe11d0",
+"8 TO 5 RIGHT": "fe1bfc15506e94bb75e5dbaa2ec11507faafe01a005ee6d2ad907c9115c1884cb9f50057d7f9f7505b60bad3bdd7792e97370533efe6dd0",
+"8 TO 5 AHEAD": "fef3fc14506ebcbb7525dbacaec11107faafe017006b02f8e8f787a1a479b52ff1800052a3facb304d9fbac2fdd214aea24305073fe2ac8",
+"8 TO 6 LEFT": "fe4bfc15906e88bb7595dbaa2ec13507faafe019005efed0e97857ec946b1344fc6d007817f89d705183baa3bdd7c52e88b7050f2fe31d0",
+"8 TO 6 RIGHT": "fe6bfc13506ea4bb7485dbafaec16d07faafe006004ab5a424f4edbdbf58aa08e4e90073d7f9e690490dbab6edd3cfee84b9050cdfe2e58",
+"8 TO 6 AHEAD": "fef3fc13506eaebb75f5dba62ec17907faafe0100057a76c28b7aeee818921ba6b800064ebfae210549fba566dd786ee9243058edfe1880",
+"8 TO 7 LEFT": "fe83fc17106ea4bb75f5dbadaec10d07faafe01f006b1aff8a0781d0e570d82762b8006da3fb8110487cba8a7dd1a8aebde305b97fe36c8",
+"8 TO 7 RIGHT": "fed3fc10d06eaabb7555dba72ec14507faafe01b0057a7690eaf83e2412ad7babd2000742bfac2105b9fba6eedd486ee9263050c5fe5880",
+"8 TO 7 AHEAD": "feebfc16106eb6bb7565dbacaec13d07faafe019006b12fca437ad87a569152ca000004ea3faab30429fbaaafdd214aeb24305c77fe4ac8",
+"1 LAST": "fef3fc13d06e88bb74e5dbaa2ec17107faafe002007f518dcc739cb0d0da7ce27b950044b3fb13105e3fbadca5d7f92eaac1053edfe6920",
+"2 LAST": "fe13fc14506e94bb75c5dba9aec13107faafe014005ec6d18b2f27b844a96f72fef880673ff9a150544ebaaeedd4772e9f770570efe4db0",
+"3 LAST": "febbfc12106e8cbb74c5dbaaaec16107faafe00e007f418d47f3d4ecd37b2cdcb8148054b3fa9310573fbaa4a5d6f92ea2c105fedfe2920",
+"4 LAST": "fe7bfc12d06eb8bb74b5dbaaaec17107faafe00b004ab5a0870beef8eab14d20b364004b3ff830904423badbbdd2c1ee94f9054f1fe4e38",
+"5 LAST": "feb3fc17906eacbb75d5dbaeaec11907faafe013006b6afba4d02a8837228421e3ac804283fadd3046b1ba872dd11aaeba2305463fe0aa8",
+"6 LAST": "fe93fc13106e9ebb74d5dba9aec16907faafe003007f518940f364ecd13b2cf1f294005cbbfb73105c3fbacca5d5f92eb2c1053edfe2920",
+"7 LAST": "fe23fc12506eb6bb7415dbadaec16d07faafe00e004af5a6284b2ea8ef118d2263e4807337f930904923bafbbdd3c1ee8cf905cf1fe2e38",
+"8 LAST": "fefbfc14906eb2bb75f5dbaa2ec13907faafe01d006b4afd6190bbce3451c424372c006e83fb1d304bb1bac72dd21aaeaa2305463fe6aa8"
+};
+const NAMES = { LEFT: "to the LEFT", RIGHT: "to the RIGHT", AHEAD: "STRAIGHT ON, behind this card" };
+const many = document.getElementById("many"), road = document.getElementById("road"), sheets = document.getElementById("sheets");
+let ways = ["LEFT", "LEFT", "LEFT", "LEFT"];          // for every card where the next one is; "LAST" = the road ends there
+
+function words(i) { return ways[i] === "LAST" ? `${i + 1} LAST` : `${i + 1} TO ${(i + 1) % ways.length + 1} ${ways[i]}`; }
+
+function sheet(i) {                                    // one A4 page: the lower half is the front, the upper half the back (upside down, it is folded over)
+  const way = ways[i], next = (i + 1) % ways.length + 1, x = S.wide / 2, y = 2 * S.high - S.middle, a = S.code / S.cells, h = S.frame / 2, k = h - S.thick;
+  const bits = [...CODES[words(i)]].map(c => parseInt(c, 16).toString(2).padStart(4, "0")).join("");
+  let code = "";
+  for (let r = 0; r < S.cells; r++) for (let c = 0; c < S.cells; c++) if (bits[r * S.cells + c] === "1") code += `M${(x - S.code / 2 + c * a).toFixed(4)} ${(y - S.code / 2 + r * a).toFixed(4)}h${(a + 0.004).toFixed(4)}v${(a + 0.004).toFixed(4)}h-${(a + 0.004).toFixed(4)}z`;
+  const beside = (S.wide - S.frame) / 4, right = S.wide - beside, big = 'font-family="Arial" font-weight="bold" text-anchor="middle"';
+  const sign = way === "LAST" ? `<text x="${right}" y="${y + 0.5}" font-size="1.35" ${big}>LAST</text>`
+    : `<polygon points="${ARROWS[way].map(p => `${(right + 1.3 * p[0]).toFixed(3)},${(y - 1 + 1.3 * p[1]).toFixed(3)}`).join(" ")}"/><text x="${right}" y="${y + 2.6}" font-size="2.2" ${big}>${next}</text>`;
+  const back = `<g transform="rotate(180 ${x} ${S.high / 2})"><path d="M5.5 7.4h10M5.5 7.1v.6M15.5 7.1v.6" stroke="#555" stroke-width=".04" fill="none"/><g font-family="Arial" font-size=".42" text-anchor="middle" fill="#555"><text x="${x}" y="8.3">This line is 10 cm long. If not: print again with size 100 %.</text><text x="${x}" y="9">QR Bridges, card ${i + 1}. This is the back.</text></g></g>`;
+  return `<div class="sheet"><svg viewBox="0 0 ${S.wide} ${2 * S.high}" data-text="${words(i)}">${back}
+    <path d="M0 ${S.high}h.7M${S.wide - 0.7} ${S.high}h.7" stroke="#555" stroke-width=".03"/>
+    <path fill-rule="evenodd" d="M${x - h} ${y - h}h${2 * h}v${2 * h}h-${2 * h}zM${x - k} ${y - k}h${2 * k}v${2 * k}h-${2 * k}z"/>
+    <path d="${code}"/><text x="${beside}" y="${y + 1.1}" font-size="3.2" ${big}>${i + 1}</text>${sign}</svg></div>`;
+}
+
+function show() {
+  many.value = ways.length;
+  road.innerHTML = ways.map((w, i) => `<tr><td><b>Card ${i + 1}</b></td><td><select data-card="${i}">` +
+    Object.keys(NAMES).map(q => `<option value="${q}" ${q === w ? "selected" : ""}>card ${(i + 1) % ways.length + 1} is ${NAMES[q]}</option>`).join("") +
+    (i === ways.length - 1 ? `<option value="LAST" ${w === "LAST" ? "selected" : ""}>LAST card, the car stops here</option>` : "") + "</select></td></tr>").join("");
+  sheets.innerHTML = ways.map((_, i) => sheet(i)).join("");
+}
+
+for (let n = 2; n <= 8; n++) many.add(new Option(n, n));
+many.onchange = () => { const n = +many.value; ways = Array.from({ length: n }, (_, i) => ways[i] && ways[i] !== "LAST" ? ways[i] : "LEFT"); show(); };
+road.onchange = e => { ways[+e.target.dataset.card] = e.target.value; show(); };
+document.querySelectorAll("[data-set]").forEach(b => b.onclick = () => { ways = b.dataset.set === "ROUTE" ? ["LEFT", "RIGHT", "AHEAD", "RIGHT", "LAST"] : Array(4).fill(b.dataset.set); show(); });
+document.getElementById("print").onclick = () => window.print();
+const asked = new URLSearchParams(location.search).get("road");      // for tests: ?road=LEFT,RIGHT,LAST
+if (asked) ways = asked.split(",");
+show();
+</script>
+</body>
+</html>

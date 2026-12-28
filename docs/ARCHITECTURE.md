@@ -302,6 +302,10 @@ flowchart TD
 | `tests/` | הבדיקות. `runs.py` ו-`simulations.py` מריצים נסיעות בסימולציה, `moments.py` ממציא רגעים בלי תמונות, `helpers.py` הוא רכב מזויף | `race_car/`, `sim/` |
 | `tools/` | דוח בדיקות, באגים שתולים, והעתקה של גרסה חדשה | `tests/`, `race_car/` |
 | `manual_car/` | נהיגה ביד: תוכנה נפרדת עם חלון משלה, ובה גם הבדיקות שלה. הנהג האוטומטי לא רץ שם | `race_car.py`, `lane.py`, `moved.py`, `turned.py`, OpenCV, numpy |
+| `signs/` | תוספת: תמרורים. `sign_driver.py` יורש מ-`RaceDriver`, קורא את התמרורים (`signs.py`), מחליט מה עושים (`rules.py`), צובע אותם מחוץ לתמונה, ומוריד את המהירות שהנהג מתכנן. `race_with_signs.py` מפעיל את `race_car.py` עם הנהג הזה | `race_car/`, OpenCV, numpy |
+| `qr_bridges/` | תוספת: תוכנה נפרדת בלי כביש. `finder.py` מוצא וקורא כרטיסים, `pilot.py` מחליט לאן נוסעים, `bridges.py` הוא החלון והקשר לרכב, `demo.py` הוא חדר מצויר במקום הרכב | `race_car.py`, `lane.py`, `turned.py`, OpenCV, numpy. החדר המצויר: גם `sim/car_model.py` |
+| `dark/` | תוספת: `light_test.py` מחפש איזו פקודה מדליקה את האורות, קובץ אחד שלא צריך שום דבר אחר. `night.py` הוא העיניים ללילה, ו-`add_night.py` מוסיף אותן לעותק של תוכנת המרוץ | OpenCV, numpy |
+| `hand_steering/` | תוספת: `hand_eyes.py` מוצא את הידיים בתמונה של המחשב, `hand_stick.py` עושה מהן הגה והילוך, ו-`hand_car.py` נותן אותן ל-`manual_car.py` במקום המקשים | `manual_car/`, `race_car/`, OpenCV, numpy |
 
 **הדף לטלפון, `phone/phone.py`,** כתוב ככה ש-`race_car.py` יטען אותו רק כשלוחצים P, והוא ירוץ בחוטים משלו בתוך תהליך החלון. **ב-`race_car.py` שכאן המקש P עוד לא קיים,** ולכן אין לו חץ בתרשימים למעלה. התרשים שלו והכללים: [`PHONE.md`](PHONE.md), חלק 3.
 

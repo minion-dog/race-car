@@ -1,4 +1,4 @@
-# Runs all tests on GitHub at every push. Windows, because the program and the tests use Windows calls. No car is needed. The tests that open a window stay switched off.
+# Runs all tests on GitHub at every push. Windows, because the program and the tests use Windows calls. No car is needed. The tests that open a window on the screen stay switched off.
 name: tests
 on: [push, pull_request]
 jobs:
@@ -16,3 +16,17 @@ jobs:
         if: always()
       - run: python -m unittest discover -s manual_car -v     # driving by hand
         if: always()
+  extras:                           # signs, QR bridges, dark, hands: programs of their own. A job for each of them, so the tests of the race program do not wait for them
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false              # a red one does not stop the others
+      matrix:
+        tests: [signs/tests, qr_bridges/tests, dark/tests, hand_steering]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s ${{ matrix.tests }} -v

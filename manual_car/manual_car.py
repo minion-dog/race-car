@@ -125,7 +125,7 @@ class Hands(threading.Thread):
         self.steer = int(round(64 + 1.28 * float(np.interp(bend - self.middle, ln.BEND[::-1], ln.WHEEL[::-1])))) if abs(self.wheel) < 0.98 else 0x00 if self.wheel > 0 else 0xFF
         self.steer = max(0, min(255, self.steer))
         if go > 0:
-            self.gas = 0xFF if self.gear == len(GEARS) else int(max(0x8A, min(0xFF, round(self.car.gas(GEARS[self.gear - 1], bend) + self.kick))))
+            self.gas = 0xFF if GEARS[self.gear - 1] > 900 else int(max(0x8A, min(0xFF, round(self.car.gas(GEARS[self.gear - 1], bend) + self.kick))))
         else:
             self.gas = BACK[self.gear - 1] if go < 0 else 0x80
 
@@ -139,7 +139,7 @@ class Hands(threading.Thread):
             return
         held, want = t - (self.since or t), GEARS[self.gear - 1]
         self.kick = min(self.kick + 1.5, KICK) if self.v < 4.0 and held > KICK_S else max(self.kick - 4.0, 0.0)
-        if held > STEADY_S and abs(self.wheel) < 0.2 and self.v > 8.0 and self.gear < len(GEARS):
+        if held > STEADY_S and abs(self.wheel) < 0.2 and self.v > 8.0 and want < 900:
             self.car.power = max(POWER_MOST[0], min(POWER_MOST[1], self.car.power * (1 + POWER * max(-0.3, min(0.3, self.v / want - 1)))))
         if self.wheel == 0.0 and t - max(self.free, self.since or t) > 0.5 and way > 0.3:
             self.middle = max(-MIDDLE_MOST, min(MIDDLE_MOST, self.middle + MIDDLE * max(-0.03, min(0.03, turn / way))))
@@ -163,7 +163,7 @@ def main():
     doctor, hands = rc.Doctor(cam), Hands(Keys(sys.argv[4] if len(sys.argv) > 4 else None))
     keep = rc.when_black_window_closes(lambda: (setattr(hands, "on", False), hands.join(1.0), hands.stop()))  # noqa: F841
     moved, turned, black = Moved(), Turned(), np.zeros((360, 640, 3), np.uint8)
-    last, t_pic, rec, stops, note, result, name = 0, 0.0, None, 0, "", "", lambda g: "%.0f cm/s" % GEARS[g - 1] if g < len(GEARS) else "FULL THROTTLE"
+    last, t_pic, rec, stops, note, result, name = 0, 0.0, None, 0, "", "", lambda g: "%.0f cm/s" % GEARS[g - 1] if GEARS[g - 1] < 900 else "FULL THROTTLE"
     x = y = th = whole = t_go = laps60 = 0.0               # place and direction since the drive began (cm, rad), turned so far
     path, lap_t = [], []
     cv2.imshow(TITLE, rc.draw(black, doctor.text[0], rc.RED, ((doctor.text[1], rc.WHITE),)))
