@@ -204,6 +204,8 @@ BUGS = [
     Bug("Without the quick look: the long calculation at every place", "race_driver.py", [("or self.far_inside(road, s * scale / STEP, x, y, th):", "or False:")], "TC-INS-5"),
     Bug("In a bend that fits it stops only when its middle is over the line, as until Race Car 16", "race_driver.py", [("SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35", "SAVE, SAVE_LAST, SAVE_AGAIN = 99.0, 6.0, 0.35")], "TC-INS-6"),
     Bug("It rolls backwards over the line behind it", "race_driver.py", [("(here < 0.0 or here > now + 0.05)", "here < 0.0")], "TC-INS-7"),
+    Bug("In the first lap it stops before the line only while it is sure of its road, as until Race Car 16", "race_driver.py", [("self.cm - self.cm_firm < SURE_CM", "self.lane.quality > FIRM")], "TC-INS-8"),
+    Bug("Pulled back it goes forward again when only the little road that it still knows fits", "race_driver.py", [("it, known = b[\"seen\"] if", "it, known = (it, known) if"), ("known = max(known, LOOKS_CM)", "pass")], "TC-INS-8"),
 ]
 
 # =====================================================================

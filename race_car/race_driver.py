@@ -123,7 +123,8 @@ FIRM, TRIES, GOOD_CM = 0.5, 3, 40.0         # it is sure of its road if so many 
 SLOW_CM, SLOW = 45.0, 0.72                  # so far after it was pulled back it drives with only this share of the slow speed: the slower, the more tightly it turns
 # a turn that does not fit in one go: the wheels are at the stop and still the car would cross the outer line. Before it is there it backs up a few cm with the wheels turned the other way: that turns it into the bend
 WIDER = 0.98                                # full left the real car turned with 17.6 cm radius (12 films of 26 Dec), what it believes is 17.2
-LOCKED_N, CROSSES, LAST_CM = 4, 0.5, 2.0    # wheels at the stop in so many pictures; its middle would be so far beyond the line (cm); so many cm before the line it has to stand
+LOCKED_N, CROSSES, LAST_CM = 4, -0.3, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
+SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave the picture: what it believed of the road where it was last sure of it is good for so many cm more; and the turn has to fit for so many cm, also where the road is a guess
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
@@ -338,7 +339,7 @@ class RaceDriver:
         self.look, self.t_look, self.strikes, self.trial = None, 0.0, 0, None        # the search for the place on the whole known road; the pictures since a found place is believed, until it is certain
         self.back, self.t_back, self.t_move, self.backs, self.n_off = None, -9.0, None, 0, 0     # backing up now; when it ended; when the car moved last; how often; off the road in so many pictures
         self.cm, self.slow_to, self.rolls = 0.0, -1.0, 0.0                            # cm driven, backwards counts minus; slower until this cm; in this share of the last pictures the floor moved
-        self.n_lock = 0                                                              # wheels at the stop in so many pictures
+        self.n_lock, self.cm_firm = 0, -99.0                                         # wheels at the stop in so many pictures; the cm where it was last sure of its road
         self.none, self.rowed, self.picture = 0, {}, None                                                # pictures without a row of dashes; how often another tilt of the camera showed one
         self.good, self.tries = 0.0, 0                                               # cm on which it was sure of its road; pulled back so often without enough of them
         self.hope = LENS[4], LENS[5]                                                  # what it believed about the camera at the start
@@ -681,11 +682,12 @@ class RaceDriver:
             b = self.back = self.go_on(t)
         x, y, th, v = self.ahead(note, t)
         self.n_lock = self.n_lock + 1 if b is None and road is not None and note[4] == "LEARN" and self.steer in (0x00, 0xFF) else 0
-        if self.n_lock >= LOCKED_N and self.kept is not None and self.tries < TRIES and self.lane.quality > FIRM and self.rolls > FLOOR and t - self.t_back > AGAIN_S:
-            turn = 1 if self.steer == 0x00 else -1
-            far, at = self.swing(road, x, y, th, turn, self.road[2] - (self.lane.at - road["at"]))
+        self.cm_firm = self.cm if self.lane.quality > FIRM else self.cm_firm
+        if self.n_lock >= LOCKED_N and self.tries < TRIES and self.cm - self.cm_firm < SURE_CM and self.rolls > FLOOR and t - self.t_back > SAVE_AGAIN:
+            turn, known = 1 if self.steer == 0x00 else -1, self.road[2] - (self.lane.at - road["at"])
+            far, at = self.swing(road, x, y, th, turn, known)
             if far > CROSSES and at is not None and at < abs(v) * BRAKE_S + LAST_CM:
-                self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True, tight=True)
+                self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True, tight=True, seen=(road, known))
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0
                 return
         if b is None and note[4] in ("RACE", "READY") and self.k_now is not None and self.lane.quality > 0.8 and t - self.t_back > SAVE_AGAIN:
@@ -730,8 +732,12 @@ class RaceDriver:
                 return
             fine = b["stuck"] or way.min() < -0.5 and way.max() < here + 1.0
             if "tight" in b and (road["ring"] or self.road is not None):
-                stand = road, x + roll * math.cos(th), y + roll * math.sin(th), th, b["turn"]
-                far = self.swing(*stand, 40.0 if road["ring"] else self.road[2] - (self.lane.at - road["at"]))[0]
+                it, known = (road, 40.0) if road["ring"] else (road, self.road[2] - (self.lane.at - road["at"]))
+                if not road["ring"]:                                                 # backwards the dashes ahead are often gone from the picture: then the road as it was when it decided to back up
+                    it, known = b["seen"] if "seen" in b and b["seen"][1] > known else (it, known)
+                    known = max(known, LOOKS_CM)
+                stand = it, x + roll * math.cos(th), y + roll * math.sin(th), th, b["turn"]
+                far = self.swing(*stand, known)[0]
                 fine = far < -FITS or bool(road["ring"]) and far < self.swing(*stand, STEP)[0] + 0.1      # it fits with room. Or forwards it only gets away from the line: further back would be worse
             beside = "mine" in b and self.out is not None and self.out[0] > 0        # the pictures still show a line between it and the road, whatever it believes
             if gone > BACK_CM[1] or not beside and (gone > (BACK_CM[1] / 2 if b["stuck"] else BACK_CM[0]) and fine or gone > 1.0 and (here < 0.0 or here > now + 0.05) and behind > max(here, -0.8)):       # and it must not leave the road backwards
