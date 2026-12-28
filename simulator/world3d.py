@@ -17,6 +17,7 @@ import cv2
 import numpy as np
 
 import car3d
+import close3d
 import light_programs as LP
 from car3d import H, W, number, points, thinned
 from car_model3d import Eye
@@ -61,6 +62,13 @@ def from_the_sun(sun, middle, half, deep):
     M[0, :3], M[1, :3], M[2, :3] = x / half, np.cross(x, z) / half, z / deep
     M[:3, 3] = -M[:3, :3] @ np.asarray(middle, float)
     return M
+
+
+def shine(light, x, y, r, color):
+    """The pool of light of a lamp on the floor (512 x 512 fields, 1200 cm); only as far as one can see it"""
+    a = (np.arange(512) + 0.5) * (1200 / 512) - 600
+    i, j = (slice(*np.searchsorted(a, (q - 3.2 * r, q + 3.2 * r))) for q in (y, x))
+    light[i, j] += (np.exp(-(a[i] - y) ** 2 / (r * r))[:, None] * np.exp(-(a[j] - x) ** 2 / (r * r)))[..., None].astype(np.float32) * np.asarray(color, np.float32)
 
 
 def pose(x, y, th, big=1.0, z=0.0, lean=0.0, nose=0.0):
@@ -162,6 +170,11 @@ class Mesh:
             gl.BufferData(INDEX, order.nbytes, address(order), STATIC)
         gl.BindVertexArray(0)
 
+    def forget(self):
+        gl = self.gl
+        gl.DeleteVertexArrays(1, (ctypes.c_uint * 1)(self.array))
+        gl.DeleteBuffers(2, (ctypes.c_uint * 2)(self.buffer, self.order or 0))
+
     def fill(self, v, how=STREAM):
         self.count = len(v)
         self.gl.BindBuffer(ARRAY, self.buffer)
@@ -247,6 +260,7 @@ class Card:
         self.made = {}
         self.car_at, self.car_big, self.car_sun = (1e4, 1e4, 1.0, 0.0), 1.0, np.eye(4)
         self.board, self.paper = (9e3, 9e3, 9e3 + 1, 9e3 + 1), (0.8, 0.8, 0.8)
+        self.crowd, self.crowds = None, {}                                                         # what stands around the board outside, as one mesh; the last ones that were on the card
         self.lies, self.things_sun, self.laid = [], None, []                                     # what lies around the board that is on the card now; laid = (scene, its textures, its places to draw) of the last boards
         self.samplers()
         self.places()
@@ -387,6 +401,9 @@ class Card:
         self.p["shadow"](view=self.room_sun, model=np.eye(4), unit=self.room.unit)
         for _, a, n_, _ in self.parts:
             self.room.draw(a, n_)
+        if self.crowd is not None:
+            self.p["shadow"].set("unit", self.crowd.unit)
+            self.crowd.draw()
         gl.Disable(SEE_DEPTH)
         if self.patch is not None:                                                               # this place was here before
             return
@@ -488,14 +505,12 @@ class Card:
         """Another world: what smooth things mirror is photographed again"""
         world = usable(world)
         self.world, things = world, self.things_sun
-        self.car_at, self.board, self.things_sun = (1e4, 1e4, 1.0, 0.0), (9e3, 9e3, 9e3 + 1, 9e3 + 1), None
+        self.car_at, self.board, self.things_sun, self.crowd = (1e4, 1e4, 1.0, 0.0), (9e3, 9e3, 9e3 + 1, 9e3 + 1), None, None
         self.gl.Disable(BLEND)
-        moved = self.go(world)
+        self.go(world)
         for _ in self.surroundings():
             pass
         self.things_sun = things
-        if moved:
-            self.put_things(self.lies)                                                           # another sun: their shadows fall to another side
 
     def go(self, world):
         """The room, or a place outside with its own houses, sun and sky. True = it is another one than before"""
@@ -509,9 +524,8 @@ class Card:
         else:
             p, one = place_of(world), lambda q: Mesh(self.gl, *q)
             base = np.repeat(np.repeat(np.asarray(p["light"], np.float32)[None, None], 512, 0), 512, 1)
-            y, x = np.mgrid[0:512, 0:512] * (1200 / 512) - 600 + 600 / 512
             for px, py, r, color in p["pools"]:                                                   # lamps
-                base = base + (np.exp(-((x - px) ** 2 + (y - py) ** 2) / (r * r))[..., None] * np.asarray(color)).astype(np.float32)
+                shine(base, px, py, r, color)
             s = np.asarray(world["sunAt"], float)
             q = self.made[key] = dict(room=one(p["near"]), outside=one(p["far"]), parts=[[-1, 0, len(p["near"][1]), 0]], sun=s / np.linalg.norm(s), sun_light=np.ones(3), low=np.array([-3700.0, -3700.0, 0]), high=np.array([3700.0, 3700.0, 3700.0]), mean=np.asarray(p["light"], float), base=base, wide=2000.0, outdoor=1.0, patch=None)
         self.place = key
@@ -532,6 +546,10 @@ class Card:
     def draw_room(self, view, eye, mirrors=1.0, flip=1.0):
         p = self.p["solid"](view=view, model=np.eye(4), unit=self.room.unit, flip=flip, kind=0, mirrors=mirrors, fade=1.0)
         self.light(p, eye)
+        if self.crowd is not None:                                                              # it is the nearest: what it hides need not be painted
+            p.set("unit", self.crowd.unit)
+            self.crowd.draw()
+            p.set("unit", self.room.unit)
         for picture, a, n, kind in self.parts:
             if kind == LID:
                 continue
@@ -555,29 +573,55 @@ class Card:
         self.flat.draw(rectangle(self.low[:2], self.high[:2], 0.0))
         self.show("roomMap", self.room_depth)
 
-    def draw_things(self, p):
+    def draw_things(self, p, shadow=False):
         for k, M in self.lies:
             p.set("model", M)
             self.things.draw(self.d["things_first"][k], self.d["things_count"][k])
+        if self.crowd is not None and shadow:
+            p(model=np.eye(4), unit=self.crowd.unit)
+            self.crowd.draw()
 
-    def put_things(self, lies):
+    def put_things(self, lies, crowd=None):
         """New things around a new board: their shadow in the sun, and the light of the room that they keep from the floor"""
         gl, self.lies = self.gl, lies if self.things is not None else []
-        self.things_sun = from_the_sun(self.sun, (0, 0, 4), 215, 260)
+        had, self.crowd = self.crowd is not None, None
+        if crowd is not None:
+            if id(crowd) not in self.crowds:
+                while len(self.crowds) > 15:                                                     # as many as there are worlds stay on the card (about 6 MB each)
+                    self.crowds.pop(next(iter(self.crowds)))[1].forget()
+                self.crowds[id(crowd)] = crowd, Mesh(gl, crowd["v"], crowd["i"], crowd["unit"]), []
+            self.crowd = self.crowds[id(crowd)][1]
+        if had or crowd is not None:                                                             # they stand in each other's shadow, too
+            for _ in self.rooms_shadow():
+                pass
+        self.things_sun = from_the_sun(self.sun, (0, 0, 4), 215, 260) if crowd is None else from_the_sun(self.sun, (0, 0, 20), 300, 420)
         gl.BindFramebuffer(FB, self.f_thing)
         gl.Viewport(0, 0, 2048, 2048)
         gl.Enable(SEE_DEPTH)
         gl.DepthMask(1)
         gl.Clear(0x100)
         p = self.p["shadow"](view=self.things_sun, unit=self.things.unit if self.things else 1.0)
-        self.draw_things(p)
+        self.draw_things(p, True)
         gl.Disable(SEE_DEPTH)
-        light = self.base.astype(np.float32)
+        light, done = self.base.astype(np.float32), self.crowds[id(crowd)][2] if crowd is not None else []
         y, x = np.mgrid[0:512, 0:512] * (1200 / 512) - 600 + 600 / 512
         for k, M in self.lies:
             r, high = float(self.d["things_size"][k][0]), float(self.d["things_size"][k][1])
             d = np.maximum(np.hypot(x - M[0, 3], y - M[1, 3]) - r, 0)
             light *= (1 - (0.42 if high > 3 else 0.28) * np.exp(-d / (0.35 * high + 0.6)))[..., None]
+        for px, py, turn, a, b, high in crowd["lie"] if crowd is not None and not done else ():
+            r = int((math.hypot(a, b) + 0.9 * high + 4) / (1200 / 512)) + 1                        # only the piece of the floor near it
+            i, j = int((py + 600) / 1200 * 512), int((px + 600) / 1200 * 512)
+            f = slice(max(i - r, 0), i + r + 1), slice(max(j - r, 0), j + r + 1)
+            c, s, u, v = math.cos(turn), math.sin(turn), x[f] - px, y[f] - py
+            d = np.hypot(np.maximum(np.abs(c * u + s * v) - a, 0), np.maximum(np.abs(c * v - s * u) - b, 0))
+            light[f] *= (1 - 0.40 * np.exp(-d / (0.16 * high + 0.8)))[..., None]
+        for px, py, r, color in crowd["lamps"] if crowd is not None and not done else ():
+            shine(light, px, py, r, color)
+        if done:                                                                                 # worked out at the first visit
+            light = done[0]
+        elif crowd is not None:
+            done.append(light)
         gl.ActiveTexture(WORK)
         gl.BindTexture(TEX, self.floor_light)
         gl.TexSubImage2D(TEX, 0, 0, 0, 512, 512, RGB, FLOAT, address(np.ascontiguousarray(light)))
@@ -719,11 +763,11 @@ class Scene(car3d.Scene):
         self.world = WORLDS[getattr(board, "world", 0) % len(WORLDS)]                              # which room it is (worlds.py)
         self.cloud, self.owed, self.puff_at, self.dice = np.zeros((0, 9)), 0.0, 0.0, np.random.default_rng(3)      # smoke, dust or snow behind the wheels
         self.aside = 0                                                                           # so many pixels further to the right is the car (for a page with something on the left)
-        self.around = self.things_around()
+        self.around, self.crowds = self.things_around(), {}
         self.middle, self.on_card, self.before, self.lean, self.dip, self.pace, self.seen_at = (self.lo + self.hi) / 2, None, None, 0.0, 0.0, None, 0.0
         try:
             load()
-            usable(self.world)                                                                 # building it takes a moment: here, not while a picture is waited for
+            self.around_in(usable(self.world))                                                 # building it takes a moment: here, not while a picture is waited for
         except Exception as e:
             broken(e)
 
@@ -751,6 +795,16 @@ class Scene(car3d.Scene):
                     out.append((k, pose(p[0], p[1], rng.uniform(-math.pi, math.pi))))
                     break
         return out
+
+    def around_in(self, world):
+        """What lies and stands around the board in this world: the small things of the lab, or the pieces of a place outside"""
+        if not world.get("place"):
+            return self.around, None
+        key = world["place"], world.get("night", False)
+        if key not in self.crowds:
+            half = (self.hi - self.lo) / 2
+            self.crowds[key] = close3d.crowd(half, *key, int(abs(half.sum() * 100)) % 100000)
+        return ([], self.crowds[key]) if self.crowds[key] is not None else (self.around, None)
 
     # ---- the board on the card
     def lay(self, card):
@@ -798,8 +852,7 @@ class Scene(car3d.Scene):
         gl.ActiveTexture(WORK)
         gl.BindTexture(TEX, ink)
         gl.GenerateMipmap(TEX)
-        card.put_things(self.around)
-        card.whose = self
+        card.whose = None
         return dict(card=card, lines=lines, ink=ink, corners=(*lo, *hi), paper=linear(self.color))
 
     # ---- pictures
@@ -856,11 +909,12 @@ class Scene(car3d.Scene):
         gl, m, low, own = card.gl, self.middle, view != "above", view == "camera"
         if self.on_card is None or self.on_card["card"] is not card:
             self.on_card = self.lay(card)
-        elif card.whose is not self:                                                             # another board was shown in between
-            card.put_things(self.around)
-            card.whose = self
-        if card.world is not self.world:
+        if card.world is not usable(self.world):
             card.enter(self.world)
+            card.whose = None
+        if card.whose is not self:                                                               # another board or another world was shown before
+            card.put_things(*self.around_in(card.world))
+            card.whose = self
         b = self.on_card
         big = 1.0
         if not low:
