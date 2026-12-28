@@ -41,7 +41,11 @@ v = Visitor("start", out=OUT)
 time.sleep(0.8)
 v.press("1", 0.8)
 v.click(890, 220, 1.5)
-choice = v.photo("choice")
+for _ in range(20):                                             # a busy laptop may still show the page "the road is being built": wait for the yellow button
+    choice = v.photo("choice")
+    if np.abs(choice[470:480, 100:400].reshape(-1, 3).mean(0) - (40, 215, 255)).max() < 25:
+        break
+    time.sleep(0.5)
 t = race_as_visitor(v)
 check("a race of a visitor ends with the result (%.0f s)" % (t or -1), t)
 v.click(640, 592, 1.2)
