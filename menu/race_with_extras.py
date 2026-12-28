@@ -1,7 +1,8 @@
 """The race program with the extras that are switched on in the settings (settings.py). They come in RACE_EXTRAS, for example "cars,signs,names"; nothing in it = the usual race.
 
     cars     looks for another car on the road, stays behind it or passes it (part of the race program)
-    signs    obeys traffic signs and the traffic light (signs/)
+    small    drives past cones and other small things, and stops for a person (part of the race program from Race Car 26 on). Needs cars
+    signs    obeys traffic signs and the traffic light (signs/). It brings the eyes for cars and people with it: somebody may stand beside PEOPLE CROSS HERE
     night    makes a dark camera picture readable (dark/night.py). By day nothing changes
     names    outlines and names in the window (names/); needs the new look
     look     the racing-game look of the window (part of the race program) with the new overlay of the simulator (overlay/), and under its round map which way round the car goes (direction.py)
@@ -14,13 +15,14 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ALL = "cars", "signs", "night", "names", "look"
+ALL = "cars", "small", "signs", "night", "names", "look"
 ON = [q for q in ALL if q in os.environ.get("RACE_EXTRAS", "").split(",")]
-if "names" in ON and "look" not in ON:
-    ON.append("look")
-for key, extra in (("RACE_OTHERS", "cars"), ("RACE_LOOK", "look")):      # the race program reads these two when it is loaded
+for extra, needs in (("names", "look"), ("small", "cars")):
+    if extra in ON and needs not in ON:
+        ON.append(needs)
+for key, extras in (("RACE_OTHERS", {"cars", "signs"}), ("RACE_SMALL", {"small", "signs"}), ("RACE_LOOK", {"look"})):      # the race program reads these when it is loaded
     os.environ.pop(key, None)
-    if extra in ON:
+    if extras & set(ON):
         os.environ[key] = "1"
 sys.path[:0] = [str(HERE.parent / q) for q in ("race_car", "signs", "names", "dark", "overlay")]
 
@@ -65,7 +67,7 @@ if "night" in ON:
     parts.append(NightEyes)
 if parts:
     race_car.RaceDriver = type("ExtrasDriver", (*parts, ), {}) if len(parts) > 1 else parts[0]
-race_car.TITLE = race_car.TITLE.replace(" with names", "") + ("" if not ON else " with " + ", ".join(ON))
+race_car.TITLE = race_car.TITLE.replace(" with names", "") + ("" if not ON else " with " + ", ".join(ON).replace("small", "cones and people"))
 try:
     race_car.RACE_S = min(max(float(os.environ.get("RACE_SECONDS", race_car.RACE_S)), 10.0), 600.0)
 except ValueError:
