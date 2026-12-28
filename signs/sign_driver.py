@@ -115,7 +115,7 @@ class Card:
 
 class SignDriver(RaceDriver):
     def __init__(self, *args, **more):
-        self.crossing, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
+        self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
         self.pose = 0.0, 0.0, 0.0                          # our own drive, added up: x, y (cm), heading (rad)
         self.rules, self.signs, self.cards = Rules(), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
@@ -131,7 +131,7 @@ class SignDriver(RaceDriver):
         if not self.circles:
             img = self.obey(img, t)
         super().see(img, t, n)
-        if self.crossing is not None:
+        if self.people_card is not None:
             self.beside_sign(t)
 
     def obey(self, img, t):
@@ -152,7 +152,7 @@ class SignDriver(RaceDriver):
         for k, z in zip(mine, beside):
             if z:
                 k.on += LOOKS * ((z[1] < IN_THE_WAY) - k.on)
-        self.crossing = next((q for q in self.cards if q.name == "people" and AHEAD + 2 < q.x < CROSS and q.size is not None), None)
+        self.people_card = next((q for q in self.cards if q.name == "people" and AHEAD + 2 < q.x < CROSS and q.size is not None), None)
         self.cards = [q for q in self.cards if t - q.t < KEPT_S and q.x > AHEAD + 2]
         hide = [q.box() for q in self.cards if q.on < 0.5 or self.rules.stops]       # a sign in the middle of the road is an obstacle for the race driver, but not while we stand at it
         hide = [q for q in hide if np.isfinite(q).all() and q[2] > 0 and q[0] < 639]
@@ -163,7 +163,7 @@ class SignDriver(RaceDriver):
 
     def beside_sign(self, t):
         """Does somebody stand beside the sign PEOPLE CROSS HERE, on its side of the road? The eyes of the race program for people look once more into the same picture, this time beside the road. (Who stands on the road stops the car anyway)"""
-        eyes, card = self.others, self.crossing
+        eyes, card = self.others, self.people_card
         if self.people is None or eyes is None or not eyes.clear:
             return
         known = near_road(Further(self), 0.0, 0.0, HALF)
