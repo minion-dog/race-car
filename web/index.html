@@ -38,27 +38,6 @@
     <strong>WARNING</strong><span>OFF THE ROAD</span>
     <button id="back" type="button">BACK ON THE ROAD <kbd>R</kbd></button>
   </div>
-  <div id="steer" class="pad" aria-label="Steering: slide left and right"></div>
-  <div id="gas" class="pad" aria-label="Throttle: hold, slide up for faster, down for slower and back"></div>
-  <svg id="wheel" viewBox="-100 -100 200 200" aria-hidden="true">
-    <g id="turned">
-      <path d="M-62 62A88 88 0 1 1 62 62L40 74H-40Z" fill="none" stroke="#0b2f5e" stroke-width="25" stroke-linejoin="round"/>
-      <path d="M-62 62A88 88 0 1 1 62 62L40 74H-40Z" fill="none" stroke="#1f7de0" stroke-width="18" stroke-linejoin="round"/>
-      <path d="M-81 -34A88 88 0 0 1 -57 -67M81 -34A88 88 0 0 0 57 -67" fill="none" stroke="#0f4f9e" stroke-width="18"/>
-      <path d="M-13 -87A88 88 0 0 1 13 -87" fill="none" stroke="#ffcf33" stroke-width="18"/>
-      <path d="M-78 -8 -26 -16V14L-74 30ZM78 -8 26 -16V14L74 30ZM-14 24H14L22 68H-22Z" fill="#17283b" stroke="#0a1622" stroke-width="3" stroke-linejoin="round"/>
-      <circle r="31" fill="#122a45" stroke="#1f7de0" stroke-width="5"/>
-      <path d="M6 -19-13 4H-2L-6 19 13 -4H2Z" fill="#ffcf33"/>
-    </g>
-  </svg>
-  <div id="lever" aria-hidden="true"></div>
-  <svg id="gauge" viewBox="-100 -100 200 200" aria-hidden="true">
-    <circle r="72" fill="#0d1926" fill-opacity=".82" stroke="#9fe04a" stroke-width="2.5"/>
-    <g id="ticks"></g>
-    <text id="gear" y="-30" class="amber">GEAR 3 of 6</text>
-    <text id="speed" y="22">0.0</text>
-    <text y="46" class="unit">km/h</text>
-  </svg>
 </div>
 
 <main id="start">
@@ -88,6 +67,8 @@
 <script src="boards.js"></script>
 <script src="ghosts.js"></script>
 <script src="scene.js"></script>
+<script src="hands.js"></script>
+<script src="hud.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -12,6 +12,25 @@ import struct
 import threading
 
 COMMANDS, CAMERA = 23458, 554                          # the ports of the real car
+
+
+def own_addresses():
+    """The addresses of this PC that other PCs may use. 172.16.11.1 is the one of the real car: programs look there by themselves, if this PC has it ("Let Other PCs In.bat")"""
+    try:
+        more = socket.gethostbyname_ex(socket.gethostname())[2]
+    except OSError:
+        more = []
+    out = []
+    for q in ("172.16.11.1", "192.168.137.1", *more):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.bind((q, 0))
+            if q not in out and not q.startswith("127."):
+                out.append(q)
+        except OSError:
+            pass
+        s.close()
+    return out
 START = bytes.fromhex("ca47d5")                        # how every command begins
 MOST = 1400                                            # so many bytes of a picture fit into one packet
 CLOCK = 90000                                          # the time stamps of a video count so many steps a second

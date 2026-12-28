@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Drive the virtual car</title>
+<meta name="theme-color" content="#101c29">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<style>
+/* style.css, hands.js and hud.js are those of the web version (web/): the same look and the same thumbs */
+#scene { object-fit: contain; background: #0b141d; }
+#counts .plate.small { min-width: 0; font-size: 13px; }
+#start { background: rgba(var(--night), .93); }
+#go { position: static; background: none; grid-template-columns: 1fr; }
+#lead b { color: var(--amber); }
+#hint { top: 48%; }
+@media (orientation: portrait) { #scene { object-position: 50% 27%; } #start { background: rgba(var(--night), .95); } #hint { top: 50%; } }
+</style>
+</head>
+<body>
+<canvas id="scene" width="640" height="360" aria-label="What the camera of the car sees"></canvas>
+
+<div id="hud" hidden>
+  <div id="counts">
+    <div class="plate"><b id="laps">0.00</b> <span id="unit">LAPS</span></div>
+    <div class="plate"><b id="time">60.0</b> S LEFT</div>
+    <div class="plate small" id="place" hidden></div>
+    <div class="plate small">SIMULATION</div>
+  </div>
+  <canvas id="map" aria-label="Map of the board" hidden></canvas>
+  <div id="warn" role="alert" hidden>
+    <svg viewBox="0 0 64 58" aria-hidden="true"><path d="M32 3 61 54H3z" fill="#d3202b" stroke="#fff" stroke-width="4" stroke-linejoin="round"/><path d="M29 20h6l-1.4 18h-3.2z" fill="#fff"/><circle cx="32" cy="45" r="3.4" fill="#fff"/></svg>
+    <strong>WARNING</strong><span>OFF THE ROAD</span>
+  </div>
+</div>
+<div id="hint" class="plate" role="status" hidden></div>
+
+<main id="start">
+  <p class="plate small">SIMULATION</p>
+  <h1>Drive car <span id="number">1</span></h1>
+  <p id="lead">You see what the car sees.<br><b>Left thumb</b>: slide to steer.<br><b>Right thumb</b>: hold to drive. Slide up for a faster gear, down for a slower one, further down to go back.</p>
+  <div id="go"><button id="drive" type="button" class="first">DRIVE</button></div>
+</main>
+
+<script src="hands.js"></script>
+<script src="hud.js"></script>
+<script src="phone.js"></script>
+</body>
+</html>
