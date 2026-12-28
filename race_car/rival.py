@@ -50,6 +50,7 @@ BESIDE_CM = 9.0                                               # it was beside us
 BOTTOM = 357                                                  # a box that reaches this row of the picture goes on below it: the camera does not see the floor right before our nose
 JUMP = 15.0                                                   # nobody drives so far from one picture to the next: the car has found out that it is somewhere else
 BACKWARDS = -2.0                                              # slower than this (cm/s) our car rolls back
+STOOD_N, STOOD_V = 20, 4.0                                    # remembered is only what was seen so often and did not creep (on average slower than this, cm/s). What creeps is somewhere else a lap later, and what we got past after a few looks we get past again: on 28 Dec our real car braked again and again for places where nobody was any more
 STOOD, COMES, LOOK_S, LOOK_CM = 6, 60.0, 0.8, 14.0                           # seen so often, and it stood: its place is remembered for the next lap, behind a bend it would be seen too late. So many cm before it the car expects it again; so long it looks for it there: then it is gone
 FEW = 8                                                       # seen less often than this it may have been a wrong look (a hand, a shadow): it is given up as soon as the eyes do not find it any more, also while our car stands, and it does not make the car careful for the next half minute
 BESIDE = 0.4                                                  # a thing so far beyond the line (cm) is not on the road
@@ -534,7 +535,7 @@ class Rival:
         """step = s since the picture before"""
         far = q.s - self.at
         if far + 0.5 * LONG < -TAIL - GONE_CM - q.further or far < 0 and t - q.t_seen > BESIDE_S:
-            if q.n >= STOOD and not q.speed and self.ring is not None and (not q.known or q.way < 0.5 * LOOK_CM and q.laps < 2):      # seen in this lap, or else nobody could look there
+            if q.n >= (STOOD if q.laps else STOOD_N) and not q.speed and q.usual < STOOD_V and self.ring is not None and (not q.known or q.way < 0.5 * LOOK_CM and q.laps < 2):      # seen in this lap, or else nobody could look there
                 self.stood = [z for z in self.stood if abs((z[0] - q.s + self.ring / 2) % self.ring - self.ring / 2) > 2 * LONG][-3:] + [(q.s % self.ring, q.d, q.half, q.laps if q.known else 0)]
             return False
         if road["ring"] is None and q.n < FIRST_SIGHT[0] and t - q.t_seen > FIRST_SIGHT[2] and far - 0.5 * LONG - NOSE > FIRST_SIGHT[1]:

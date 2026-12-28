@@ -34,6 +34,7 @@ NOW = 1000.0                        # the clock of the made-up drives (s)
 SLOW_V, FAST_V = 20.0, 44.0         # so fast the other car drives (cm/s). Ours drives with 40 to 60 on this board
 MIDDLE_V = 25.0                     # and in between (cm/s)
 NO_CAR_CM, CALM_V = 12.0, 25.0        # what is no car seems to be so far in front of the nose (cm), and so fast our car drives on all the same (cm/s)
+CREEP_V = 6.0                       # so slowly the other car of the real races of 28 Dec crept along (cm/s)
 ROOM_CM = 2.0                       # so far inside the solid line the middle of our car stays beside a car that drives (cm)
 
 # =====================================================================
@@ -119,6 +120,18 @@ class RivalTest(unittest.TestCase):
                     self.assertGreater(drive.apart, 0.0, "it touched it")
                     self.assertLess(drive.over, 0.0, "cm over the line")
 
+    def test_tc_riv_9_what_is_remembered(self) -> None:
+        """TC-RIV-9: our car drives past a car that stands: it remembers the place for the next lap, because behind a bend it would see it too late. It drives past a car that creeps along with 6 cm/s: a lap later that one is somewhere else, so there is nothing to remember.
+
+        In five real races with a second car (28 Dec) our car braked 15 times for a remembered place, and 13 times nobody was there.
+        """
+        for v, places in ((0.0, 1), (CREEP_V, 0)):
+            for side in (-3.0, 3.0):
+                with self.subTest(f"{side:+.1f} cm, {v:.0f} cm/s"):
+                    drive = meets(side=side, v=v, seconds=6.0)
+                    self.assertGreater(drive.past, LONG_CM, "our car did not get past it")
+                    self.assertEqual(drive.stood, places, "remembered places")
+
 
 # =====================================================================
 # HELPERS
@@ -172,7 +185,7 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken
     taken: after so many seconds a hand takes the other car away. waits: it stands until our nose is beside it, and only then it drives.
 
     Returns: apart (least room between the two, cm), over (so far the middle of our car came over a line, less than 0 = it stayed inside), past (at the end our middle is so far in front of the other one, cm),
-    gone (cm that our car drove), v (its speed at the end), words (for the window), own_plan (it always followed the plan of the race itself)."""
+    gone (cm that our car drove), v (its speed at the end), stood (so many places are remembered for the next lap), words (for the window), own_plan (it always followed the plan of the race itself)."""
     driver, board = knows(BOARD)
     for _ in driver.best_way(4, driver.g):
         pass
@@ -207,7 +220,7 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken
             out.apart = min(out.apart, between(rectangle(*ours, car["th"]), other))
         left, j = beside(board, ours), nearest(board, ours)
         out.over = max(out.over, left - float(board.half_left[j]), -left - float(board.half_right[j]))
-    out.v, out.past = car["v"], out.gone + BEGIN - along
+    out.v, out.past, out.stood = car["v"], out.gone + BEGIN - along, len(driver.rival.stood)
     return out
 
 
