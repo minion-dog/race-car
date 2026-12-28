@@ -241,5 +241,6 @@ EXTRAS = {
         ("A key that was let go still counts", "../web/app.js", [("if (KEYS[e.code]) hand.keys.delete(KEYS[e.code]);", "")], "TC-WEB-9"),
         ("A finger that was lifted still counts", "../web/app.js", [("hand[name].id === e.pointerId) hand[name] = null;", "hand[name].id === 1) hand[name] = null;")], "TC-WEB-10"),
         ("Sliding down makes the car faster", "../web/app.js", [("(q.y - e.clientY) / (range() * 0.36)", "(e.clientY - q.y) / (range() * 0.36)")], "TC-WEB-10"),
+        ("Without a network every missing file is answered with the start page", "../web/sw.js", [("(e.request.mode === \"navigate\" ? caches.match(\"index.html\") : Response.error())", "caches.match(\"index.html\")")], "TC-WEB-11"),
     ],
 }

@@ -1,4 +1,5 @@
-/* Keeps the whole page on the phone: once opened, it also runs without a network. It asks the network first, so a new version is shown at once. */
+/* Keeps the whole page on the phone: once opened, it also runs without a network. It asks the network first, so a new version is shown at once.
+   Without a network every address of a page shows the page, but a file that was never kept is missing. */
 
 "use strict";
 
@@ -12,5 +13,5 @@ self.addEventListener("fetch", e => {
   e.respondWith(fetch(e.request).then(answer => {
     if (answer.ok) { const copy = answer.clone(); e.waitUntil(caches.open(NAME).then(c => c.put(e.request, copy))); }
     return answer;
-  }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(q => q || caches.match("index.html"))));
+  }).catch(() => caches.match(e.request, { ignoreSearch: true }).then(q => q || (e.request.mode === "navigate" ? caches.match("index.html") : Response.error()))));
 });

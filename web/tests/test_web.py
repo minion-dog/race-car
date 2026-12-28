@@ -139,6 +139,21 @@ class TheCar(unittest.TestCase):
         self.assertGreater(q["lap"], 1)
         self.assertEqual(q["times"], 2)
 
+    def test_tc_web_11_network_gone(self):
+        """TC-WEB-11: without a network the page and its files come from what the browser kept. A file that was never kept is missing: it is not answered with the page. What an older version kept is thrown away."""
+        q = in_node("""
+            const vm=require('vm'),kept=new Map(),on={},gone=[],home='https://a.test/race-car/';
+            const cache={addAll:async all=>{for(const f of all) kept.set(new URL(f,home).href,f)},put:async()=>{}};
+            const find=async(r,o)=>{const u=new URL(typeof r==='string'?r:r.url,home); if(o&&o.ignoreSearch) u.search=''; return kept.get(u.href)};
+            const box={URL,Response:{error:()=>'missing'},location:new URL('sw.js',home),fetch:async()=>{throw new TypeError('no network')},
+              caches:{open:async()=>cache,keys:async()=>['race-car-0','race-car-1','something else'],delete:async k=>{gone.push(k)},match:find},
+              self:{addEventListener:(k,f)=>{on[k]=f},skipWaiting(){},clients:{claim(){}}}};
+            vm.runInNewContext(fs.readFileSync(given,'utf8'),box);
+            const ask=async(path,mode)=>{let a; on.fetch({request:{method:'GET',url:new URL(path,home).href,mode},respondWith:q=>{a=q},waitUntil(){}}); return a===undefined?'not ours':a};
+            (async()=>{for(const k of ['install','activate']){let p; on[k]({waitUntil:q=>{p=q}}); await p}
+              tell([await ask('./','navigate'),await ask('index.html?a=1','navigate'),await ask('scene.js','no-cors'),await ask('somewhere','navigate'),await ask('none.js','no-cors'),await ask('https://b.test/a.js','no-cors'),gone])})()""", str(WEB / "sw.js"))
+        self.assertEqual(q, ["./", "index.html", "scene.js", "index.html", "missing", "not ours", ["race-car-0"]])
+
 
 class TheFiles(unittest.TestCase):
     """What the page is made of."""
