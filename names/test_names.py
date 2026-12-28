@@ -11,7 +11,9 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(q) for q in (HERE, HERE.parent / "signs", HERE.parent / "race_car") if q.exists()]
 import cards  # noqa: E402
 import names  # noqa: E402
+words, sys.argv = sys.argv, sys.argv[:1]                     # race_car.py takes the words behind the command for the address of a car
 import race_with_names as program  # noqa: E402
+sys.argv = words
 from lane import LENS  # noqa: E402
 
 BOX = (300.0, 150.0, 380.0, 240.0)
