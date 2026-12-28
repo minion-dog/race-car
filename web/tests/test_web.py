@@ -157,5 +157,59 @@ class TheFiles(unittest.TestCase):
                 mid = np.reshape(q["mid"], (-1, 2)) / make_web.UNIT
                 self.assertGreater(abs(np.hypot(*(np.roll(mid, -1, 0) - mid).T).sum() - lap), 1.0, "%s is as long as %s" % (q["name"], name))
 
+@unittest.skipUnless(BROWSER, "no Edge or Chrome on this computer")
+class ThePage(unittest.TestCase):
+    """The whole page in a real browser without a window. It drives by itself when its address ends with ?test, and writes down what happened."""
+
+    @classmethod
+    def setUpClass(cls):
+        """Opens the page once, as a file."""
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as there:
+            done = subprocess.run([BROWSER, "--headless=new", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--no-first-run", "--user-data-dir=" + there, "--window-size=1280,720", "--virtual-time-budget=20000",
+                                   "--dump-dom", (WEB / "index.html").as_uri() + "?test"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=110)
+        told = re.search(r'<pre id="told"[^>]*>(.*?)</pre>', done.stdout, re.S)
+        cls.q = json.loads(html.unescape(told.group(1))) if told else None
+        cls.why = done.stdout[-300:] + done.stderr[-300:]
+
+    def test_whole_page(self):
+        """TC-WEB-8: the page opens without a mistake, shows seven boards, paints a 3D picture and drives; after 60 s it shows the result of all four cars."""
+        self.assertIsNotNone(self.q, "the page did not start: " + self.why)
+        self.assertEqual(self.q["errors"], [])
+        self.assertEqual(self.q["boards"], 7)
+        self.assertTrue(self.q["drawn"], "the 3D picture is empty: %s colours" % self.q.get("kinds"))
+        self.assertGreater(self.q["laps"], 0.02)
+        self.assertEqual(self.q["word"], "SIMULATION")
+        self.assertEqual((self.q["end"]["mode"], self.q["end"]["rows"], self.q["end"]["verdict"]), ("end", 4, "The bots win"))
+
+    def test_keys(self):
+        """TC-WEB-9: every key does what the page says: arrows and WASD, 1 to 6, C, R and Escape."""
+        q = self.q["keys"]
+        self.assertGreater(q["go"]["v"], 20)
+        self.assertEqual(q["go"]["gear"], 1)
+        self.assertGreater(q["left"]["wheel"], 0.5)
+        self.assertGreater(q["left"]["th"], q["go"]["th"] + 0.02)
+        self.assertLess(q["right"]["wheel"], -0.5)
+        self.assertLess(q["right"]["th"], q["left"]["th"])
+        self.assertEqual(q["straight"]["wheel"], 0)
+        self.assertLess(q["back"]["v"], -10)
+        self.assertLess(abs(q["stop"]["v"]), 2)
+        self.assertEqual(q["view"]["view"], "camera")
+        self.assertTrue(q["off"]["out"] and q["off"]["warns"])
+        self.assertFalse(q["again"]["out"] or q["again"]["warns"])
+        self.assertEqual(q["home"]["mode"], "start")
+
+    def test_fingers(self):
+        """TC-WEB-10: two thumbs on a phone: the left one steers by sliding, the right one drives while it holds, faster further up, back further down. A finger that is lifted lets go."""
+        q = self.q["fingers"]
+        self.assertGreater(q["go"]["v"], 25)
+        self.assertEqual((q["go"]["way"], q["go"]["gear"]), (1, 2))
+        self.assertGreater(q["left"]["wheel"], 0.3)
+        self.assertLess(q["right"]["wheel"], -0.8)
+        self.assertEqual((q["faster"]["way"], q["faster"]["gear"]), (1, 5))
+        self.assertEqual(q["back"]["way"], -1)
+        self.assertLess(q["back"]["v"], -8)                         # with the wheels at their stop the car is only half as fast
+        self.assertEqual((q["off"]["way"], q["off"]["wheel"]), (0, 0))
+        self.assertLess(abs(q["off"]["v"]), 2)
+
 if __name__ == "__main__":
     unittest.main()
