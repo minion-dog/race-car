@@ -6,7 +6,7 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 ![Choose a map](simulator_maps.jpg)
 ![Driving, seen from behind](simulator_drive.jpg)
 ![The car from four sides](simulator_car.jpg)
-![Eight places outside](simulator_places.jpg)
+![Nine places outside](simulator_places.jpg)
 
 ## What it does
 
@@ -21,8 +21,9 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 - The room is drawn by the graphics card with OpenGL 3.3 through `ctypes`: nothing to install, no internet needed on the WiFi of the car.
 - When the graphics card cannot do that, a simpler drawing takes over by itself (`car3d.py`).
 - The menus look like the paint of a race car: bright blue, slanted bands, yellow and red. The instruments while driving are untouched by it (compared pixel by pixel).
-- Every map stands in one of 13 worlds. Five are rooms (lab, sports hall, garage, sunset, night), eight are places outside: city, city at night, space, volcano, beach, snow mountain, race track, jungle. Key 4 or the button before the start changes it. The road and the race stay the same.
+- Every map stands in one of 14 worlds. Five are rooms (lab, sports hall, garage, sunset, night), nine are places outside: city, city at night, space, volcano, beach, snow mountain, race track, jungle, palm city. Key 4 or the button before the start changes it. The road and the race stay the same.
 - The places are our own drawings, made by rules in `place_*.py` and worked out beforehand with `bake.py` (files in `places/`, each under 3 MB). When such a file is missing or damaged, the lab is shown.
+- Between the paper and the far houses stand three rows of things: small ones at the edge, then trees, stalls and parks, then whole houses. Every place has about 50 of its own (`close_*.py`); `close3d.py` sets them around the paper of any size, never on it, and always in the same way for the same road.
 - The camera view paints what the program really knows (`detection.py`): its planned path, the edges it believes in, and frames around the dashes it has found. One arrow = fast, two = medium, three = slow, so the speed can be read without the colours.
 - Colour never carries a meaning alone: there is always a word or a sign too.
 - The outlines of the real boards and the recordings are not in this repository. Here the list shows 28 made-up practice roads.
