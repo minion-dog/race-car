@@ -86,6 +86,21 @@ class TheCar(unittest.TestCase):
             self.assertAlmostEqual(got, want, delta=4)
         self.assertLess(q["back"], -15)
 
+    def test_referee(self):
+        """TC-WEB-3: the page counts the laps of every ghost as the simulator counted them, and sees none of them leave the road."""
+        q = in_node("""
+            const out=[]; for(const raw of B){const b=C.unpack(raw); for(const g of G[raw.key]){
+              const at=t=>C.middle(C.ghostAt(g,t)), r=new C.Referee(b,...at(0)); let outs=0;
+              for(let i=1;i<=3000;i++){const p=at(i*0.02); if(r.look(p[0],p[1],i*0.02)==='out') outs++}
+              out.push([raw.key,g.name,r.laps,g.laps,outs,r.quickest,g.best,C.ghostWay(g,60)/b.lap])}} tell(out)""")
+        self.assertEqual(len(q), 3 * 7)
+        for key, name, counted, laps, outs, quickest, best, way in q:
+            with self.subTest(board=key, ghost=name):
+                self.assertAlmostEqual(counted, laps, delta=0.03)
+                self.assertAlmostEqual(way, laps, delta=0.02)
+                self.assertAlmostEqual(quickest, best, delta=0.12)
+                self.assertEqual(outs, 0)
+
     def test_race(self):
         """TC-WEB-4: the clock starts with the first move, a race ends after 60 s, and nothing counts after that. Beside the road the page says so, and R puts the car back without a present of road."""
         q = in_node("""
