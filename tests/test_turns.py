@@ -51,6 +51,7 @@ BEFORE_A_BEND = ("to the left", 1, 152, 0.0), ("to the right", -1, 196, 0.3)    
 FAST_V = 60.0                       # and it comes so fast (cm/s)
 POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
 WILL_BE_CM, NEAR_CM = 2.0, 3.0      # its middle will come to so many cm before the outer line, and 3 cm further on it is there
+TOO_NEAR_CM = 1.0                   # and that is too near, everywhere (cm)
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
 IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
 TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle bend (cm)
@@ -227,19 +228,19 @@ class SharpTurnTest(unittest.TestCase):
                     self.assertEqual(too_wide, runs_wide(board, place, side, v) > 0.0, "the car of the simulator")
                     self.assertEqual(too_wide, backs_up(driver, [place], side, v) or driver.calm_to > driver.cm)
 
-    def test_tc_trn_14_stops_a_bit_sooner_there(self) -> None:
-        """TC-TRN-14: in the race, the car works out that its middle will come to 2 cm before the outer line. In the turn that is tighter than the car can, it backs up then: it has to back up there in any case, and what it believes about its place can be wrong by 2 cm. On the road around that turn it goes on, there 1.5 cm are enough.
+    def test_tc_trn_14_not_too_early_there(self) -> None:
+        """TC-TRN-14: in the race, in a turn that is tighter than the car can: when its middle will come to 2 cm before the outer line, the car drives on. When it will come to 1 cm before it, the car stops and backs up.
 
-        SIMULATION, white board 1, 33 races, together with TC-TRN-13: the car left the road 2 times instead of 28, with nearly the same number of laps (7.16 and 7.11).
+        Race Car 18 to 22 stopped there already 2.5 cm before the line. On the real white board 1 (28 Dec, drive 132941) two of the three back-ups in every lap came only from that. SIMULATION, a car that turns like the real one,
+        12 races: 79 back-ups on the two white boards 1 became 56, and no race left the road.
         """
         driver, _ = in_front_of_the_u_turn()
         plan = driver.plans[4]
-        hard, near = np.flatnonzero(plan["hard"]), np.flatnonzero(plan["tight"] & ~plan["hard"])
-        with mock.patch.object(driver, "swing", lambda *_: (-WILL_BE_CM, NEAR_CM)):
-            for name, pieces, stops in (("in the turn", hard, True), ("around it", near, False)):
-                for piece in pieces[::3]:
+        for will_be, stops in ((WILL_BE_CM, False), (TOO_NEAR_CM, True)):
+            with mock.patch.object(driver, "swing", lambda *_, room=will_be: (-room, NEAR_CM)):
+                for piece in np.flatnonzero(plan["hard"])[::3]:
                     x, y, way = (float(plan[q][int((piece + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
-                    with self.subTest(name, piece=int(piece)):
+                    with self.subTest(f"{will_be} cm before the line", piece=int(piece)):
                         self.assertEqual(stops, backs_up(driver, [(x, y, way)]))
 
     def test_tc_trn_16_standing_is_nothing_to_stop(self) -> None:
@@ -251,7 +252,7 @@ class SharpTurnTest(unittest.TestCase):
         plan = driver.plans[4]
         place = tuple(float(plan[q][int((np.flatnonzero(plan["hard"])[0] + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
         driver.lane.command(999.0, LEFT, WEAK)
-        with mock.patch.object(driver, "swing", lambda *_: (-WILL_BE_CM, NEAR_CM)):
+        with mock.patch.object(driver, "swing", lambda *_: (-TOO_NEAR_CM, NEAR_CM)):
             for stands, stops in ((0.05, True), (0.2, False)):
                 with self.subTest(f"it has not moved for {stands} s"):
                     self.assertEqual(stops, backs_up(driver, [place], v=0.0, stands=stands))
