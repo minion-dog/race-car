@@ -1,4 +1,4 @@
-"""What the car believes of the road in its first lap (TC-LAN): race_car/lane.py. The dashes that it has seen are given, no camera and no drive is needed.
+"""What the car believes of the road in its first lap (TC-LAN): race_car/lane.py. The dashes and the solid lines in front of the car are given, no camera and no drive is needed.
 
 Run only this file:  python -m unittest discover -s tests -p test_lane.py -v
 """
@@ -21,6 +21,13 @@ PAST_CM, MOST_BEND = 12.0, 0.04     # so far past the last dash is looked at; th
 EXACT = 0.03                        # a direction must be right to this (rad)
 WIDTH, HEIGHT, HORIZON = 640, 360, 185                              # the picture of the camera; the floor is only in the rows below the horizon
 FRAME_S = 1 / 29                    # the camera of this car sends 29 pictures a second
+FIRST_CM = 6.5                      # the first dash lies so far ahead of the rear axle (cm)
+BEGINS = 4                          # and the car has begun with so many
+WRONG = 3, -4.5                     # number of the one that is none, counted from 0: a piece of the right line. So far to the left of the row it lies (cm)
+FLICKERS = 3                        # it is in every third picture only
+PICTURES = 15                       # after so many pictures, half a second, the road must be right
+NEAR_CM = 1.0                       # that well a place must be right (cm)
+LINE_CM = 0.35                      # half the width of a solid line (cm)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
 # =====================================================================
@@ -46,6 +53,25 @@ class GuessTest(unittest.TestCase):
                     last = int((8.0 + known) * 2)
                     turned = side * (direction[last + int(2 * PAST_CM)] - direction[last])
                     self.assertAlmostEqual(min(1 / radius, MOST_BEND) * PAST_CM, turned, delta=EXACT)
+
+
+class FirstDashesTest(unittest.TestCase):
+    """The car was just put down: the first dashes are the only thing that it knows of the road (R2, R5)."""
+
+    def test_tc_lan_3_one_of_the_first_dashes_was_none(self) -> None:
+        """TC-LAN-3: the car took a piece of the right line for the fourth dash, and that piece still flickers in the picture. The real fourth dash is in every picture: half a second later it has its place in the row.
+
+        Until Race Car 17 only a dash behind the fourth one could be exchanged for a better one. So the road went on over the line, and the first lap began there.
+        """
+        row = np.stack([FIRST_CM + np.arange(8) * GAP_CM, np.zeros(8)], 1)
+        begin, (wrong, left) = row[:BEGINS].copy(), WRONG
+        begin[wrong, 1] = left
+        own = seen(begin, -FIRST_CM)
+        own.n[wrong], own.sure[wrong] = 2, 0                        # it was seen twice, and only from far
+        for k in range(1, PICTURES + 1):
+            dashes = np.vstack([row, begin[wrong]]) if k % FLICKERS == 0 else row
+            own.see(NOW + k * FRAME_S, in_the_picture(dashes), (), two_lines(), None, 0.0, 0.0)
+        self.assertLess(np.hypot(*(own.p[wrong] - row[wrong])), NEAR_CM, f"cm: {own.p.round(1).tolist()}")
 
 
 class SolidLineTest(unittest.TestCase):
@@ -83,6 +109,13 @@ def seen(dashes: np.ndarray, at: float) -> lane.Lane:
     remembers(own, dashes, np.r_[0.0, np.cumsum(np.hypot(*np.diff(dashes, axis=0).T))], at)
     own.car.t = NOW
     return own
+
+
+def in_the_picture(dashes: np.ndarray) -> np.ndarray:
+    """Returns these dashes as the eyes give them to lane.py: column and row in the picture, three numbers that do not matter here. dashes = cm ahead of the rear axle, cm to the left; the car looks along the road."""
+    column, row = lane.picture(dashes[:, 0] - lane.AHEAD, dashes[:, 1])
+    nothing = np.zeros(len(dashes))
+    return np.stack([column, row, nothing, nothing, nothing], 1)
 
 
 def two_lines() -> np.ndarray:

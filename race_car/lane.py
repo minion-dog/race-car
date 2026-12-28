@@ -655,13 +655,22 @@ class Lane:
             return
         times = self.count(W, mine, r)
         tail = len(self.p)
-        while tail > 4 and self.sure[tail - 1] < 3:                                 # from here on the chain is only known from far
+        while tail > 2 and self.sure[tail - 1] < 3:                                 # from here on the chain is only known from far
             tail -= 1
         free = [i for i in np.argsort(r) if mine[i] < 0 and r[i] < SEE_NEW and D[i, 4] < 0.75]
         for j in range(tail, len(self.p)):
             if free and not (mine == j).any():                                       # not seen now: does another dash go on better? Then this one was none (a piece of the solid line)
+                usual, few = self.gap, j < 4
+                if few:                                                              # one of the first of all: how far the dashes lie apart say those before it, not this one too
+                    self.gap = float(np.clip(np.median(np.hypot(*np.diff(self.p[:j], axis=0).T)), 2.0, 11.0))
                 c = self.goes_on(j - 1, np.vstack([self.p[j:j + 1], W[free]]))[0]
-                if c[1:].min() + 0.15 < c[0]:
+                if few:                                                              # and only for one that may be added afterwards: it lies between the lines, and no line lies on the way to it
+                    e = self.to_car(self.p[j - 1])
+                    c[1:] += 9e9 * np.array([self.between[q] < 0 or self.crosses(walls, *e, D[q]) for q in free])
+                i = int(c[1:].argmin())
+                if c[1 + i] + 0.15 >= c[0] or few and (times[free[i]] <= max(self.n[j], 2) or c[1 + i] > WELL):      # the first ones only for a dash that goes on well and was seen in more pictures
+                    self.gap = usual
+                else:
                     for q in range(len(self.p) - 1, j - 1, -1):
                         self.cut(q)
                     mine[mine >= j] = -1
