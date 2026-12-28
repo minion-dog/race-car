@@ -219,8 +219,8 @@ class StickTest(unittest.TestCase):
         self.assertEqual(0.0, wheel.turn)
 
     def test_tc_hnd_13_wheel(self) -> None:
-        """TC-HND-13: 8 cm to the left = wheels all the way left at the car, 8 cm to the right = all the way right. Half the way is about half. A little beside the middle is still straight on."""
-        for side, turn, low, high in ((-8.5, 1.0, LEFT_END, LEFT_END), (8.5, -1.0, RIGHT_END, RIGHT_END), (0.6, 0.0, OFF - STRAIGHT, OFF + STRAIGHT), (-4.0, 0.45, 0x20, 0x70), (4.0, -0.45, 0x90, 0xE0)):
+        """TC-HND-13: 10 cm to the left = wheels all the way left at the car, 10 cm to the right = all the way right. Half the way is about a third: small turns are gentle. A little beside the middle is still straight on."""
+        for side, turn, low, high in ((-10.5, 1.0, LEFT_END, LEFT_END), (10.5, -1.0, RIGHT_END, RIGHT_END), (0.6, 0.0, OFF - STRAIGHT, OFF + STRAIGHT), (-5.0, 0.33, 0x20, 0x76), (5.0, -0.33, 0x8A, 0xE0)):
             with self.subTest(side):
                 you = Driver()
                 you.hold(0.5)
@@ -253,6 +253,37 @@ class SafeTest(unittest.TestCase):
         you.hold(1.0, gear=3)
         self.assertEqual(OFF, you.driver.gas, "it jumped off when the hand came back")
         you.drives()
+
+    def test_tc_hnd_30_new_middle(self) -> None:
+        """TC-HND-30: the person sits closer than while the hands were learned (28 Dec): the stick is read as "gear 1" for ever and never gets to N. Both hands held still for 1.5 s: here is the new middle, and N comes.
+        Was the stick really pushed forward, then its way back to the old N must not be taken for a gear behind. While the hands drive, the middle never moves."""
+        camera, far = quiet_camera(), [he.Place(0.29, 0.345, 0.053, "hand"), he.Place(0.71, 0.345, 0.053, "hand")]
+        near = [he.Place(0.25, 0.36, 0.066, "hand"), he.Place(0.66, 0.37, 0.080, "hand")]
+        camera.on = True
+
+        def show(hands: list, begin: float, seconds: float) -> float:
+            """The camera sees the hands there for so long."""
+            for i in range(round(seconds * FPS)):
+                t = begin + i / FPS
+                camera.eyes.found = hands
+                with mock.patch.object(camera.eyes, "see", return_value=True):
+                    camera.take(np.full((360, 640, 3), 90, np.uint8), t)
+            return begin + seconds
+
+        camera.eyes.state, camera.eyes.rest = "FOLLOW", list(far)
+        t = show(near, 10.0, 1.2)
+        self.assertGreater(camera.stick.gear, 0)
+        self.assertFalse(camera.order(t)[2])
+        t = show(near, t, 1.0)
+        self.assertEqual((0, True), camera.order(t)[1:], "N never comes")
+        t = show(far, t, 0.8)
+        self.assertEqual(0, camera.stick.gear, "back to the old middle, and it drives off")
+        t = show([near[0], near[1]._replace(r=0.100)], t, 0.5)
+        self.assertGreater(camera.stick.gear, 0, "no gear in front of the new middle")
+        camera.locked = False
+        rest = list(camera.eyes.rest)
+        show([near[0], near[1]._replace(r=0.100)], t, 3.0)
+        self.assertEqual(rest, camera.eyes.rest, "the middle moved while the hands drove")
 
     def test_tc_hnd_16_keys_win(self) -> None:
         """TC-HND-16: a real key always wins: "arrow down" while the hands drive forwards drives backwards at once. After the key was let go the car stands, until the stick was in N."""
@@ -686,7 +717,7 @@ def whole_program() -> SimpleNamespace:
         elif now - script.since < 2.8:
             seen.gear = min(seen.gear, now)
             u = min((now - script.since - 0.8) / 0.4, 1.0)
-            play.now = (WHEEL[0] - 8.5 * u, *WHEEL[1:]), (STICK[0], STICK[1], STICK[2] + FORWARD * u)
+            play.now = (WHEEL[0] - 11.0 * u, *WHEEL[1:]), (STICK[0], STICK[1], STICK[2] + FORWARD * u)
         else:
             seen.gone = min(seen.gone, now)
             play.now = None, None

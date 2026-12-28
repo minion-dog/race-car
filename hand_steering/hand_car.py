@@ -25,6 +25,8 @@ GONE_S, ROAD_S, N_S = 0.3, 0.45, 0.2                     # hands not seen for so
 STEER_S = 0.10                                           # so quickly the wheels follow the hand, from the middle all the way (s)
 KEY_C, KEY_L = (0x43,), (0x4C,)                          # Windows key codes: the same place on every keyboard, also a Hebrew one
 WAIT_S = 6.0                                             # so long a camera may need for its first picture
+mc.GEARS = 16.0, 22.0, 28.0, 35.0, 45.0, 60.0            # cm/s, slower than with the keys: hands in the air are less exact (wish of 28 Dec), and no gear is full throttle
+NEW_S, CALM = 1.5, (0.02, 0.10)                          # the hands may not drive yet and both are held still for so long: this place is the new middle. Still = moved less than this share of the picture, changed its size by less than this share
 LEFT, HAND, CAR = 800, (800, 450), (640, 360)            # the window: on the left the hands, on the right the car's picture and the map
 BUTTON = 90, 90, 710, 210                                # the button in the left picture: x, y, x, y
 DARK, BLACK, ORANGE = (40, 40, 40), (0, 0, 0), (0, 165, 255)
@@ -36,7 +38,7 @@ class HandCamera(threading.Thread):
     def __init__(self, source=0):
         super().__init__(daemon=True)
         self.source, self.on, self.alive, self.word, self.lock = source, False, True, "", threading.Lock()
-        self.eyes, self.again = he.HandEyes(), False
+        self.eyes, self.again, self.locked, self.calm = he.HandEyes(), False, True, []      # locked: the hands may not drive yet; calm: the last places of both hands
         self.news, self.t_note, self.both, self.all = "", 0.0, 0, 0
         self.forget()
         self.start()
@@ -125,12 +127,35 @@ class HandCamera(threading.Thread):
             if self.eyes.state == "FOLLOW" and self.eyes.found[0] and self.eyes.found[1]:
                 if t - self.t_seen > GONE_S:             # they were gone: begin anew, nothing of before counts
                     self.wheel, self.stick, self.n_since = hs.Wheel(), hs.Stick(), None
+                self.middle(t)
                 self.wheel.see(self.eyes.found[0], self.eyes.rest[0], t)
                 self.stick.see(self.eyes.found[1], self.eyes.rest[1], t)
                 self.n_since = None if self.stick.row else t if self.n_since is None else self.n_since
                 self.t_seen = t
         if isinstance(self.source, int):                 # not for the films of the tests
             self.note(img, t)
+
+    def middle(self, t):
+        """Who sits closer to the camera than while the hands were learned was always "in gear 1", never got to N, and the car stood for ever (28 Dec, a real drive).
+        So while the hands may not drive: both held still = here is the middle now. The car stands meanwhile.
+        If the stick really was pushed forward then, its way back to the old N looks like a gear behind the new middle. So the gears on that side stay shut until the stick was in one on the other side"""
+        now = [q[:3] for q in self.eyes.found]
+        if not self.locked:
+            self.calm = []
+            return
+        still = lambda old: all(math.hypot(a[0] - b[0], a[1] - b[1]) < CALM[0] and abs(math.log(a[2] / b[2])) < CALM[1] for a, b in zip(now, old))
+        self.calm = [q for q in self.calm if q[0] > t - NEW_S - 0.3]
+        if self.calm and (t - self.calm[-1][0] > GONE_S or not still(self.calm[0][1])):
+            self.calm = []
+        self.calm.append((t, now))
+        if t - self.calm[0][0] < NEW_S:
+            return
+        for i in (0, 1):
+            x, y, r = (float(np.median([q[1][i][k] for q in self.calm])) for k in range(3))
+            self.eyes.rest[i] = self.eyes.rest[i]._replace(x=x, y=y, r=r)
+        shut = -self.stick.row or self.stick.shut
+        self.wheel, self.stick, self.n_since, self.calm = hs.Wheel(), hs.Stick(), None, []
+        self.stick.shut = shut
 
     def note(self, img, t):
         """Numbers into hands.txt, never a picture: so it can be understood afterwards why hands were not found in a real room. A line for every step, and every 2 s while it follows the hands"""
@@ -165,6 +190,7 @@ class HandKeys(mc.Keys):
             self.tapped = (*(q for q in self.tapped if q != code), *((code,) if down else ()))
         order = self.camera.order(time.perf_counter()) if here and self.road and not any(real(k) for k in (mc.UP, mc.DOWN, mc.LEFT, mc.RIGHT, mc.SPACE)) else None
         self.free = order is not None and (self.free or order[2])
+        self.camera.locked = not self.free
         self.turn, self.gear = order[:2] if self.free else (0.0, 0)
         return here
 
@@ -309,7 +335,7 @@ def advice(camera, keys):
     if not keys.road:
         return ("NO PICTURE FROM THE CAR, THE HANDS DO NOT DRIVE", ORANGE), "Without the car you can practise: wheel and gear stick follow your hands."
     if not keys.free:
-        return ("GEAR STICK TO N (the middle), then your hands drive", rc.YELLOW), "Forward to the screen: 1 3 5.   Back to you: 2 4 6."
+        return ("GEAR STICK TO N (the middle), then your hands drive", rc.YELLOW), "Or hold both hands still for 2 seconds: that is the new middle."
     return ("HANDS DRIVE: GEAR %d" % keys.gear if keys.gear else "HANDS READY: move the stick into a gear", rc.GREEN), "Forward to the screen: 1 3 5.   Back to you: 2 4 6.   Middle = N = stop."
 
 

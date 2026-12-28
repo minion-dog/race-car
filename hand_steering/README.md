@@ -75,3 +75,10 @@
     python -m unittest discover -s hand_steering -v
 
 </div>
+
+## Changed after the first drive on the real car (28 Dec)
+
+- The person sat closer to the camera than while learning. The stick was read as "gear 1" even at rest, N never came, and the car stood. Now: hold both hands still for 1.5 s, and that place is the new middle. Only while the hands do not drive.
+- Slower gears for the hands: 16, 22, 28, 35, 45 and 60 cm/s, no full throttle. The gears of the keys stay as they were.
+- Gentler wheel: 10 cm to the side = all the way (it was 8), and small turns turn the wheels less.
+- These changes are **not tested on the car** yet.

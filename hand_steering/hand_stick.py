@@ -1,6 +1,6 @@
 """From the places of the two hands to steering and gear. Only numbers, no pictures.
 
-The wheel hand moves to the left or right of the place where it was learned: 8 cm = wheels all the way. The stick hand moves as on a real gear stick:
+The wheel hand moves to the left or right of the place where it was learned: 10 cm = wheels all the way, and around the middle it steers gently. The stick hand moves as on a real gear stick:
 
     1   3   5      pushed forward, to the screen: the hand gets bigger
     |   |   |
@@ -12,7 +12,7 @@ How far a hand moved to the side in cm is computed from its place AND its size: 
 import math
 
 FIST = 4.0                                               # radius of a fist (cm)
-FULL, STRAIGHT = 8.0, 0.09                               # so many cm to the side = all the way; this share around the middle is still straight on
+FULL, STRAIGHT, GENTLE = 10.0, 0.09, 1.4                             # so many cm to the side = all the way; this share around the middle is still straight on; above 1 = a small turn of the hand turns the wheels even less. On 28 Dec, with 8 cm and no GENTLE, the car left the road after 2.5 s
 COLUMN = 7.0                                             # cm from one row of gears to the next
 INTO, OUT = 0.14, 0.08                                   # the hand must be so much bigger or smaller (logarithm: 0.14 = 15 %) for a gear, and less than that to leave it
 HOLD_S, CHANGE_S, CLEAR = 0.10, 0.25, 2.5                # a gear counts after so long; so long the hand must be so close (cm) to another row before it jumps there without N
@@ -51,7 +51,7 @@ class Wheel:
     def see(self, hand, rest, t):
         self.cm = self.side(aside(hand.x, self.size(hand.r, t), rest), t)      # its size is smoothed for long: this hand has no reason to come closer
         share = min(abs(self.cm) / FULL, 1.0)
-        self.turn = -math.copysign(max(share - STRAIGHT, 0.0) / (1 - STRAIGHT), self.cm) + 0.0
+        self.turn = -math.copysign((max(share - STRAIGHT, 0.0) / (1 - STRAIGHT)) ** GENTLE, self.cm) + 0.0
         return self.turn
 
 
@@ -62,6 +62,7 @@ class Stick:
         self.size, self.place, self.side, self.deep = Smooth(3.0, 10.0), Smooth(3.0, 0.4), 0.0, 0.0
         self.row = self.column = self.gear = self.meant = 0
         self.since = self.other = None
+        self.shut = 0                                    # after a new middle: 1 = the gears in front, -1 = the gears behind do not count yet
 
     def see(self, hand, rest, t):
         r = self.size(hand.r, t)
@@ -80,7 +81,9 @@ class Stick:
                 self.column, self.other = near, None
         else:
             self.other = None
-        meant = ROWS[self.column, self.row] if self.row else 0
+        if self.row == -self.shut:                       # it was in a gear of the other side: the new middle is right
+            self.shut = 0
+        meant = ROWS[self.column, self.row] if self.row and self.row != self.shut else 0
         if meant != self.meant:
             self.meant, self.since = meant, t
         if meant == 0 or t - self.since >= HOLD_S:       # out of gear at once, into a gear a moment later
