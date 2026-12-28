@@ -11,17 +11,18 @@ import rules  # noqa: E402
 FAST, PICTURE_S, LATE = 70.0, 1 / 30, 4                    # it wants to drive so fast (cm/s); a picture every so many s; a command works so many pictures later
 
 
-def drive(show, seconds, wrong=None, fast=FAST, blind=0.0, seed=1):
-    """A drive on a straight road. show(t, cm) = [(name, where it stands (cm))]; the camera sees a sign from 45 to 12 cm before it, and misses the share blind of them. wrong(i) = another name for the i-th look.
+def drive(show, seconds, wrong=None, fast=FAST, blind=0.0, seed=1, sight=45.0, ring=None):
+    """A drive on a straight road. show(t, cm) = [(name, where it stands (cm))]; the camera sees a sign from 45 (sight) to 12 cm before it, and misses the share blind of them. wrong(i) = another name for the i-th look.
+    ring = one lap is so long (cm).
     Returns the rules and for every picture (t, cm, speed, most, word)"""
     r, rng, cm, v, out, late, n = rules.Rules(), random.Random(seed), 0.0, fast, [], deque([None] * LATE), 0
     for i in range(int(seconds / PICTURE_S)):
         t, looks = i * PICTURE_S, []
         for name, at in show(t, cm):
-            if 12 < at - cm < 45 and rng.random() >= blind:
+            if 12 < at - cm < sight and rng.random() >= blind:
                 n += 1
                 looks.append(((wrong(n) if wrong else None) or name, at - cm + rng.uniform(-1, 1)))
-        r.see(t, cm, v, looks)
+        r.see(t, cm, v, looks, ring)
         late.append(r.most)
         want = late.popleft()
         want = fast if want is None else min(want, fast)
@@ -53,6 +54,25 @@ class Rules(unittest.TestCase):
             self.assertTrue(1.8 < q[0][1] < 2.6, "it stood %.1f s" % q[0][1])
             self.assertTrue(75 < q[0][2] < 95, "it stood at %.0f cm, the sign is at 100" % q[0][2])
             self.assertGreater(out[-1][1], 200)
+
+    def test_tc_sgn_46_remembers_where(self):
+        """TC-SGN-46: a STOP sign behind a bend comes into view only 27 cm before the car: without a memory it stands with its nose at the sign in every lap. From the second lap on it knows the place, comes slowly and stands well before the sign.
+        Elsewhere it drives as fast as before. A sign that was taken away is forgotten after a lap, and nobody slows down where a speed limit stood."""
+        def show(t, cm):
+            return [("stop", 100.0 + 400 * k) for k in range(3)] + [("end", 300.0)]
+        for ring in (None, 400.0):
+            _, out = drive(show, 45, fast=65, sight=27.0, ring=ring)
+            before = [100 + 400 * k - q[2] for k, q in enumerate(stands(out))]     # the rear axle; the nose is 5.4 cm ahead of it
+            self.assertEqual(len(before), 3)
+            if not ring:                                   # it never learns: the nose is at the sign every time
+                self.assertLess(max(before), 7, before)
+            else:
+                self.assertGreater(min(before[1:]), 12, before)
+            if ring:
+                self.assertEqual([[m for _, cm, _, m, _ in out if a < cm < a + 30] == [None] * len([1 for _, cm, *_ in out if a < cm < a + 30]) for a in (250, 660, 1050, 1420)], [True] * 4)
+                self.assertTrue(all(m == rules.READY for _, cm, _, m, _ in out if 1245 < cm < 1295))      # the sign of lap 4 is gone, the car does not know that yet
+                self.assertTrue(all(m is None for _, cm, _, m, _ in out if 1640 < cm < 1700))
+                self.assertGreater(out[-1][1], 1700)
 
     def test_tc_sgn_2_stop_again(self):
         """TC-SGN-2: a STOP sign that the car passed does not keep the next one from counting: so the same one counts again in the next lap, and one that stands only 40 cm further on counts by itself."""
