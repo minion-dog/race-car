@@ -4,7 +4,7 @@
     signs    obeys traffic signs and the traffic light (signs/)
     night    makes a dark camera picture readable (dark/night.py). By day nothing changes
     names    outlines and names in the window (names/); needs the new look
-    look     the racing-game look of the window (part of the race program), and under its round map which way round the car goes (direction.py)
+    look     the racing-game look of the window (part of the race program) with the new overlay of the simulator (overlay/), and under its round map which way round the car goes (direction.py)
 
 Not one line of the race program is changed. The driver is put together from small classes, each one adds its own thing:
 the picture goes first to the signs, which need its colours, then to the night eyes, then to the race driver."""
@@ -22,11 +22,18 @@ for key, extra in (("RACE_OTHERS", "cars"), ("RACE_LOOK", "look")):      # the r
     os.environ.pop(key, None)
     if extra in ON:
         os.environ[key] = "1"
-sys.path[:0] = [str(HERE.parent / q) for q in ("race_car", "signs", "names", "dark")]
+sys.path[:0] = [str(HERE.parent / q) for q in ("race_car", "signs", "names", "dark", "overlay")]
 
 import race_car  # noqa: E402
 from race_driver import RaceDriver  # noqa: E402
 
+if "look" in ON:
+    try:
+        import look  # noqa: E402
+        import race_overlay  # noqa: E402
+        race_overlay.put_in(look, "night" in ON)                     # before the names: their window is made from this one
+    except Exception as e:
+        print("Without the new overlay (%s). The race goes on." % e, flush=True)
 parts = []
 if "names" in ON:
     import race_with_names  # noqa: E402  (it puts its driver and its window into the race program; the driver is put together anew below)

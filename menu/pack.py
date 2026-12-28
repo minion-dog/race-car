@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LEAVE = "__pycache__", "tests", "My Music", "songs", "Drives", "drives.json", "results.json", "options.json", "trouble.txt", ".gitignore"
-PARTS = "signs", "names", "dark", "manual_car", "hand_steering", "qr_bridges", "menu"
+PARTS = "signs", "names", "dark", "manual_car", "hand_steering", "qr_bridges", "overlay", "menu"
 
 
 def pack(car, new, sim=None):

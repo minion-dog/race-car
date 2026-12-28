@@ -87,6 +87,8 @@ class Named(look.Look):
             try:
                 self.new = img, unpacked((live.get("info") or {}).get("things")), time.perf_counter()      # img is not changed by anybody
                 self.bell.set()
+                if road and road[3]:                                 # it knows the board: only what it has to obey or to pass
+                    self.names.shown = [q for q in self.names.shown if q["words"] != "OBJECT"]
                 if not self.warns(live):
                     self.names.draw(out)
             except Exception as e:
