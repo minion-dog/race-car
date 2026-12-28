@@ -76,6 +76,7 @@ CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
 PACKED = r"[A-Za-z0-9+/=]{60,}"     # packed data looks like this: 60 or more letters and digits without a space
 CODE = {".py", ".bat"}              # what the program folder consists of
+NETWORK, ITS_READER = "foresee.npz", "foresee"                      # and the one file with numbers: the small network that says what another car will do next. It knows no road, TC-FOR-2 looks into it. Only this file reads it
 MADE_BY_DRIVING = {"Drives", "__pycache__"}                         # what a drive leaves there: the recordings, never read again
 READERS = {"open", "imread", "load", "loadtxt", "genfromtxt", "fromfile", "read_text", "read_bytes", "memmap", "VideoCapture"}     # ways to read a file
 
@@ -351,8 +352,8 @@ class NothingStoredTest(unittest.TestCase):
     """The car drives by its own camera only: nothing about any board is in the program (R1)."""
 
     def test_tc_drv_7_only_code_in_the_folder(self) -> None:
-        """TC-DRV-7: the program folder has only code, and in the code there is no long table of numbers and no packed data."""
-        strange = [q.name for q in PROGRAM.iterdir() if q.suffix not in CODE and q.name not in MADE_BY_DRIVING]
+        """TC-DRV-7: the program folder has only code and the network of the forecast, and in the code there is no long table of numbers and no packed data."""
+        strange = [q.name for q in PROGRAM.iterdir() if q.suffix not in CODE and q.name not in MADE_BY_DRIVING and q.name != NETWORK]
         self.assertEqual([], strange)
         for file in PROGRAM.glob("*.py"):
             text = file.read_text(encoding="utf-8")
@@ -365,10 +366,10 @@ class NothingStoredTest(unittest.TestCase):
         self.assertEqual([], DRIVE.result()["files"])
 
     def test_tc_drv_9_cannot_read_files(self) -> None:
-        """TC-DRV-9: the files that decide how to drive do not even contain a call that could read a file or a picture."""
+        """TC-DRV-9: the files that decide how to drive do not even contain a call that could read a file or a picture. One of them has one such call: it loads the network of the forecast when the program begins, and nothing else (TC-FOR-2)."""
         for name in driving_files():
             with self.subTest(name):
-                self.assertEqual(set(), READERS & called_names((PROGRAM / f"{name}.py").read_text(encoding="utf-8")))
+                self.assertEqual({"load"} if name == ITS_READER else set(), READERS & called_names((PROGRAM / f"{name}.py").read_text(encoding="utf-8")))
 
 
 class RacingTest(unittest.TestCase):
