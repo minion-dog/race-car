@@ -1,0 +1,20 @@
+# Settings of the extras
+
+One window with switches. The race uses only what is ON. An extra that is OFF is not loaded at all, so it cannot confuse the car.
+
+| Switch | What it adds to the race |
+|---|---|
+| TWO CARS | looks for another car, stays behind it or passes it |
+| OBEY SIGNS | STOP, NO ENTRY, SPEED 30 and 60, and the traffic light |
+| OUTLINES AND NAMES | shows cars, objects, signs and their names; switches the racing look on, too |
+| NIGHT EYES | makes a dark picture readable; in normal light nothing changes |
+| RACING LOOK | the window looks like a racing game |
+
+Any of the five can run together. Driving with keys, driving with hands and the QR cards are programs of their own: choose them under WHO DRIVES, the switches do not count there.
+
+- Start: `Race Car Extras.bat` in a packed folder. When the race window is closed, the settings come back with the last choice.
+- Make a packed folder: `python menu/pack.py <folder of Race Car 22 or newer> <new folder>`. The race car's folder is only read.
+- `race_with_extras.py` puts the driver together from the chosen parts. No line of the race program is changed.
+- Tests: `python -B menu/test_extras.py` in a packed folder (copy the test there).
+- Tried with a recorded drive and drawn signs, against a fake car. **Not tested on the car.**
+- For most laps in 60 s use the usual race file, not this one.
