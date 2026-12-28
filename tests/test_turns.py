@@ -50,6 +50,7 @@ TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle ben
 FEW, ENOUGH = 3, 4                  # with fewer dashes in the picture than this the road ahead is only a guess
 ASIDE_CM = 2.0                      # so far on the outer side of the road the last dash was seen, because it was read wrongly (cm). The road through it goes to the other side
 KEEPS_CM = 9.0                      # after so many cm the wheels may follow that road all the same
+HARDLY_CM = 0.5                     # read wrongly by only this, the road through it still goes to the same side, but far too gently (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
@@ -174,6 +175,20 @@ class SharpTurnTest(unittest.TestCase):
                 self.assertFalse(stays(driver), "it never lets go of this side")
                 self.assertFalse(stays(in_a_turn(TIGHT_CM, ENOUGH, side, ASIDE_CM)), "it sees enough of the road and does not follow it")
                 self.assertFalse(stays(in_a_turn(WIDE_CM, FEW, side, ASIDE_CM)), "in a gentle bend it does not follow the road")
+
+    def test_tc_trn_12_all_the_way_and_slowly(self) -> None:
+        """TC-TRN-12: at the same place, 3 dashes in the picture, the road that is guessed from them goes on to the right side, but too gently. The others left the picture on the inner side, so the road is further in: the wheels go all the way to that side, and the car drives as slowly as in its tightest turns. After 8 cm, or with 4 dashes, it follows the road that it sees.
+
+        Until Race Car 16 the wheels went back in the middle of the turn, and the car got faster there (simulation: from 21 to 34 cm/s, and then off the road).
+        """
+        for side, stop in ((1, LEFT), (-1, RIGHT)):
+            with self.subTest("to the left" if side > 0 else "to the right"):
+                driver, sees_more = in_a_turn(TIGHT_CM, FEW, side, HARDLY_CM), in_a_turn(TIGHT_CM, ENOUGH, side, HARDLY_CM)
+                self.assertEqual(stop, driver.act(NOW)[0])
+                self.assertLessEqual(driver.goal, driver.g["learn"][0], "cm/s, and it does not see where it drives")
+                driver.cm += KEEPS_CM
+                self.assertNotEqual(stop, driver.act(NOW)[0], "it never lets go")
+                self.assertNotEqual(stop, sees_more.act(NOW)[0], "it sees enough of the road and does not follow it")
 
 
 # =====================================================================

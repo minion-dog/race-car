@@ -57,7 +57,7 @@ NEAR_CM = 18.0                              # the car is looked for on this piec
 MORE, MORE_BEND = 7.0, 22.0                 # the last known bend goes on for so long past the last dash (cm); a tight one longer: it may be a U-turn
 CAREFUL = 0.28                              # so much slower it goes in the warm-up through a bend that needs all of the steering for long: slower it turns more tightly, and it goes less far before the pictures correct it
 HOLD_S, BLIND_CM = 0.22, 26.0               # no dash fits for this long = HOLD; more than this driven without any = NO LINE
-STAY_SEES, STAY_KNOWN, STAY_CM = 4, 8.0, 8.0      # in the middle of a tight turn, with fewer dashes in the picture than this and less of the road ahead known (cm), the wheels do not change sides, for so many cm at most
+STAY_SEES, STAY_KNOWN, STAY_CM = 4, 8.0, 8.0      # in the middle of a tight turn, with fewer dashes in the picture than this and less of it known ahead (cm), the wheels go all the way to that side, for so many cm at most
 STAY_TURN, STAY_BEND = 0.25, 0.05           # a tight turn: so much turned in the last 0.3 s (rad), and so sharply (1/cm)
 OLD_S = 0.45                                # no new picture for this long: throttle off
 EASE_S, EASE_MOST = (0.15, 0.40), 0.5       # a hole in the WiFi (0.25 to 0.35 s): it steers on along the road from memory, and from so old a picture on it gets slower gently, to this share of the planned speed.
@@ -1434,6 +1434,8 @@ class RaceDriver:
                 self.goal, soon = (max(note[6] * q, min(q, self.g["learn"][0])) for q in (float(road["v"][i]), float(road["v"][int(i + LEAD_S * v / STEP) % len(road["v"])])))
             elif self.cm < self.slow_to:                                             # it was pulled back: the same bend once more
                 self.goal = min(self.goal, SLOW * self.g["learn"][0]); soon = min(soon, self.goal)
+            if self.keep is not None and road["ring"] is None:                       # a tight turn, and nobody knows how it goes on: slowly
+                self.goal = min(self.goal, self.g["learn"][0]); soon = min(soon, self.goal)
             if self.railed is not None and road["ring"] is None:                         # what it believes of the road is wrong here: slowly
                 self.goal = min(self.goal, self.g["learn"][0]); soon = min(soon, self.goal)
             ease = float(np.interp(t - note[0], EASE_S, (1.0, EASE_MOST)))
@@ -1553,9 +1555,10 @@ class RaceDriver:
         return sign * np.sign(u[j, 0] * Y[i, j] - u[j, 1] * X[i, j]) * r[i, j], (j == 0) & (s[i, j] <= 0.0) | (j == len(L) - 1) & (s[i, j] >= L[j])
 
     def keeps(self, k):
-        """In the middle of a tight turn the camera sees hardly a dash for a moment. A road drawn from those few goes straight on, and the wheels went to the other side in the middle of the turn
-        (27 Dec, Race Car 13 and 14: both off the road that way in the first lap). While the road ahead is only a guess the wheels stay on their side. In an S-bend it has seen the other bend before"""
-        if len(self.marks) >= STAY_SEES or self.known_cm > STAY_KNOWN:
+        """In the middle of a tight turn the camera sees hardly a dash for a moment. A road drawn from those few goes straight on, and the wheels went back or to the other side in the middle of the turn
+        (27 Dec, Race Car 13 and 14: both off the road that way in the first lap). But the dashes left the picture on the inner side: the road is further in. So all the way to that side until they show
+        again. In an S-bend it has seen the other bend before"""
+        if self.known_cm > STAY_KNOWN or len(self.marks) >= STAY_SEES:
             self.keep = None
             return k
         if self.keep is None:
@@ -1563,12 +1566,11 @@ class RaceDriver:
             for a, b in zip(q, q[1:]):
                 if q[-1][0] - b[0] < 0.3 and b[1] is not None:
                     turn, way = turn + b[1], way + max(b[2], 0.0) * (b[0] - a[0])
-            if abs(turn) < STAY_TURN or abs(turn) < STAY_BEND * way or k * turn >= 0:
+            if abs(turn) < STAY_TURN or abs(turn) < STAY_BEND * way:
                 return k
-            side = 1 if turn > 0 else -1
-            self.keep = side, self.cm, self.k_now if self.k_now is not None and self.k_now * side > 0 else side * STAY_BEND
-        side, cm, was = self.keep
-        return was if k * side < 0 and self.cm - cm < STAY_CM else k
+            self.keep = 1 if turn > 0 else -1, self.cm
+        side, cm = self.keep
+        return side * max(k * side, self.tightest()[side < 0]) if self.cm - cm < STAY_CM else k
 
     def free_way(self):
         """No dashes known: the bend that stays away from the solid lines for the longest"""
