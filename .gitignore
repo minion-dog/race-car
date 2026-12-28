@@ -10,6 +10,8 @@ Drives/
 *.npz
 # These three are only for the simulator, the program never reads them (docs/DESIGN.md, part 10)
 !sim/maps/*.npz
+# And this one is a small network that says what the car in front will do next: weights, no board and no drive (TC-FOR-2)
+!race_car/foresee.npz
 
 # Python
 __pycache__/
