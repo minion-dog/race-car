@@ -12,6 +12,7 @@ The way around it is found like the planned way itself (line.py): a smooth line 
 that were planned, the wheels can turn that much, our middle stays inside the lines and the two cars stay apart as long as they are beside each other. When they are beside each other is worked
 out from both speeds. It is done anew with every picture, beginning with the way of the picture before."""
 import copy
+import itertools
 import math
 
 import numpy as np
@@ -127,6 +128,21 @@ GIVES_UP = 0.0                                                # if it is foresee
 AGREE = 0                                                     # 1: the forecast may only forbid a pass, steer it and give it up: none begins that would not begin as well if the other car just went on as now (that rule is the idea of the other builder, wf25\habits). 0: a pass also begins where only the forecast finds the room for it
 TENTHS = np.arange(31) * 0.1                                  # s: how the car before us is foreseen, for our own speeds behind it
 LOOKS, LOOKS_CM, REACTS_S, STOPS = 0.70, 3.0, 0.30, 200.0       # while another car is on this road: the camera sees so far to each side (rad), so many cm of the other car have to be in the picture; from then on so long (s) until our car brakes, and how hard (cm/s2)
+# small things and people (small.py)
+CONE = 0.7, 0.2, 3.0                                          # half the width of a small thing: at least so much, so much more to be safe, at most so much (cm). It is as long as it is broad
+PERSON = 2.0                                                  # and of a person at least so much
+SEES_SMALL = 31.0                                             # small.py sees them up to about so far before our rear axle (cm)
+SAME_SMALL = 4.0, 1.3                                         # the same small thing is seen at most so far from where it was (cm along, sideways; and more if its place is not sure)
+WALKS = 30.0                                                  # a person may walk: its place gets unsure by so much (cm2/s)
+SMALL_N = 5                                                   # a small thing that was seen so often is remembered for the next lap
+ASIDE = 5.0, 2.5                                              # two of them are at least so far apart (cm along, sideways), else it is the same one
+MANY = 4                                                      # so many of them are looked at together
+CONE_V, CONE_CM = ((-0.2, 0.8, 2.0), (26.0, 42.0, 90.0)), 10.0      # past a small thing at most so fast (cm/s): room that is left between it and our car (cm), speed; from so many cm before our nose reaches it
+CONE_GOOD = -0.2, 1.3, 1.03                                    # the way past them is good enough with so much room beside them (cm), so much from our middle to a line, so much of the tightest bend
+CONE_LINE = (1.3, 2.3), (26.0, 90.0)                           # and beside a line: from our middle to the line (cm), speed
+CONE_PRICE = 150.0, 30.0, 1.5                                 # which side? Price of swinging over (sideways / along, squared), of having no room (cm2), of another side than a moment ago
+CONE_FIRST, CONE_WAITS = (28.0, 20.0, 0.3), 3.0                 # first lap: past a small thing so fast (cm/s), from so many cm before it, room that is enough after waiting (cm); after so many s behind it without any way past it our car just pushes it away
+STOPS_FOR, PERSON_V = 11.0, 52.0                              # cm from our nose to a person: there our car stands until nobody is there any more. For MET_S after that it drives at most so fast (goal, cm/s): from there it can stop when small.py sees somebody
 BLOCKS = np.arange(AHEAD).reshape(-1, BLOCK).mean(1).round().astype(int)[None]      # the steps whose bend stands for every block that steer() looks ahead
 
 
@@ -142,7 +158,7 @@ class Further:
 class Thing:
     """One thing on the road: s = where its middle is along the road (cm, counted on over the end of the lap), v = its speed, d = its middle left of the middle of the road, half = half its width"""
 
-    def __init__(self, t, s, d, half, err, sure):
+    def __init__(self, t, s, d, half, err, sure, kind="car"):
         self.t, self.s, self.d, self.half, self.v = t, s, d, half, START_V
         self.P, self.D = [err[0] ** 2, 0.0, START_ERR ** 2], err[1] ** 2
         self.sure, self.n, self.t_seen, self.wrong, self.done, self.long, self.usual, self.known = sure, 1, t, 0, False, LONG, START_V, False
@@ -156,7 +172,16 @@ class Thing:
         self.way, self.laps = 0.0, 0                                                 # the same in cm of way; remembered for so many laps in which nobody could look there
         self.slow = 0.0                                                              # so slow it may have been when it was seen last, None = its speed was known then
         self.low, self.high = d, d                                                   # from where to where it has weaved lately (cm left of the middle)
+        self.kind, self.hand, self.late = kind, 0, None                              # "car" (or nobody knows what it is), "object" = a small thing, "human"; on which side our car drives past a small thing (1 = left of it); was it seen so late that our car could not stop before it?
         self.top, self.further = 0.0, 0.0                                            # the fastest that it was seen with lately; so much further on than believed it may be, because nobody saw it since then (cm)
+
+        self.stays()
+
+    def stays(self):
+        """Small things and people do not drive: no speed, the place is where they are seen"""
+        if self.kind != "car":
+            self.v = self.usual = self.can = self.top = 0.0
+            self.slow, self.P[1], self.P[2], self.long = None, 0.0, 0.0, 2 * self.half
 
     def at(self, t):
         return self.s + self.speed * (t - self.t)
@@ -202,7 +227,7 @@ class Thing:
 
     def real(self, gap):
         """Is it there? Right before the car it has to be believed at once"""
-        return self.sure >= SURE or gap < AT_ONCE and (self.n > 1 or self.sure > 1.0)      # the eyes were sure already
+        return self.sure >= SURE or self.kind == "human" or gap < AT_ONCE and (self.n > 1 or self.sure > 1.0)      # the eyes were sure already
 
     def go(self, t):
         h, (a, b, c) = max(t - self.t, 0.0), self.P
@@ -214,6 +239,9 @@ class Thing:
         self.further = min(self.further + max((self.can if self.again else self.top) - self.speed, 0.0) * h, FURTHER) if self.speed or self.again else 0.0
         self.P = [a + 2 * h * b + h * h * c + JERKS * h ** 3 / 3, b + h * c + JERKS * h * h / 2, c + JERKS * h]
         self.D += SWAYS * h
+        if self.kind == "human":
+            self.P[0], self.D = self.P[0] + WALKS * h, self.D + WALKS * h
+        self.stays()
 
     def off(self, s, edge):
         """How far (cm) it is seen from where it should be. edge = it goes on beyond the edge of the picture: what is seen lies anywhere between its tail and its nose, so it can be nearer than it looks"""
@@ -251,18 +279,18 @@ class Thing:
         self.low, self.high = min(self.low + x * (self.d - self.low), self.d), max(self.high + x * (self.d - self.high), self.d)
         self.top, self.further = max(self.top - TOP_FALLS * (self.t - self.t_seen), self.v if self.P[2] < KNOWN_V ** 2 else 0.0), min(self.further, max(s - self.s, 0.0)) if edge and self.again else 0.0      # only a piece of it is seen: that may be its tail or its nose
         self.sure, self.n, self.t_seen, self.wrong, self.known, self.miss = min(self.sure + sure, 99.0), self.n + 1, self.t, 0, False, 0.0
+        self.stays()
 
 
 class Beside(Way):
-    """The way of the first lap past a thing that stands: a narrow place of the road. past = (first and last step, side: 1 = left of it, so far left (right) of the middle of the road our middle has to be there)"""
+    """The way of the first lap past a thing that stands: a narrow place of the road. past = for each of them (first and last step, side: 1 = left of it, so far left (right) of the middle of the road our middle has to be there)"""
 
     def __init__(self, *a, past, **k):
         self.past = past
         super().__init__(*a, **k)
 
     def edge(self, n, i):
-        a, b, side, need = self.past
-        return super().edge(n, i) + (FIRST_PRICE * np.maximum(need - side * n, 0) ** 2 if a <= i <= b else 0.0)
+        return super().edge(n, i) + sum(FIRST_PRICE * np.maximum(need - side * n, 0) ** 2 for a, b, side, need in self.past if a <= i <= b)
 
 
 class Rival:
@@ -271,6 +299,7 @@ class Rival:
         self.moves = False                                                          # the last car whose speed was known drove, it did not stand
         self.circle = None                                                         # the tightest bends to the left and to the right as they were measured with the wheels at the stop (1/cm)
         self.slower = None                                                          # the speeds of the planned way, and those of on_sight()
+        self.t_person = -1e9                                                         # when a person was seen for the last time
         self.way_met = -1e9
         self.tables, self.last, self.lines, self.t_beside, self.t_met = {}, None, None, -1e9, -1e9     # last = the way that act() steered on; lines = numbers of the planned way; when another car was beside us or behind us for the last time; when one was seen for the last time
         self.new()
@@ -282,6 +311,7 @@ class Rival:
         self.things, self.at, self.ring, self.t_stand = [], None, None, None         # where our car is along the road, counted on over the end of the lap; the lap; since when we wait behind a thing
         self.pose = None                                                             # time, place, direction and speed of our car in the last picture
         self.side, self.z, self.out, self.bad, self.word, self.room, self.t_behind = 0, None, None, 0, "", None, None      # 1 = passing on the left; the handles of the way it drives, and the step of the lap where they begin; until this step it has to be out from behind a car that drives; so many bad pictures; the least room beside it and to the line; since when it is behind a car
+        self.dodges = self.dodged = False                                            # it is on a way past small things now; it was in the picture before
         self.first, self.t_first = 0, None                                           # first lap: the side on which it drives past a thing that stands; since when it stands behind it
         self.tried, self.turn = {}, 1                                                # what came out for both sides, and when; the side that is tried next
         self.gap, self.n_none, self.fails, self.rolls, self.roll = 99.0, 0, 0, 0, 0.0               # cm from our nose to its tail; so many pictures without a way out; so many ways out that came to nothing; so often it rolled back; it wants to roll back now until so much is between them (0 = no)
@@ -289,6 +319,7 @@ class Rival:
     # ---- where is it?
     def look(self, t, seen, lane, road):
         """seen = the things in this picture, road = the known road (dict of race_driver.py). True: something is there, or the car is not yet back on its way"""
+        self.dodged, self.dodges = self.dodges, False
         if not seen and not self.things and self.z is None and not self.stood:
             if self.word:
                 self.word = ""
@@ -310,22 +341,27 @@ class Rival:
             q.go(t)
         for q in list(self.stood):
             far = 0.0 if S is None else (q[0] - self.at + S / 2) % S - S / 2
-            if NOSE < far < COMES and all(abs(z.s - self.at - far) > 2 * LONG for z in self.things):      # it stood there the last time
-                self.things.append(Thing(t, self.at + far, q[1], q[2], (2.0, 1.0), SURE)); self.things[-1].laps = q[3] + 1
+            if NOSE < far < COMES and all(self.apart(z.s - self.at - far, z.d - q[1], q[4]) for z in self.things):      # it stood there the last time
+                self.things.append(Thing(t, self.at + far, q[1], q[2], (2.0, 1.0), SURE, q[4])); self.things[-1].laps = q[3] + 1
                 self.stood.remove(q)
                 z = self.things[-1]
                 z.n, z.v, z.usual, z.known, z.slow, z.P[2] = STANDS_N, 0.0, 0.0, True, None, STANDS ** 2
+                z.stays()
         for q in seen:
-            self.sort_in(t, q, lane, road)
+            if q.get("kind", "car") == "car":
+                self.sort_in(t, q, lane, road)
+        self.sort_small(t, [q for q in seen if q.get("kind", "car") != "car"], lane, road)
         self.things = [q for q in self.things if self.still_there(t, q, lane, road, step)]
-        if any(q.sure >= SURE and not q.known and q.s - 0.5 * LONG < self.at + NOSE for q in self.things):
+        if any(q.kind == "human" for q in self.things):
+            self.t_person = t
+        if any(q.kind == "car" and q.sure >= SURE and not q.known and q.s - 0.5 * LONG < self.at + NOSE for q in self.things):
             self.t_beside = t
-        if float(lane.X[3]) > CRAWL and any(q.sure >= SURE and q.t_seen == t and not q.known and q.n >= FEW for q in self.things):       # only while our car drives: before the start it may be the hand that puts it down
+        if float(lane.X[3]) > CRAWL and any(q.kind == "car" and q.sure >= SURE and q.t_seen == t and not q.known and q.n >= FEW for q in self.things):       # only while our car drives: before the start it may be the hand that puts it down
             self.t_met, self.way_met = t, lane.way
         for q in self.things:
             if q.t_seen == t:
                 q.seen_from = self.pose[1:4]
-                if q.slow is None and q.n >= SHORT and (q.speed > CRAWL or q.usual < CRAWL):      # else nobody knows: in the last pictures before a bend hides it, it often seems to stand
+                if q.kind == "car" and q.slow is None and q.n >= SHORT and (q.speed > CRAWL or q.usual < CRAWL):      # else nobody knows: in the last pictures before a bend hides it, it often seems to stand
                     self.moves = q.speed > CRAWL
         self.watch(t, lane, road)
         return bool(self.things) or self.z is not None
@@ -336,7 +372,7 @@ class Rival:
         side it is, but hardly how far along the road, and nothing about its speed)"""
         if road["ring"] is None:
             return
-        q, old, f = min((q for q in self.things if q.t_seen == t and q.n > NEW_LOOKS and q.sure >= SURE and not q.known), key=lambda q: q.s, default=None), self.watched, None
+        q, old, f = min((q for q in self.things if q.kind == "car" and q.t_seen == t and q.n > NEW_LOOKS and q.sure >= SURE and not q.known), key=lambda q: q.s, default=None), self.watched, None
         if old in self.things and (old.t_seen < t and q is None or q is old and old.piece and self.side):
             f = self.foreseen(old, t, np.array([0.0, 0.15]), self.side)
         if f is not None:
@@ -440,7 +476,7 @@ class Rival:
 
     def may_back_up(self, t):
         """Not while it drives around another car: that way was compared with the lines already. And not when somebody is beside us or behind us, or was a moment ago"""
-        return not self.side and t - self.t_beside > CLEAR_S
+        return not self.side and not self.dodges and t - self.t_beside > CLEAR_S
 
     def corrected(self, t, X, road):
         """Our car finds out all the time that it is a little further on, or more to the side, than it believed. The other car was seen from there: its place is corrected by just as much"""
@@ -465,6 +501,7 @@ class Rival:
         if found is None:
             return
         s, d, half, err, edge = found
+        self.things = [z for z in self.things if z.kind == "car" or abs(z.s - s) > LONG or abs(z.d - d) > 2 * WIDE]      # what looked like a small thing or a person is a piece of a car
         sure = q["sure"] * (2 if "age" in q else 1)                                  # they have already waited until it was sure
         old = min(self.things, key=lambda z: z.far_from(s, d, edge), default=None)
         if old is not None and old.far_from(s, d, edge) < 1.0:
@@ -484,6 +521,45 @@ class Rival:
         if old is not None:                                                          # the same car: our own place was wrong
             new.sure, new.n, new.v, new.usual, new.slow, new.top, new.low, new.high = old.sure, old.n, old.v, old.usual, old.slow, old.top, d + old.low - old.d, d + old.high - old.d
             new.P[2], new.can, new.rest = min(old.P[2] + JERKS * (t - old.t), START_ERR ** 2), old.can, old.rest
+
+    @staticmethod
+    def apart(along, aside, kind):
+        """Are these two different things? For a car only the place along the road counts"""
+        return abs(along) > (2 * LONG if kind == "car" else ASIDE[0]) or kind != "car" and abs(aside) > ASIDE[1]
+
+    def sort_small(self, t, seen, lane, road):
+        """Small things and people: they stand side by side, so every look belongs to the nearest one that is known, and each of them is seen once in a picture"""
+        looks = [(q, *p) for q, p in ((q, self.small_one(q, lane, road)) for q in seen if not q.get("age", 0.0) > 0) if p is not None]
+        far = lambda z, s, d: max(abs(s - z.s) / (SAME_SMALL[0] + 3 * math.sqrt(z.P[0])), abs(d - z.d) / (SAME_SMALL[1] + 2 * math.sqrt(z.D)))
+        pairs, done, new = sorted(((far(z, s, d), i, j) for i, (_, s, d, *_) in enumerate(looks) for j, z in enumerate(self.things) if z.kind != "car"), key=lambda p: p[0]), set(), []
+        for x, i, j in pairs:
+            if x < 1.0 and i not in done and ("thing", j) not in done:
+                q, s, d, half, err = looks[i]
+                z = self.things[j]; z.kind = q["kind"]
+                z.see(s, d, half, err, 2 * q["sure"], False)
+                done |= {i, ("thing", j)}
+        for i, (q, s, d, half, err) in enumerate(looks):
+            if i in done:
+                continue
+            same = [z for z in self.things if z.kind == "car" and abs(z.s - s) < LONG and abs(z.d - d) < 2 * WIDE]
+            if any(z.speed > CRAWL and z.n >= FEW for z in same):                    # the lamps of a car that drives there
+                continue
+            new.append(Thing(t, s, d, half, err, SURE if same else 2 * q["sure"], q["kind"]))
+            self.things = [z for z in self.things if not any(z is k for k in same)]  # until now nobody knew what it was
+        self.things += new
+
+    def small_one(self, q, lane, road):
+        """What small.py saw -> (cm along the road, cm left of its middle, half its width, how unsure both places are), or None: it is not on the road"""
+        x, y, th = (float(z) for z in lane.X[:3])
+        h, mid, c, s = 0.5 * (q["left"] - q["right"]), 0.5 * (q["left"] + q["right"]), math.cos(th), math.sin(th)
+        a = q["ahead"] + h                                                           # it is as long as it is broad
+        at, side, head = self.project(road, x + c * a - s * mid, y + s * a + c * mid, lane.at + a)
+        half = min(max(h, CONE[0]) + CONE[1], CONE[2]) if q["kind"] == "object" else min(max(h, PERSON), CONE[2])
+        lines, turn, far = self.width(road, at, lane), turn_back(head - th), q["ahead"] - 3.0
+        if side - half > lines[0] + BESIDE or -side - half > lines[1] + BESIDE:
+            return None
+        c, s, a, b = abs(math.cos(turn)), abs(math.sin(turn)), ERR_AT[0] + ERR_AT[1] * far * far, ERR_SIDE[0] + ERR_SIDE[1] * far * far
+        return self.at + at - lane.at, side, half, (math.hypot(a * c, b * s) + ERR_BEND[0] * s, math.hypot(a * s, b * c) + ERR_BEND[1] * s)
 
     def found_again(self, t, s, d):
         """Is it the one that was given up a moment ago?"""
@@ -536,11 +612,11 @@ class Rival:
     def still_there(self, t, q, lane, road, step):
         """step = s since the picture before"""
         far = q.s - self.at
-        if far + 0.5 * LONG < -TAIL - GONE_CM - q.further or far < 0 and t - q.t_seen > BESIDE_S:
-            if q.n >= (STOOD if q.laps else STOOD_N) and not q.speed and q.usual < STOOD_V and self.ring is not None and (not q.known or q.way < 0.5 * LOOK_CM and q.laps < 2):      # seen in this lap, or else nobody could look there
-                self.stood = [z for z in self.stood if abs((z[0] - q.s + self.ring / 2) % self.ring - self.ring / 2) > 2 * LONG][-3:] + [(q.s % self.ring, q.d, q.half, q.laps if q.known else 0)]
+        if far + 0.5 * q.long < -TAIL - GONE_CM - q.further or far < 0 and t - q.t_seen > BESIDE_S:
+            if q.kind != "human" and q.n >= (STOOD if q.laps else STOOD_N if q.kind == "car" else SMALL_N) and not q.speed and q.usual < STOOD_V and self.ring is not None and (not q.known or q.way < 0.5 * LOOK_CM and q.laps < 2):      # seen in this lap, or else nobody could look there
+                self.stood = [z for z in self.stood if self.apart((z[0] - q.s + self.ring / 2) % self.ring - self.ring / 2, z[1] - q.d, q.kind)][-3 if q.kind == "car" else -7:] + [(q.s % self.ring, q.d, q.half, q.laps if q.known else 0, q.kind)]
             return False
-        if road["ring"] is None and q.n < FIRST_SIGHT[0] and t - q.t_seen > FIRST_SIGHT[2] and far - 0.5 * LONG - NOSE > FIRST_SIGHT[1]:
+        if road["ring"] is None and q.n < FIRST_SIGHT[0] and t - q.t_seen > FIRST_SIGHT[2] and far - 0.5 * q.long - NOSE > FIRST_SIGHT[1]:
             return False
         inside = self.in_sight(q, lane, road)
         if q.known and not inside:                                                   # it is known from the last lap: nobody can say yet that it is gone
@@ -551,9 +627,9 @@ class Rival:
             inside = not self.hold_back(q, lane, road)
         if inside and q.t_seen < t:
             stands = abs(float(lane.X[3])) < STILL[0]
-            q.miss += step * (STAYED[2] if stands and self.same_view(q) else STILL[1] if stands and q.n >= FEW and not q.known else 1.0)
+            q.miss += step * (STAYED[2] if stands and self.same_view(q) else STILL[1] if stands and q.n >= FEW and not q.known and q.kind == "car" else 1.0)
             q.way += step * max(float(lane.X[3]), 0.0) if far < 38.0 else 0.0
-        elif q.t_seen < t and not q.known and (self.same_view(q) or not self.side and -LONG < far < SEEN[0] and (q.n < FEW or abs(q.d - self.project(road, float(lane.X[0]), float(lane.X[1]), lane.at)[1]) < 2 * WIDE)):      # or it would have to be under our nose: there the eyes see a car, too
+        elif q.t_seen < t and not q.known and (self.same_view(q) or not self.side and not self.dodged and -LONG < far < SEEN[0] + (0.0 if q.kind == "car" else 1.5) and (q.n < FEW or abs(q.d - self.project(road, float(lane.X[0]), float(lane.X[1]), lane.at)[1]) < 2 * WIDE)):      # or it would have to be under our nose: there the eyes see a car, too
             q.miss += step * (STAYED[2] if q.n >= FEW else 1.0)
         if q.miss > (LOOK_S if q.known else GONE_S if q.sure >= SURE else 0.25) or q.known and q.way > LOOK_CM:
             self.lost = q if q.sure >= SURE else self.lost
@@ -599,19 +675,24 @@ class Rival:
         x, y, th = (float(z) for z in lane.X[:3])
         a, b = float(road["x"][i]) - math.sin(road["th"][i]) * q.d - x, float(road["y"][i]) + math.cos(road["th"][i]) * q.d - y
         a, b = a * math.cos(th) + b * math.sin(th), b * math.cos(th) - a * math.sin(th)
-        return SEEN[0] < a < SEEN[1] and abs(b) < math.tan(SEEN[2]) * (a - 3.0)
+        return SEEN[0] < a < (SEEN[1] if q.kind == "car" else SEES_SMALL) and abs(b) < math.tan(SEEN[2]) * (a - 3.0)
 
     def next_one(self, then, s):
         """The one that our car meets next (or is just beside)"""
-        q = [q for q in self.things if q.real(q.at(then) - 0.5 * LONG - s - NOSE) and not q.done and q.at(then) + 0.5 * LONG > s - TAIL - PAST - q.doubt - q.further - 1.0]
+        q = [q for q in self.things if q.real(q.at(then) - 0.5 * q.long - s - NOSE) and not q.done and q.at(then) + 0.5 * q.long > s - TAIL - (PAST if q.kind == "car" else -0.5) - q.doubt - q.further - 1.0]
         return min(q, key=lambda q: q.at(then), default=None)
+
+    @staticmethod
+    def named(q):
+        """For the screen"""
+        return dict(car="CAR AHEAD", object="OBJECT AHEAD", human="HUMAN: STOP")[q.kind]
 
     def notes(self):
         """For the screen (car = the word) and for drive.csv; empty if nothing is there"""
         if not self.things:
             return {}
         q = min(self.things, key=lambda q: abs(q.s - self.at))
-        return dict(car=self.word, car_gap=float(q.s - 0.5 * LONG - self.at - NOSE), car_v=float(q.speed), car_side=float(q.d), car_seen=q.n, **(dict(car_room=float(self.room[0]), car_line=float(self.room[1])) if self.side and self.room else {}), **(self.foretells(q) if q is self.watched else {}))
+        return dict(car=self.word, car_gap=float(q.s - 0.5 * q.long - self.at - NOSE), car_v=float(q.speed), car_side=float(q.d), car_seen=q.n, **(dict(car_kind=q.kind, car_many=len(self.things)) if q.kind != "car" else {}), **(dict(car_room=float(self.room[0]), car_line=float(self.room[1])) if (self.side or self.dodges) and self.room else {}), **(self.foretells(q) if q is self.watched else {}))
 
     # ---- behind it
     @staticmethod
@@ -628,12 +709,21 @@ class Rival:
         if q is None:
             self.t_first = None
             return None
-        gap = q.at(then) - 0.5 * LONG - s - NOSE
-        self.word = "CAR AHEAD" if gap < FAR else ""
+        gap = q.at(then) - 0.5 * q.long - s - NOSE
+        self.word = self.named(q) if gap < FAR else ""
+        if q.kind == "human":                                                        # a full stop, whatever comes behind that place
+            most = self.follow(gap, 0.0, STOPS_FOR, HARD)
+            return most if most > CRAWL else 1.0
         if q.n < FIRST_SIGHT[0] and gap > FIRST_SIGHT[1]:
             return max(self.follow(gap, q.slowest, GAP_LEARN[int(q.slowest < CRAWL)]), CALM_V)
         self.t_first = None if q.speed > CRAWL or gap > GAP_STANDS + 8.0 else then if self.t_first is None and v < CRAWL else self.t_first
-        if q.speed < CRAWL and plan is not None:                                     # it leaves enough room beside our way: slowly past it
+        if q.kind == "object":                                                       # drive on, past it
+            room, side = self.leaves(q, plan) if plan is not None else (None, 0)
+            waited = 0.0 if self.t_first is None else then - self.t_first
+            if room is None and gap > CONE_FIRST[1] or room is not None and room > CONE_GOOD[0] - 0.2 or waited > CONE_WAITS:
+                self.word = self.word if room is None or gap > FAR else "PASS LEFT" if side > 0 else "PASS RIGHT"
+                return self.follow(gap, CONE_FIRST[0], CONE_FIRST[1]) if gap > CONE_FIRST[1] else CONE_FIRST[0]
+        elif q.speed < CRAWL and plan is not None:                                   # it leaves enough room beside our way: slowly past it
             room, side = self.leaves(q, plan)
             if room is not None and room > (FIRST_LEAST if gap > 0.0 else TOUCH):
                 self.word = "" if gap > FAR else "PASS LEFT" if side > 0 else "PASS RIGHT"
@@ -653,7 +743,8 @@ class Rival:
     @staticmethod
     def leaves(q, plan):
         """So much room is between the thing and our car when it drives this way (cm), and on which side of it we are then (1 = left). None: our way does not come to it yet"""
-        x = np.arange(q.s - LONG - FIRST_CM, q.s + LONG + FIRST_CM, 1.0)
+        long = 0.5 * (LONG + q.long)
+        x = np.arange(q.s - long - FIRST_CM, q.s + long + FIRST_CM, 1.0)
         x = x[(x > plan[0][0] + MIDDLE) & (x < plan[0][-1])]
         if not len(x):
             return None, 0
@@ -666,7 +757,9 @@ class Rival:
         at, side = where our car is (cm along the road, cm left of its middle)"""
         was, self.first = self.first, 0
         q = self.next_one(then, at)
-        if q is None or q.speed > CRAWL or q.sure < SURE or q.n < FIRST_SIGHT[0]:
+        if q is not None and q.kind == "object":
+            return self.small_places(then, s0, sides, at, side)
+        if q is None or q.kind == "human" or q.speed > CRAWL or q.sure < SURE or q.n < FIRST_SIGHT[0]:
             return None
         a, b = (int(math.floor((q.s + z - MIDDLE - s0) / STEP)) for z in (-LONG - FIRST_CM, LONG + FIRST_CM))
         if b < 0 or a >= len(sides[0]) - 1:
@@ -681,7 +774,101 @@ class Rival:
         if free[z < 0][0] < 0.0 and not beside:
             return None
         self.first = z
-        return a, b, z, free[z < 0][1] + min(free[z < 0][0], 0.0)                    # already beside it, and too little room: the line counts more
+        return [(a, b, z, free[z < 0][1] + min(free[z < 0][0], 0.0))]                # already beside it, and too little room: the line counts more
+
+    # ---- small things: on, past them
+    def small(self, then, s):
+        """The small things that our car meets next, up to the next car or person"""
+        there = [z for z in self.things if not z.done and z.real(z.at(then) - 0.5 * z.long - s - NOSE) and z.at(then) + 0.5 * z.long > s - TAIL - 0.5]
+        end = min((z.at(then) for z in there if z.kind != "object"), default=1e9)
+        return sorted((z for z in there if z.kind == "object" and z.s < end), key=lambda z: z.s)[:MANY]
+
+    @staticmethod
+    def choose(Z, lines, at, aside, line, apart):
+        """On which side of each of them (1 = left)? Z = small things in the order in which we meet them, lines = for each of them (our planned way there, cm left of the middle of the road; cm to its left line; to its right line),
+        at, aside = where our car is now, so far beside its planned way, line = our middle stays so far from the lines, apart = so much between a thing and our car (cm). -> [(price, sides, so much room is missing)], the best first"""
+        out = []
+        for hands in itertools.product((1, -1), repeat=len(Z)):
+            need = [z.half + WIDE + apart for z in Z]
+            low = [z.d + n if h > 0 else line - q[2] for z, n, q, h in zip(Z, need, lines, hands)]
+            high = [q[1] - line if h > 0 else z.d - n for z, n, q, h in zip(Z, need, lines, hands)]
+            price, worst, was = CONE_PRICE[2] * sum(z.hand not in (0, h) for z, h in zip(Z, hands)), 0.0, (at, aside)
+            for i, z in enumerate(Z):
+                near = [j for j, k in enumerate(Z) if abs(k.s - z.s) < NOSE + TAIL + z.half + k.half]      # our car is beside all of these at the same time
+                a, b, mid = max(low[j] for j in near), min(high[j] for j in near), lines[i][0]
+                short, off = max(a - b, 0.0), (min(max(mid, a), b) if a <= b else 0.5 * (a + b)) - mid
+                price += off ** 2 + CONE_PRICE[1] * short * (1.0 + short) + CONE_PRICE[0] * ((off - was[1]) / max(z.s - was[0], 4.0)) ** 2
+                worst, was = max(worst, short), (z.s, off)
+            out.append((price, hands, worst))
+        return sorted(out, key=lambda q: q[0])
+
+    def small_places(self, then, s0, sides, at, side):
+        """First lap: the same, before there is a planned way -> the numbers for Beside"""
+        n = len(sides[0])
+        Z = [z for z in self.small(then, at) if z.s - MIDDLE - s0 < (n - 2) * STEP]
+        if not Z:
+            return None
+        waited = self.t_first is not None and then - self.t_first > FIRST_S
+        apart, line = CONE_FIRST[2] if waited else APART, FIRST_ROOM[0][1]
+        k = [min(max(int((z.s - MIDDLE - s0) / STEP), 0), n - 1) for z in Z]
+        _, hands, short = self.choose(Z, [(0.0, float(sides[0][i]), float(sides[1][i])) for i in k], at, side, line, apart)[0]
+        out = []
+        for z, hand in zip(Z, hands):
+            z.hand, long = hand, 0.5 * (LONG + z.long) + FIRST_CM
+            a, b = (int(math.floor((z.s + q - MIDDLE - s0) / STEP)) for q in (-long, long))
+            if b >= 0 and a < n - 1:
+                out.append((a, b, hand, hand * z.d + z.half + WIDE + apart))
+        self.first = Z[0].hand if short < 0.6 else 0
+        return out or None
+
+    def slalom(self, W, road, then, s, v, side):
+        """One smooth way past the small things of the next 140 cm, slower beside them if there is little room. None: there is no good one. What comes behind them, a car or a person, is not forgotten"""
+        n, c = W["n_"], W["c"]
+        Z = [z for z in self.small(then, s) if z.s < W["s"][-2 * KNOT]]
+        if not Z:
+            return None
+        k = [min(int(np.searchsorted(W["s"], z.s - MIDDLE)), n - 1) for z in Z]
+        aside, best = 0.0 if side is None else side - float(W["n"][c]), None
+        for _, hands, short in self.choose(Z, [(float(W["n"][i]), float(W["left"][i]), float(W["right"][i])) for i in k], s, aside, LINE, APART)[:2]:
+            rows = [(z, h, self.beside(W, z, h, then, np.zeros(n), np.full(n, max(v, CRAWL)))) for z, h in zip(Z, hands)]
+            rows = [(z, h, *on[:5], np.full(len(on[0]), float(h))) for z, h, on in rows if on is not None]
+            if not rows:
+                return None
+            on = tuple(np.concatenate(q) for q in list(zip(*rows))[2:])
+            P = self.judge(W, self.shape(W, W["z"], on, on[5], FIRST_ROUNDS if any(z.hand != h for z, h in zip(Z, hands)) else ROUNDS), None, (*on[:5], -99.0), on[5])
+            e, _, sn, at, _ = self.bends(W, P["z"])
+            mid, moved = at + MIDDLE * sn, np.abs(e) > 0.15
+            moved[:c] = False
+            line = np.minimum(W["left"] - mid, W["right"] + mid)
+            P["line"] = float(line[moved].min()) if moved.any() else 9.0             # where the planned way is not changed, it is as near to a line as it was planned
+            best = best or (P, rows, sn, at, moved, line)
+            if self.enough(P, CONE_GOOD):
+                break
+        else:
+            P, rows, sn, at, moved, line = best
+            gap = rows[0][0].s - 0.5 * rows[0][0].long - s - NOSE
+            if gap > 0.0 and not self.too_late(W, P, gap, v):
+                return None
+        for z, *_ in rows:                                                           # it can not stop before this one any more: braking beside it is of no use (28 Dec, 60.8 s: it saw the third cone 3 cm before its nose, and stood on the brake)
+            gap = z.s - 0.5 * z.long - s - NOSE
+            z.late = gap < 0.0 or self.too_late(W, P, gap, v) if z.late is None else z.late
+        most = np.full(n, 999.0)
+        for z, h, j, front, back, a, b, _ in rows:
+            z.hand = h
+            if z.late:
+                continue
+            room = float(np.minimum(h * (at[j] + W["off"][j] + front * sn[j]) - a, h * (at[j] + W["off"][j] + back * sn[j]) - b).min())
+            near = (z.s - W["s"] < NOSE + CONE_CM + z.half) & (z.s - W["s"] > -TAIL - z.half)
+            most[near] = np.minimum(most[near], min(np.interp(room, *CONE_V), np.interp(float(line[j].min()), *CONE_LINE) if moved[j].any() else 999.0))
+        q = min((z for z in self.things if z.kind != "object" and not z.done and z.s > s and z.real(z.at(then) - s - NOSE)), key=lambda z: z.s, default=None)
+        goal = self.speeds(W, P["k"], P["d"], q, then, self.keeps(q), None, most, slows=HARD if q is not None and q.kind == "human" else SLOWS)[0]
+        self.z, self.dodges, self.room, self.word = (P["z"], W["i0"]), True, (P["room"], P["line"]), self.word if self.gap > FAR else "PASS LEFT" if rows[0][1] > 0 else "PASS RIGHT"
+        return self.made(W, road, P, goal, rows[0][0])
+
+    @staticmethod
+    def keeps(q):
+        """So far (cm) our nose stays behind it"""
+        return None if q is None else STOPS_FOR if q.kind == "human" else GAP if q.slowest > CRAWL else GAP_STANDS
 
     def laps(self, s):
         """From cm of the lap to the cm that this file counts with"""
@@ -820,7 +1007,7 @@ class Rival:
             T = np.minimum(T, STAYS_S)
         gap, soon = q.at(then) + q.speed * T - W["s"], PER_V * np.minimum(np.abs(now - q.speed), 60.0) + PER_BEND * np.minimum(np.abs(W["turn"]), 0.15) + q.doubt + (min(UNSURE[0] + UNSURE[1] * q.speed, UNSURE[2]) * np.minimum(T, 3.0) if q.speed > CRAWL else 0.0)
         most = gap + (q.most - q.speed) * T + q.further                              # there it is if it drives as fast as it can
-        if q.speed < CRAWL and not q.again:
+        if q.kind == "car" and q.speed < CRAWL and not q.again:
             most = most + np.where(W["left" if side > 0 else "right"] - side * q.d - q.half - WIDE - LINE > WIDE_ROAD[0], DRIVES_OFF, 0.0)
         on = np.nonzero((gap - 0.5 * q.long < NOSE + BEFORE + soon) & (most + 0.5 * q.long > -TAIL - BEHIND - soon) & (T < 90))[0]
         on = on[on >= W["c"]]
@@ -831,7 +1018,7 @@ class Rival:
         front = np.clip(most[on] + 0.5 * q.long + BEHIND + soon, -TAIL, NOSE)
         back = np.clip(gap - 0.5 * q.long - BEFORE - soon, -TAIL, NOSE)
         out = np.maximum(side * turn, 0)                                             # in a bend the corners of a straight car stick out
-        need = side * q.d + q.nearer(side) + q.half + WIDE + 0.5 * (0.5 * LONG) ** 2 * np.maximum(-side * turn, 0) + BENDY * np.minimum(np.abs(turn), 0.12)
+        need = side * q.d + q.nearer(side) + q.half + WIDE + 0.5 * (0.5 * q.long) ** 2 * np.maximum(-side * turn, 0) + BENDY * np.minimum(np.abs(turn), 0.12)
         if q.speed > CRAWL:
             need = need + np.clip(WIDE_ROAD[1] * (W["left" if side > 0 else "right"][on] - need - LINE - WIDE_ROAD[0]), 0.0, WIDE_ROAD[2])
         return on, front, back, need + 0.5 * out * front ** 2, need + 0.5 * out * back ** 2, end
@@ -948,16 +1135,25 @@ class Rival:
         q = self.next_one(then, s)
         self.word, self.roll, self.gap, self.first = "", 0.0, 99.0, 0
         if q is not None:
-            gap = self.gap = q.at(then) - 0.5 * LONG - s - NOSE
-            self.word = "CAR AHEAD" if gap < FAR else ""
+            gap = self.gap = q.at(then) - 0.5 * q.long - s - NOSE
+            self.word = self.named(q) if gap < FAR else ""
         else:
             self.rolls = self.fails = 0
         if self.z is None and self.side == 0 and (q is None or self.far_off(road, q, gap, s, v)):
             return self.free(road)
         W = self.window(road, s, v, side, a)
         W["bendy"] = BENDY_LINE if q is not None and q.speed > CRAWL else 0.0
-        if q is not None and (gap < -LONG - NOSE - TAIL - PAST - q.doubt - q.further or q.speed > CRAWL and gap < -HALF and side is not None and abs(side - q.d) < q.half + WIDE):      # past it. Or our car is where it would have to be: then it is behind us
+        if q is not None and q.kind == "object" and self.side == 0:                  # small things: on, past them
+            new = self.slalom(W, road, then, s, v, side)
+            if new is not None:
+                return new
+        if q is not None and (gap < -q.long - NOSE - TAIL - PAST - q.doubt - q.further or q.speed > CRAWL and gap < -HALF and side is not None and abs(side - q.d) < q.half + WIDE):      # past it. Or our car is where it would have to be: then it is behind us
             q.done, q = True, None
+        person = min((z for z in self.things if z.kind == "human" and z.s + z.half > s + NOSE - 2.0), key=lambda z: z.s, default=None)
+        if person is not None and (q is None or q.kind != "object"):                 # a full stop, on the planned way, and no pass before that
+            self.side, self.tried, self.bad, first = 0, {}, 0, person if q is None or gap < 0.0 or q.s > person.s else q
+            self.word = self.named(first)
+            return self.home(W, road, first, then)
         if q is None:
             self.side, self.word = 0, ""
             return self.home(W, road, None, then)
@@ -977,7 +1173,7 @@ class Rival:
             self.side, self.bad, self.out = 1 if side > q.d else -1, 0, W["i0"] + W["c"]      # it is beside us: not behind it, that would be braking right in front of it
         drives = q.speed > CRAWL
         P = self.way_past(W, q, self.side, then, self.z, waits or not drives and gap < 0.0)
-        if drives and P["long"] == 0.0 and gap < -LONG - NOSE - TAIL:                # past it, and they do not come beside each other any more: that is over, for good
+        if drives and P["long"] == 0.0 and gap < -q.long - NOSE - TAIL:                # past it, and they do not come beside each other any more: that is over, for good
             q.done, self.side, self.word = True, 0, ""
             return self.home(W, road, None, then)
         fine = self.enough(P, waits or STILL_GOOD)
@@ -1036,7 +1232,7 @@ class Rival:
         for side in (1, -1):
             on = self.beside(W, q, side, then, T, now)
             if on is None:                                                           # far enough before us, or behind us already
-                gap = q.at(then) - 0.5 * LONG - W["s"][W["c"]] - NOSE
+                gap = q.at(then) - 0.5 * q.long - W["s"][W["c"]] - NOSE
                 return 0 if gap > GAP or gap < -HALF else None
             if self.judge(W, W["z"], None, on, side)["room"] > APART:
                 return side
@@ -1068,15 +1264,15 @@ class Rival:
 
     def home(self, W, road, q, then, P=None):
         """On the planned way or back to it; q = behind this thing, P = this way"""
-        keep, most = None if q is None else GAP if q.slowest > CRAWL else GAP_STANDS, 999.0
+        keep, most, slows = self.keeps(q), 999.0, HARD if q is not None and q.kind == "human" else SLOWS
         if keep == GAP_STANDS and q.hid > PEEK_S:
             keep, most = self.peeks(q), PEEK_V
         if self.z is None:
-            return self.free(road) if q is None else self.made(W, road, None, self.speeds(W, W["k"], W["d"], q, then, keep, None, most)[0], q)
+            return self.free(road) if q is None else self.made(W, road, None, self.speeds(W, W["k"], W["d"], q, then, keep, None, most, slows=slows)[0], q)
         if P is None:
-            P = self.judge(W, self.shape(W, W["z"], None, 0, ROUNDS)) if q is None else self.drop_back(W, q, then)
+            P = self.judge(W, self.shape(W, W["z"], None, 0, ROUNDS)) if q is None or q.kind == "human" else self.drop_back(W, q, then)
         self.z = (P["z"], W["i0"]) if np.abs(P["e"][W["c"]:]).max() > 0.15 else None
-        return self.made(W, road, P, self.speeds(W, P["k"], P["d"], q, then, keep, None, most)[0], q)
+        return self.made(W, road, P, self.speeds(W, P["k"], P["d"], q, then, keep, None, most, slows=slows)[0], q)
 
     def free(self, road):
         """The road as it is"""

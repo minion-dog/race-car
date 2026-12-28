@@ -32,7 +32,7 @@ from lane import AHEAD, BEND, BRAKE_S, DOWN_S, GAS, GAS_LATER, KEEP_BEND, LAG, L
 from beat import Beat
 from moved import Moved
 from place import Place, Ring
-from rival import NOSE, WIDE as OUR_HALF, CRAWL, CUT_BEHIND, MET_S, ROLL, ROLL_BENDS, ROLL_FAST, ROLL_LEAST, ROLL_LONG, ROLL_ROOM, ROLL_STOPS, SIGHT_V, Beside, Further, Rival
+from rival import NOSE, WIDE as OUR_HALF, CRAWL, CUT_BEHIND, MET_S, ROLL, ROLL_BENDS, ROLL_FAST, ROLL_LEAST, ROLL_LONG, ROLL_ROOM, ROLL_STOPS, PERSON_V, SIGHT_V, Beside, Further, Rival
 from seen import line_points
 from survey import Survey
 from turned import Turned
@@ -1467,6 +1467,8 @@ class RaceDriver:
         if road is self.track and self.rival.slows(t, self.lane):                      # another car is somewhere on this road: only so fast that it can still stop when the eyes see it
             road = self.rival.on_sight(road)
             goal, soon = (min(q, SIGHT_V, float(road["v"][int(j) % len(road["v"])])) for q, j in ((goal, i), (soon, i + LEAD_S * X[3] / STEP)))
+        if t - self.rival.t_person < MET_S:                                          # people are on this road: only so fast that it can still stop when the eyes see somebody
+            goal, soon = min(goal, PERSON_V), min(soon, PERSON_V)
         off = abs(side - road["side"][int(s * road["scale"] / STEP) % len(road["v"])])
         if off > 2.0:                                                                # beside the planned way: slower until it is back, if a line is near
             goal = max(min(goal, self.g["learn"][0]), goal * (1 - 0.15 * self.near_line(road, s, side, X[3] * math.sin(a)) * (off - 2.0)))

@@ -80,13 +80,13 @@ class OthersTest(unittest.TestCase):
 BESIDE = [(ahead, side * aside) for ahead, aside in ((24.0, 10.5), (26.0, 15.0), (30.0, 9.0)) for side in (1, -1)]       # a car beside the road: cm ahead, cm to the left of the dashes
 
 
-def picture(car: tuple[float, float] | None) -> np.ndarray:
-    """What our camera sees on a straight road. car: another car stands there: its tail is so far in front of our rear axle, its middle so far to the left (cm)."""
+def picture(car: tuple[float, float] | None, ends: float = 120.0, floor: float = PAPER) -> np.ndarray:
+    """What our camera sees on a straight road. car: another car stands there: its tail is so far in front of our rear axle, its middle so far to the left (cm). ends: there the board ends (cm), and behind it lies a floor of this brightness."""
     column, row = np.meshgrid(np.arange(WIDTH) + 0.5, np.arange(HORIZON, HEIGHT) + 0.5)
     ahead, left = lane.floor(column, row)
     ink = (np.abs(left) < 0.35) & (ahead % EVERY_CM < DASH_CM) | (np.abs(np.abs(left) - LINE_CM) < 0.35)
     whole = np.full((HEIGHT, WIDTH), PAPER)
-    whole[HORIZON:] = np.where((ahead > 0) & (ahead < 120), PAPER - INK * ink, PAPER)
+    whole[HORIZON:] = np.where((ahead > 0) & (ahead < ends), PAPER - INK * ink, floor)
     whole = np.clip(whole + np.random.default_rng(3).normal(0, NOISE, whole.shape), 0, 255).astype(np.uint8)
     img = cv2.cvtColor(whole, cv2.COLOR_GRAY2BGR)
     if car is not None:

@@ -4,6 +4,7 @@ How: the picture is unrolled, so that a column is one direction and a row is one
 touches the floor it covers the paper in its column up to the horizon. Lines and dashes lie flat: behind them the paper goes on. So for each direction we look how far the
 paper goes. Where it ends much earlier than on both sides next to it, and on our own road, there a thing stands."""
 import math
+import os
 import cv2
 import numpy as np
 
@@ -19,9 +20,12 @@ FAR = 50.0                                                    # cm: further away
 EDGE = 32.0                                                   # cm: so near a thing may stand right at the edge of the board
 TWICE, NEAR_CM = 2, 17.0                                      # when another car was met a moment ago: seen so often is enough, so near before our rear axle (cm)
 WINDOW, NEEDED, KEEP = 5, 3, 0.35                             # seen in 3 of 5 pictures; kept for 0.35 s when it is not seen
+FOUR, LEGS_S = 4, 0.45                                        # a slim body with two legs is a person after so many looks in so many seconds: a line that ends right below the shoe of somebody behind the board looks like that, too, but only once or twice
 BACK, LATER = 1.5, 8.0                                        # a thing that was sure and is seen again within so many seconds (in a tight bend it is beside the picture for a while) is sure after two pictures; the second: as long as the program knows that it is there
 SIGHT = 0.5                                                   # so well (lane.quality) must we see our own road before we look for things on it
 STRIP, STRIP_CM, OURS = 5.0, 30.0, 2.4                        # no road is known: half the width of the strip before our car that is looked at instead, how long it is; a thing that reaches so near to the middle of our way is in our way (cm)
+VOTES = 3, 0.5                                                # a person: seen with legs so often, and at least so many times for every look that saw a car
+LAMPS = 1.0, 10.0, 5.0                                        # the lamps of a car colour the paper around it: for so long (s) after it was seen there are no small things and no people so near to it (cm along the road, sideways)
 INSIDE = 1.0                                                  # so far (cm) before both lines of our road the paper has to end in the second look: what ends at a line or beyond it is the floor beside the board
 
 
@@ -70,6 +74,10 @@ class Others:
     def __init__(self):
         self.view, self.paper, self.sure, self.tracks, self.raw, self.why = None, None, False, [], [], []
         self.expected = True                                                                       # a thing may be cut by the edge of the picture: behind a tight turn it is seen like that first
+        self.small, self.clear = None, False                                                       # the eyes for small things and people; clear: in this picture there was paper enough to compare with
+        if os.environ.get("RACE_SMALL") == "1":                                                    # only when the program was started for that
+            from small import Small                                                                # here and not above: small.py takes its tools from this file
+            self.small = Small()
         self.met = False                                                                           # another car was seen a moment ago: it is somewhere on this road (rival.py says so)
 
     def look(self, img, t, floor, known, strip=None):
@@ -79,11 +87,35 @@ class Others:
             v = self.view = View(floor)
         self.sure = any(k["sure"] and not k["away"] and t - k["t"] < KEEP for k in self.tracks)                      # was something there just now?
         ready = known is not None and (known.get("sight", 1.0) > SIGHT or self.sure)               # in a hand or beside the board there is no road on which anything could stand
+        self.clear = False
         self.raw = self.find(v, img, known) if ready else []
+        if self.clear and self.small is not None:
+            self.raw = self.with_small(self.raw, self.small.find(self, v, known))
         if strip is not None and not self.raw:
             self.raw = [z for z in self.find(v, img, strip) if z["left"] > -OURS and z["right"] < OURS]
             known = strip if self.raw or known is None else known
         return self.follow(t, known)
+
+    @staticmethod
+    def with_small(found, small):
+        """Cars and other broad things (found), and what small.py sees. In the same direction it is the same thing: a person if it has legs, else what it was"""
+        same = lambda a, b: min(a["columns"][1], b["columns"][1]) >= max(a["columns"][0], b["columns"][0])
+        people = [z for z in small if z["kind"] == "human"]
+        return [dict(z, kind="human") if any(same(z, p) and p["legs"] == 2 for p in people) else z for z in found] + [z for z in small if not any(same(z, k) for k in found) and (z in people or not any(same(z, p) for p in people))]
+
+    @staticmethod
+    def kind(votes):
+        """What all looks at it say"""
+        car, small, human = (votes.get(k, 0) for k in ("car", "object", "human"))
+        return "human" if human >= VOTES[0] and human > VOTES[1] * car else "object" if small > car else "car"
+
+    def enough(self, k, z, t):
+        """Is it there for sure after this look?"""
+        if z.get("legs") == 2:
+            k["two"] = [q for q in k["two"] if t - q < LEGS_S] + [t]
+        if z.get("legs") and "car" not in k["votes"] and "object" not in k["votes"]:               # nothing but legs so far
+            return len(k["two"]) >= FOUR
+        return sum(k["seen"]) >= (TWICE if self.met and z["ahead"] < NEAR_CM else NEEDED)
 
     def find(self, v, img, known):
         flat = v.unroll(img)
@@ -94,7 +126,7 @@ class Others:
             return []
         dark = cv2.bitwise_not(cv2.inRange(flat, cv2.convertScaleAbs(paper, alpha=DARK), WHITE)) & v.seen          # 1 where at least one colour is too dark for paper
         odd = cv2.bitwise_not(cv2.inRange(flat, cv2.convertScaleAbs(paper, alpha=ODD[0]), cv2.convertScaleAbs(paper, alpha=ODD[1]))) & v.seen      # 1 where it does not look like paper: a white car has a dark foot, but only a slightly other colour
-        self.dark, self.odd, self.flat, self.paper, self.thin, self.why = dark, odd, flat, paper, None, []
+        self.dark, self.odd, self.flat, self.paper, self.thin, self.why, self.clear = dark, odd, flat, paper, None, [], True
         end, before = columns(dark)                                                                # for each column: how many dark cells above this row
         foot = dark[UP:] > 0
         foot = foot & (end - before[FOOT[0]] >= FOOT[1])
@@ -242,19 +274,24 @@ class Others:
         free = list(self.raw)
         for k in sorted(self.tracks, key=lambda k: -k["t"]):                                        # those that were seen last choose first
             dt = t - k["t"]; s, side = k["place"][0] + k["speed"] * dt, k["place"][1]
-            fit = [z for z in free if (k["sure"] or self.expected or not z["cut"]) and abs(less(z["place"][0] - s)) < 7 + 0.06 * z["ahead"] + min(40 * dt, 15) and abs(z["place"][1] - side) < 3.5 + 2 * abs(z["cut"]) + min(30 * dt, 5)]
+            fit = [z for z in free if (z.get("legs") != 1 or k["sure"] and k["kind"] == "human") and (k["sure"] or self.expected or not z["cut"]) and abs(less(z["place"][0] - s)) < 7 + 0.06 * z["ahead"] + min(40 * dt, 15) and abs(z["place"][1] - side) < 3.5 + 2 * abs(z["cut"]) + min(30 * dt, 5)]
             k["seen"] = (k["seen"] + [bool(fit)])[-WINDOW:]
             if fit:
-                z = min(fit, key=lambda z: abs(less(z["place"][0] - s)))
+                z = min(fit, key=lambda z: abs(less(z["place"][0] - s)) + (abs(z["place"][1] - side) if "kind" in z else 0.0))      # small things stand side by side
                 z["place"] = s + less(z["place"][0] - s), z["place"][1]
-                free.remove(z); k.update(t=t, place=z["place"], thing=z, away=dt > KEEP, sure=k["sure"] or sum(k["seen"]) >= (TWICE if self.met and z["ahead"] < NEAR_CM else NEEDED), past=k["past"] if z["cut"] else (k["past"] + [(t, z["place"][0])])[-9:])
+                free.remove(z); k.update(t=t, place=z["place"], thing=z, away=dt > KEEP, sure=k["sure"] or self.enough(k, z, t), past=k["past"] if z["cut"] else (k["past"] + [(t, z["place"][0])])[-9:])
                 k["speed"] = speed(k["past"])
+                if z.get("legs") != 1:                                                              # from the side a person has one leg: that only says that somebody whom we know still stands there
+                    k["votes"][z.get("kind", "car")] = k["votes"].get(z.get("kind", "car"), 0) + 1; k["kind"] = self.kind(k["votes"])
         long = LATER if self.met else BACK
-        self.tracks = [k for k in self.tracks if t - k["t"] < (long if k["sure"] else KEEP) and (k["sure"] or sum(k["seen"]) > 0)] + [dict(t=t, place=z["place"], thing=z, seen=[True], sure=False, away=False, past=[(t, z["place"][0])], speed=0.0) for z in free if self.expected or not z["cut"]]
+        self.tracks = [k for k in self.tracks if t - k["t"] < (long if k["sure"] else KEEP) and (k["sure"] or sum(k["seen"]) > 0)] + [dict(t=t, place=z["place"], thing=z, seen=[True], sure=False, away=False, past=[(t, z["place"][0])], speed=0.0, votes={z.get("kind", "car"): 1}, two=[t] if z.get("legs") == 2 else [], kind="car" if z.get("kind", "car") != "object" else "object") for z in free if z.get("legs") != 1 and (self.expected or not z["cut"])]
+        cars = [k["place"] for k in self.tracks if k["sure"] and k["kind"] == "car" and t - k["t"] < LAMPS[0]]
+        if cars:
+            self.tracks = [k for k in self.tracks if k["kind"] == "car" and "car" in k["votes"] or not any(abs(less(k["place"][0] - a)) < LAMPS[1] and abs(k["place"][1] - b) < LAMPS[2] for a, b in cars)]
         out = []
         for k in self.tracks if known else []:
             if k["sure"] and not k["away"] and t - k["t"] < KEEP:
-                age = t - k["t"]; z = dict(k["thing"], sure=round(0.5 + 0.1 * sum(k["seen"]) - 0.3 * age / KEEP, 2), age=age, speed=k["speed"])
+                age = t - k["t"]; z = dict(k["thing"], sure=round(0.5 + 0.1 * sum(k["seen"]) - 0.3 * age / KEEP, 2), age=age, speed=k["speed"], kind=k["kind"])
                 if age > 0:                                                                        # since it was seen we drove on and turned: where is it now?
                     z.update(moved_on(z, less(k["place"][0] + k["speed"] * age - at), known, self.view.lens))
                 if z["ahead"] > AHEAD + 2:
@@ -322,10 +359,10 @@ def straight_on(driver, turn, gone, step=2.0):
     return dict(mid=out[0], left=out[1], right=out[2], known=STRIP_CM, start=4.0, step=step, at=float(driver.lane.at + gone), ring=None, sight=1.0)
 
 
-def outline(P, lens):
-    """P = points of its foot from left to right (cm of the car) -> how near and how wide it is, its frame in the camera picture up to the top of its camera box (6 cm), and its lower edge there"""
+def outline(P, lens, high=6.0):
+    """P = points of its foot from left to right (cm of the car) -> how near and how wide it is, its frame in the camera picture up to the top of its camera box (6 cm; a small thing: high), and its lower edge there"""
     x, y = P[:, 0] - AHEAD, P[:, 1]
-    u, w = in_picture(np.concatenate([np.stack([x, y, np.full(len(P), h)], 1) for h in (0.0, 6.0)]), lens)
+    u, w = in_picture(np.concatenate([np.stack([x, y, np.full(len(P), h)], 1) for h in (0.0, high)]), lens)
     inside = lambda q, most: int(min(max(q, 0), most))
     box = inside(u.min() - 2, 639), inside(w.min(), 359), inside(u.max() + 2, 639), inside(w.max() + 2, 359)
     b, r = np.arctan2(y, x), np.hypot(x, y); more = 1.0 / r.min()                                    # 1 cm wider and a little nearer than it was seen: there its shadow lies
@@ -345,7 +382,7 @@ def moved_on(z, along, known, lens):
     (A, a), (B, b) = z["spot"], road_point(known, along)
     c, s = math.cos(b - a), math.sin(b - a); e = z["points"] - A
     P = B + np.stack([c * e[:, 0] - s * e[:, 1], s * e[:, 0] + c * e[:, 1]], 1)
-    return dict(outline(np.stack([np.maximum(P[:, 0], AHEAD + 1.0), P[:, 1]], 1), lens), along=float(along))
+    return dict(outline(np.stack([np.maximum(P[:, 0], AHEAD + 1.0), P[:, 1]], 1), lens, z.get("tall", 6.0)), along=float(along))
 
 
 def speed(past):

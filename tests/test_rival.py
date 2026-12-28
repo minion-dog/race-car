@@ -135,6 +135,7 @@ class RivalTest(unittest.TestCase):
                     self.assertGreater(drive.past, LONG_CM, "our car did not get past it")
                     self.assertEqual(drive.stood, places, "remembered places")
 
+
     def test_tc_riv_10_the_gear_goes_on(self) -> None:
         """TC-RIV-10: another car was here a moment ago and is gone. Our car drives only so fast that it could stop for it, but the lap counts for the automatic gear all the same. Right behind another car it does not count.
 
@@ -159,6 +160,25 @@ class RivalTest(unittest.TestCase):
                 driver.rival.t_met, driver.rival.way_met = NOW, driver.lane.way - laps * driver.lane.ring
                 driver.race(NOW, NOW)
                 self.assertEqual(slower, driver.note[2] is not plan)
+
+    def test_tc_riv_12_full_stop_for_a_person(self) -> None:
+        """TC-RIV-12: a person stands on the road, in the middle or so far beside it that our car would find room to pass. It makes a full stop before them and stands as long as they are there. When they are gone it drives on."""
+        for side in (0.0, 3.0, -3.0):
+            with self.subTest(f"{side:+.0f} cm"):
+                drive = meets(side=side, seconds=4.0, kind="human", size=PERSON_CM)
+                self.assertGreater(drive.apart, BEFORE_CM, "cm between the two")
+                self.assertLess(drive.v, 1.0, "cm/s at the end")
+                self.assertGreater(meets(side=side, seconds=6.0, taken=4.0, kind="human", size=PERSON_CM).v, SLOW_V)
+
+    def test_tc_riv_13_past_a_cone(self) -> None:
+        """TC-RIV-13: a small cone stands on the road, in the middle or beside it. Our car drives past it without a stop, touches it nowhere, and its middle stays between the solid lines."""
+        for side in (0.0, 3.0, -3.0):
+            with self.subTest(f"{side:+.0f} cm"):
+                drive = meets(side=side, seconds=4.0, kind="object", size=CONE_CM)
+                self.assertGreater(drive.apart, 0.0, "it touched it")
+                self.assertLess(drive.over, 0.0, "cm over the line")
+                self.assertGreater(drive.past, LONG_CM, "our car did not get past it")
+                self.assertGreater(drive.least, CREEP_V, "cm/s where it was slowest")
 
 
 # =====================================================================

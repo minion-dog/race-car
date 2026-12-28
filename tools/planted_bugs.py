@@ -266,7 +266,15 @@ BUGS = [
     Bug("A car that creeps along is remembered for the next lap, as in Race Car 24", "rival.py", [("and q.usual < STOOD_V and", "and")], "TC-RIV-9"),
     Bug("No lap counts for the gear while another car may be near, as until Race Car 25", "rival.py", [("dict(road, v=self.slower[1], same=True)", "dict(road, v=self.slower[1])")], "TC-RIV-10"),
     Bug("It stays slow for 30 s after another car, as until Race Car 25", "rival.py", [("MET_LAPS = 2.0 ", "MET_LAPS = 99.0 ")], "TC-RIV-11"),
+    Bug("It stops 1 cm before a person", "rival.py", [("STOPS_FOR, PERSON_V = 11.0, 52.0", "STOPS_FOR, PERSON_V = 1.0, 52.0")], "TC-RIV-12"),
+    Bug("It takes a cone for a car that stands", "rival.py", [('q["sure"], q["kind"]))', 'q["sure"], "car" if q["kind"] == "object" else q["kind"]))')], "TC-RIV-13"),
     Bug("Where no road is known it ends with an error, as until Race Car 25", "lane.py", [("if len(S) > 1 else self.at, 1.0)", "if len(S) > 1 else 0.0, 1.0)")], "TC-LAN-9"),
+    Bug("A cone is too slim to be seen, as until Race Car 25", "small.py", [("SMALL = 0.8, 3.4", "SMALL = 2.0, 3.4")], "TC-SMA-1"),
+    Bug("A red mark on the paper is a cone", "small.py", [("HIGH, HIGH_NEAR = 1.0, 1.3", "HIGH, HIGH_NEAR = 0.0, 0.0")], "TC-SMA-3"),
+    Bug("Two strokes at the far edge of the board are a person", "small.py", [("STANDS = 0.33 ", "STANDS = 0.0 ")], "TC-SMA-4"),
+    Bug("The eyes for cones and people are always on", "other.py", [('if os.environ.get("RACE_SMALL") == "1":', "if True:")], "TC-SMA-5"),
+    Bug("Three looks at two legs are a person", "other.py", [("FOUR, LEGS_S = 4, 0.45", "FOUR, LEGS_S = 3, 0.45")], "TC-SMA-6"),
+    Bug("With ink between its legs a person is a car", "small.py", [("OPEN = 0.80", "OPEN = 0.45")], "TC-SMA-7"),
 ]
 
 # =====================================================================
