@@ -13,7 +13,8 @@ W, H, RACE_S, NOSE = 1280, 720, 60.0, 7.0                  # the window; the rac
 SAYS = {"LEARN": "WARM-UP", "FIND": "FINDS ITS PLACE", "STOPPING": "READY", "MAP READY": "READY", "HOLD": "FROM MEMORY", "BLIND": "FROM MEMORY", "NO LINE": "LOST", "BACK": "PULLS BACK", "STOP": "READY"}
 WARN = {"WRONG WAY": ("TURN THE CAR", 0.0), "BACK": ("PULLS BACK", 0.0), "NO LINE": ("I DO NOT SEE THE ROAD", 0.5), "HOLD": ("LINE GONE", 0.5)}      # word of the program: the big red warning, and after so many seconds of it
 PLATE_S = 3.0                                              # the big warning stays so long at most, then the picture can be seen again
-KEYS = "W = warm-up lap      G = race      SPACE = stop      N = another board", "A = automatic speed      1-6 = fixed speed      T = turning test      Q = quit"
+KEYS = ("W", "warm-up lap"), ("G", "race"), ("SPACE", "stop"), ("N", "another board"), ("A", "automatic speed"), ("1 - 6", "fixed speed"), ("T", "turning test"), ("Q", "quit")
+SIDE, SOFT = (24, 92, 330), (225, 215, 205)               # the panel with the keys before the start: left, top, width
 
 
 def fitted(img, words, x, y, size, color, most, weight=500, align="center"):
@@ -107,19 +108,30 @@ class Look:
             ui.chequers(out, 390, 150, 500)
             ui.italic(out, big, 640, 252, 72, align="center")
             fitted(out, "in " + rest.replace("  ", "   "), 640, 296, 24, ui.INK, 470)
-        x, y, w, h = 332, 536, 640, 180                    # between the wheel and the speedometer
-        ui.glass(out, x, y, w, h, ui.NIGHT, 0.84)
-        ui.chequers(out, x, y, w)
-        line = lambda words, down, size, color=ui.WHITE, weight=500: fitted(out, words, x + w // 2, y + down, size, color, w - 24, weight)
-        head = ("PRESS  G  TO RACE" if q["known"] else "PRESS  W  FOR THE WARM-UP LAP") if q["ok"] else "PUT THE CAR ON THE ROAD"
-        ui.italic(out, head, x + w // 2, y + 49, 30, ui.YELLOW, "center")
-        line(("It knows this road%s: the 60 seconds run from the key on" % (" and starts from here" if info.get("parked") else "") if q["known"] else "The car may stand anywhere on the road.   G at once = warm-up lap and race in one go") if q["ok"] else "At least 3 dashes must be in front of it", 71, 17)
-        line(KEYS[0], 97, 17, (240, 230, 220))
-        line(KEYS[1], 118, 17, (240, 230, 220))
+        x, y, w = SIDE                                     # at the left side, over the wall: the road before the car stays free
+        head = ("G   RACE" if q["known"] else "W   WARM-UP LAP") if q["ok"] else "PUT THE CAR ON THE ROAD"
+        tell = (["It knows this road" + (" and starts from here." if info.get("parked") else "."), "The 60 seconds run from the key on."] if q["known"] else ["The car may stand anywhere on the road.", "G at once = warm-up lap and race in one go."]) if q["ok"] else ["At least 3 dashes must be in front of it."]
         more = [("ERROR " + q["problem"], ui.RED)] if q["problem"] else [(q["old"], ui.YELLOW)] if q["old"] else [(q["note"], ui.WHITE)]
-        line(q["speed"], 140, 15, ui.YELLOW)
-        line(more[0][0], 157, 14, more[0][1], 650 if q["problem"] else 500)
-        line(laptop[0], 174, 14, laptop[1], 650)
+        last = [(q["speed"], ui.WHITE), more[0], laptop]
+        last = [(words, color) for words, color in last if words]
+        ui.glass(out, x, y, w, 104 + 19 * len(tell) + 21 * len(KEYS) + 19 * len(last), ui.NIGHT, 0.72)
+        y += 38
+        fitted(out, head, x + 18, y, 23, ui.WHITE, w - 36, 600, "left")
+        for words in tell:
+            y += 19
+            fitted(out, words, x + 18, y + 6, 14, SOFT, w - 36, 500, "left")
+        y += 18
+        cv2.line(out, (x + 18, y), (x + w - 18, y), (120, 110, 100), 1)
+        y += 3
+        for key, words in KEYS:
+            y += 21
+            ui.text(out, key, x + 18, y, 15, ui.WHITE, 650, "left")
+            fitted(out, words, x + 92, y, 15, SOFT, w - 110, 500, "left")
+        y += 11
+        cv2.line(out, (x + 18, y), (x + w - 18, y), (120, 110, 100), 1)
+        for words, color in last:
+            y += 19
+            fitted(out, words, x + 18, y, 13, color, w - 36, 500, "left")
         return out
 
     # ---- no picture from the car

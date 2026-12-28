@@ -258,6 +258,7 @@ BUGS = [
     Bug("Beside its planned way it never gets slower, not even near a line", "race_driver.py", [("return float(np.interp(min(left - max(side, soon), right + min(side, soon)), FREE_CM, (1.0, 0.0)))", "return 0.0")], "TC-DRV-31"),
     Bug("Two looks at something stop the first lap, as in Race Car 23", "rival.py", [("FIRST_SIGHT = 4, 9.0, 0.13", "FIRST_SIGHT = 0, 9.0, 0.13")], "TC-RIV-7"),
     Bug("A car that stands beside us drives off, and the program ends with an error, as in Race Car 22 and 23", "rival.py", [("self.side, self.bad, self.out = 1 if side > q.d else -1, 0, W[\"i0\"] + W[\"c\"]      # out: when", "self.side, self.bad = 1 if side > q.d else -1, 0      # out: when")], "TC-RIV-8"),
+    Bug("Before the start the panel with the keys covers the road", "look.py", [("SIDE, SOFT = (24, 92, 330)", "SIDE, SOFT = (424, 92, 330)")], "TC-LOK-6"),
     Bug("Past another car it plans only 0.8 cm of room to the line, as until Race Car 22", "rival.py", [("APART, LINE = 0.6, 2.1", "APART, LINE = 0.6, 0.8")], "TC-RIV-6"),
     Bug("It stays in gear 6 after a lap that came too near to a line", "race_driver.py", [('leg["least"] <= CLEAN and not self.down:', 'leg["least"] <= -9.0 and not self.down:')], "TC-TRN-20"),
     Bug("It stays in gear 6 although it came over a line", "race_driver.py", [("if self.auto and self.gear > self.top and not self.down:", "if self.auto and self.gear > 9 and not self.down:")], "TC-TRN-20"),

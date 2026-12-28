@@ -30,6 +30,7 @@ ANGLE = np.linspace(0, 2 * np.pi, 80, endpoint=False)
 MIDDLE = np.stack([60 * np.cos(ANGLE), 40 * np.sin(ANGLE)], 1).astype(np.float32)                           # a road, seen from above (cm)
 ROAD = MIDDLE, np.column_stack([MIDDLE, np.full(len(ANGLE), 50.0)]).astype(np.float32), (60.0, 0.0, 1.5), True, [MIDDLE * 1.1, MIDDLE * 0.9], []      # middle, planned path with its speeds, car, closed, edges, old pieces
 NOTHING = None, None, None, False, [], []                           # no road is known yet
+FREE = slice(330, 690), slice(400, 900)                             # rows and columns of the window where the road lies before the car
 WORDS = sorted(race_car.WORDS) + ["TEST 1 left", "TEST DONE", "STOP"]                                       # what the driving part can say. TC-LOK-1 draws all of them
 INFO = dict(v=52.0, gear=3, plan_s=4.6, known=True, roads=1, laps=3.4)
 HEAD = "RACE 41.0 s left   3.4 laps", race_car.GREEN, (("SPEED 3 of 6", race_car.YELLOW),), ""
@@ -61,6 +62,18 @@ class PageTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(WINDOW, one.shape)
                 self.assertEqual([], [other for other, two in pages.items() if other != name and np.array_equal(one, two)], "these look the same")
+
+    def test_tc_lok_6_the_road_stays_free(self) -> None:
+        """TC-LOK-6: before the start the keys stand at the left side. In the middle, where the road lies before the car, the camera picture can be seen whole.
+
+        In Race Car 22 and 23 a big box with the keys stood right there (wish of 28 Dec: at the side or at the top).
+        """
+        page = look.Look()
+        for name, changed in (("ready for the warm-up lap", {}), ("ready for the race", dict(known=True)), ("fault", dict(problem="the camera is silent"))):
+            with self.subTest(name):
+                light, dark = (page.draw(np.full_like(PICTURE, bright), *HEAD, [], NOTHING, dict(WAITING, **changed)) for bright in (90, 150))
+                part = np.abs(light.astype(int) - dark).max(2)[FREE]
+                self.assertGreater(float((part > 20).mean()), 0.97, "part of the road that can be seen")
 
 
 class SwitchTest(unittest.TestCase):
