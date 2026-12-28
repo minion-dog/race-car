@@ -6,13 +6,16 @@ It works with every program that uses race_car.py for camera and commands: Race 
 - the program finds the camera and the car at the address of the virtual car
 - several programs may run at the same time: each gets its own door, so none closes the other
 - its drives are saved in virtual_car/drives, never beside those of the real car, and its window says SIMULATION
-- the window of the game can press its keys (W, G, SPACE, Q), so all cars start at the same moment"""
+- the window of the game can press its keys (W, G, SPACE, Q), so all cars start at the same moment
+- a mistake in its driver is written into logs/car_<number>.txt with the line where it happened"""
+import functools
 import importlib
 import multiprocessing as mp
 import os
 import socket
 import sys
 import time
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -55,6 +58,28 @@ rc.TITLE = "%s (car %d, SIMULATION)" % (rc.TITLE, NUMBER)
 if getattr(program, "TITLE", None) and program is not rc:
     program.TITLE = rc.TITLE
 rc.HERE = Path(os.environ.get("VIRTUAL_DRIVES") or HERE / "drives") / ("%s_car_%d" % (rc.TITLE.split(" (")[0].replace(" ", "_"), NUMBER))
+
+
+def loud(driver):
+    """The driver of the program, and every mistake in it says where it happened. (The program only keeps the name of the mistake and drives on: right for the car, but not enough to find it)"""
+    said = set()
+
+    def tell(do):
+        @functools.wraps(do)
+        def call(*given, **more):
+            try:
+                return do(*given, **more)
+            except Exception as e:
+                if repr(e) not in said:                # it may come again in every picture
+                    said.add(repr(e))
+                    print("A MISTAKE IN THE DRIVER\n" + traceback.format_exc(), file=sys.stderr, flush=True)
+                raise
+        return call
+    return type(driver.__name__, (driver,), {n: tell(getattr(driver, n)) for n in ("start", "see", "wait", "act", "seen_map") if hasattr(driver, n)})
+
+
+if hasattr(rc, "RaceDriver"):
+    rc.RaceDriver = loud(rc.RaceDriver)
 
 
 def door():

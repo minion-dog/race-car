@@ -2,6 +2,7 @@
 Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -101,6 +102,38 @@ class PageTest(unittest.TestCase):
         self.assertEqual(got, [("signs", both), ("qr", ["QR Bridges"]), ("", both)])
         menu.change(2, 1), menu.change(2, 1)
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
+
+
+class JoinTest(unittest.TestCase):
+    """A program that is started for a virtual car"""
+
+    PROGRAM = """
+import sys
+SOURCE, CAR, IS_FILE, TITLE, HERE = "real", ("172.16.11.1", 23458), False, "Race Car 99", None
+class Camera:
+    pass
+class RaceDriver:
+    def see(self, img):
+        return self.eyes(img)
+    eyes = None
+def main():
+    print(SOURCE, CAR, TITLE, HERE.name)
+    for _ in range(3):
+        try:
+            RaceDriver().see(1)
+        except TypeError:
+            print("drives on")
+"""
+
+    def test_tc_vir_26_mistake(self):
+        """TC-VIR-26: a program gets the address of its virtual car and says SIMULATION. A mistake in its driver is told once, with the line where it happened, and the program goes on as it would at the real car."""
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "race_car.py").write_text(self.PROGRAM, encoding="utf-8")
+            r = subprocess.run([sys.executable, str(HERE.parent / "join.py"), "127.0.0.9", "8", str(Path(folder) / "race_car.py")], capture_output=True, text=True, timeout=60, env={**os.environ, "VIRTUAL_DRIVES": folder})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["rtsp://127.0.0.9/live/ch00_1 ('127.0.0.9', 23458) Race Car 99 (car 8, SIMULATION) Race_Car_99_car_8"] + ["drives on"] * 3)
+        self.assertEqual(r.stderr.count("A MISTAKE IN THE DRIVER"), 1)
+        self.assertIn("return self.eyes(img)", r.stderr)
 
 
 @unittest.skipUnless(os.environ.get("EX4_WINDOW"), "opens windows: EX4_WINDOW=1")
