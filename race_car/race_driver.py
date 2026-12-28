@@ -1444,7 +1444,8 @@ class RaceDriver:
             if back["at"] is None and v < 2.5:                                       # it stands: now the wheels go to the other side
                 back["at"] = x, y
             left = (back["turn"] > 0) == (back["at"] is None)
-            steer, gas, word = self.steer, _, _ = (HANGS if back["stuck"] else (0x00, 0xFF))[not left], BACK_GAS if v > -BACK_V else BACK_HOLD, "BACK"
+            held = back["stuck"] or self.t_move is not None and t - self.t_move > HANGS_S      # backwards too the wheels at the stop can hold it
+            steer, gas, word = self.steer, _, _ = (HANGS if held else (0x00, 0xFF))[not left], BACK_GAS if v > -BACK_V else BACK_HOLD, "BACK"
         elif road is not None:
             X = note[1]
             x, y, th, v = self.ahead(note, t)

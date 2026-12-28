@@ -58,6 +58,8 @@ SHORT_OF_DASHES = 16.0, 6.0, 12.0   # radius, cm into the turn, cm of the road a
 MORE_LEFT = 0x20                    # that is so much more steering at least
 NOT_ITS_LINE_CM = 3.0               # a line so near to the dashes is not the line of this lane: no lane is so narrow (cm)
 USUAL_BACK_V, FAST_BACK_V = -10.0, -25.0            # it rolls backwards so fast (cm/s): as usual, and too fast. A laptop that is twice as slow believed -20 when it was -34
+STANDS_S = 0.3, 0.6                 # it backs up, but it has not moved for so long (s): before and after the half second that it waits
+WHEELS = 0x7F, 0x28                 # and so far its wheels are turned then: at the stop, and a third of that (0x80 = straight)
 BACK_MOST_CM = 8.0                  # in a turn that does not fit it goes back so far at most (cm). It needs 2 to 7
 STRAIGHTS = ("white1", 0), ("pink", 0), ("long", 20)                # here nothing else ends the way backwards (cm along the road)
 NEVER_FITS_CM = 9.0                 # and it believes that the turn does not fit from anywhere: so far it would come over the line (cm)
@@ -177,9 +179,15 @@ class StopsBeforeTheLineTest(unittest.TestCase):
 
         With a laptop that is twice as slow the simulated car rolled with 34 cm/s, turned by 40 degrees and left the road backwards, and it believed that it rolled with 20.
         """
-        usual, fast = (helpers.STOP - rolls_backwards(v) for v in (USUAL_BACK_V, FAST_BACK_V))
+        usual, fast = (helpers.STOP - rolls_backwards(v)[1] for v in (USUAL_BACK_V, FAST_BACK_V))
         self.assertGreater(usual, fast, "it gets still faster")
         self.assertGreater(fast, helpers.LEAST_BACK, "it lets go of the throttle, that is braking")
+
+    def test_tc_ins_17_held_backwards(self) -> None:
+        """TC-INS-17: the car wants to back up out of a turn, with its wheels at the stop. For half a second it does not move: on a thick line such wheels hold it, backwards just as forwards. They come back to a third, then it can roll."""
+        for stands, turned in zip(STANDS_S, WHEELS):
+            with self.subTest(f"it has not moved for {stands} s"):
+                self.assertEqual(turned, abs(rolls_backwards(0.0, stands)[0] - helpers.STOP), "so far the wheels are turned")
 
     def test_tc_ins_15_not_far_backwards(self) -> None:
         """TC-INS-15: the turn does not fit, and whatever the car believes, it does not fit from further back either. After 8 cm it goes forward all the same: every cm backwards makes its place less sure."""
@@ -290,14 +298,14 @@ def throttle(age: float, backwards: bool) -> int:
     return driver.act(NOW + age)[1]
 
 
-def rolls_backwards(v: float) -> int:
-    """In the race the car backs up and rolls with this speed (cm/s). Returns its throttle."""
+def rolls_backwards(v: float, stands: float = 0.0) -> tuple[int, int]:
+    """In the race the car backs up and rolls with this speed (cm/s). stands: so long it has not moved (s). Returns its command: steering and throttle."""
     driver, _ = races_on("white1")
     here = place_on(driver.plans[4], 0.0, v)
-    driver.running, driver.back = True, dict(t=NOW, turn=1, at=here[:2], stuck=False, tight=True)
+    driver.running, driver.back, driver.t_move = True, dict(t=NOW, turn=1, at=here[:2], stuck=False, tight=True), NOW - stands
     driver.lane.command(NOW - 1.0, helpers.STOP, helpers.MOST_BACK)                             # the throttle is already on
     driver.note = NOW, np.array(here), driver.plans[4], 0.0, "RACE", 0.0, 1.0
-    return driver.act(NOW)[1]
+    return driver.act(NOW)[:2]
 
 
 def goes_back(name: str, begin: float) -> float:

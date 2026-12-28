@@ -238,6 +238,7 @@ BUGS = [
     Bug("A fault in the new look ends the window", "race_car.py", [("                return self.look.draw(img, *words, live=live, laptop=laptop())\n            except Exception as e:", "                return self.look.draw(img, *words, live=live, laptop=laptop())\n            except KeyError as e:")], "TC-LOK-4"),
     Bug("The film of the new look has the shape of the plain window", "race_car.py", [("self.size, self.dir = size, HERE", "self.size, self.dir = (WIDE // 2, HIGH // 2), HERE"), ('"overlay.mp4"), code, 25, size)', '"overlay.mp4"), code, 25, self.size)')], "TC-LOK-5"),
     Bug("A car that stands is stopped again and again, as in Race Car 18", "race_driver.py", [("MOVES_S = 0.1 ", "MOVES_S = 9.0 ")], "TC-TRN-16"),
+    Bug("Backwards the wheels stay at the stop when a line holds them, as until Race Car 18", "race_driver.py", [('held = back["stuck"] or self.t_move is not None and t - self.t_move > HANGS_S', 'held = back["stuck"]')], "TC-INS-17"),
 ]
 
 # =====================================================================
