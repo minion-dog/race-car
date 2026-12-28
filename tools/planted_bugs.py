@@ -209,6 +209,8 @@ BUGS = [
     Bug("In the first lap it stops only when its middle would come over the line, not when it would come near it", "race_driver.py", [("self.swing(road, x, y, th, turn, known, CROSSES)", "self.swing(road, x, y, th, turn, known)")], "TC-INS-9"),
     Bug("In the first lap a turn that is too tight is planned like any other, as until Race Car 16", "race_driver.py", [("*self.wide_way(bend, *self.half(n, s0))", "*self.half(n, s0)")], "TC-INS-10"),
     Bug("In the first lap it drives rather wide in gentle bends, too", "race_driver.py", [("INNER = 0.8, 1.0, 0.9 ", "INNER = 0.8, 1.0, 0.0 ")], "TC-INS-10"),
+    Bug("In the race it stops before the line only while it is sure of its place", "race_driver.py", [("LATE_CM = 20.0 ", "LATE_CM = 0.0 ")], "TC-INS-11"),
+    Bug("It backs up for a line although it has lost its place", "race_driver.py", [(" and not self.place.lost) and t - self.t_back > SAVE_AGAIN", ") and t - self.t_back > SAVE_AGAIN")], "TC-INS-11"),
 ]
 
 # =====================================================================

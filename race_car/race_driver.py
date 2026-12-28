@@ -129,6 +129,7 @@ SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave th
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
+LATE_CM = 20.0                              # the dashes leave the picture in a tight turn: for so many cm more the place where it was last sure of itself still counts (0 = only while it is sure)
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
 RAIL_S, RAIL_CM, RAIL_LAG = 0.25, (2.5, 7.0), 0.10     # first lap, the solid lines beside the car: seen so lately (s); after so many cm more as the road wants it the car must still be able to turn away, and once it turns away: after so many; the wheels need so long (s)
@@ -340,6 +341,7 @@ class RaceDriver:
         self.look, self.t_look, self.strikes, self.trial = None, 0.0, 0, None        # the search for the place on the whole known road; the pictures since a found place is believed, until it is certain
         self.back, self.t_back, self.t_move, self.backs, self.n_off = None, -9.0, None, 0, 0     # backing up now; when it ended; when the car moved last; how often; off the road in so many pictures
         self.cm, self.slow_to, self.rolls = 0.0, -1.0, 0.0                            # cm driven, backwards counts minus; slower until this cm; in this share of the last pictures the floor moved
+        self.cm_sure = -99.0                                                          # the way driven when it was last sure of its place in the race (cm)
         self.n_lock, self.cm_firm = 0, -99.0                                         # wheels at the stop in so many pictures; the cm where it was last sure of its road
         self.none, self.rowed, self.picture = 0, {}, None                                                # pictures without a row of dashes; how often another tilt of the camera showed one
         self.good, self.tries = 0.0, 0                                               # cm on which it was sure of its road; pulled back so often without enough of them
@@ -691,7 +693,8 @@ class RaceDriver:
                 self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True, tight=True, seen=(road, known))
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0
                 return
-        if b is None and note[4] in ("RACE", "READY") and self.k_now is not None and self.lane.quality > 0.8 and t - self.t_back > SAVE_AGAIN:
+        self.cm_sure = self.cm if self.lane.quality > 0.8 else self.cm_sure
+        if b is None and note[4] in ("RACE", "READY") and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN:
             turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
             if abs(self.k_way) > 0.8 * self.tightest()[turn < 0]:
                 s, side, a = self.on(road, x, y, th)

@@ -31,6 +31,7 @@ NEAR_THE_INNER = (135, 2.5, 0.45), (140, 3.0, 0.3), (140, 3.5, 0.15)            
 OUT_OF_THE_BEND = ("pink", 50, 0.0, -0.5), ("pink", 70, 3.0, 0.5), ("pink", 100, -3.0, -0.5), ("long", 200, -3.0, -0.5), ("long", 210, -3.0, -0.5)       # the same with the board: here all the steering is not enough
 TOWARDS_THE_LINE = ("pink", 80, -4.0, 0.8, -1), ("pink", 180, -4.0, 0.8, -1), ("white1", 100, 4.0, -0.8, 1), ("white1", 120, 4.0, -0.8, 1)               # the same: it rolls backwards here, for a turn to this side (1 = left)
 AGAIN_S, GOES_ON_CM = 3.0, 50.0     # so long it drives when it may back up (s), and so far it must have come then (cm). Without a back-up it is 80 to 145
+LONG_AGO_CM = 25.0                  # so far behind it is the place where it was last sure of itself: too far to back up for a line (cm)
 TOO_TIGHT_CM = 11.0                 # the first lap: radius of a turn to the left that this car cannot drive in one go (cm): its own is 16
 INTO_IT = (0.0, 45.0), (6.0, 45.0), (12.0, 45.0), (12.0, 24.0)       # so far behind the beginning of this turn the car is; it has seen the dashes of the next so many cm. 45 is the whole turn (cm)
 UNSURE = 0.3                        # then they leave the picture, and it is only so sure of its road (1 = sure)
@@ -112,6 +113,18 @@ class StopsBeforeTheLineTest(unittest.TestCase):
             with self.subTest(f"{name}, {begin} cm along the road"):
                 self.assertLess(drives_on(*races_on(name), begin, beside, turned, DRIVE_S, rolls_back=turn)[0], 0.0, "cm over the line")
 
+    def test_tc_ins_11_sure_until_a_moment_ago(self) -> None:
+        """TC-INS-11: as TC-INS-6, but just before the line the dashes leave the picture, and the car is not sure of its place any more. Until a moment ago it was: it stops before the line all the same, and its middle stays inside. When it has lost its place, or when it was last sure of it 25 cm ago,
+        it does not back up: the line may be somewhere else."""
+        for name, begin, beside, turned in OUT_OF_THE_BEND[1:]:              # at the first place the line is more than 20 cm away
+            with self.subTest(f"{name}, {begin} cm along the road"):
+                self.assertLess(drives_on(*races_on(name), begin, beside, turned, AGAIN_S, sure=UNSURE)[0], 0.0, "cm over the line")
+        for wrong in (dict(lost=True), dict(sure_cm_ago=LONG_AGO_CM)):
+            with self.subTest(str(wrong)):
+                driver, board = races_on(OUT_OF_THE_BEND[1][0])
+                drives_on(driver, board, *OUT_OF_THE_BEND[1][1:], AGAIN_S, sure=UNSURE, **wrong)
+                self.assertEqual(0, driver.backs, "it backed up")
+
     def test_tc_ins_8_in_the_first_lap_too(self) -> None:
         """TC-INS-8: in the first lap the turn to the left is tighter than the car can. The wheels are at the stop, and the dashes leave the picture on the inner side: the car is not sure of its road any more. What it knew 25 cm ago is still good: it stops before the outer line, backs up and gets round. Its middle stays inside. It goes forward again only where the turn fits as it knew it before, not only the little that it still sees: one time is enough.
 
@@ -182,9 +195,11 @@ def races_on(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
     return driver, board
 
 
-def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, seconds: float, may_back_up: bool = True, rolls_back: int = 0) -> tuple[float, float]:
+def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, seconds: float, may_back_up: bool = True, rolls_back: int = 0,
+              sure: float = 1.0, sure_cm_ago: float = 0.0, lost: bool = False) -> tuple[float, float]:
     """The real driver and the car of the simulator go on in the race. They begin so many cm along the road, `beside` cm to the left of its middle, turned to the left by `turned` (rad). The driver knows where it is, it
     needs no pictures. may_back_up = False: only its steering is tested. rolls_back: it has just begun to roll backwards, for a turn to this side (1 = left, -1 = right).
+    sure: from here on it is only so sure of its place (1 = sure), and it was last sure of it so many cm ago. lost: it believes that it has lost its place.
 
     Returns how far the middle of the car comes over a line (cm, less than 0 = it stays inside), and how far along the road it has come (cm).
     """
@@ -193,7 +208,9 @@ def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, besi
     v, t, most, gone = min(float(plan["v"][int(begin * plan["scale"] / race_driver.STEP)]), FASTEST), NOW, -math.inf, 0.0
     car = car_model.new(x - beside * math.sin(way), y + beside * math.cos(way), way + turned, v=ROLLS_BACK_V if rolls_back else v)
     driver.running, driver.steer, driver.k_now, driver.k_way, driver.back, driver.backs = True, helpers.STOP, 0.0, 0.0, None, 0       # nothing is left of the last place
-    driver.t_back, driver.t_move, driver.place, driver.lane.quality, driver.rolls = -math.inf, None, SimpleNamespace(lost=False), 1.0, 1.0
+    driver.t_back, driver.t_move, driver.place, driver.lane.quality, driver.rolls = -math.inf, None, SimpleNamespace(lost=lost), sure, 1.0
+    driver.cm = driver.cm_sure = 100.0
+    driver.cm += sure_cm_ago
     driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
@@ -211,7 +228,7 @@ def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, besi
         steer, gas, _ = driver.act(t)
         for _ in range(round(LOOK_S / sim.STEP)):
             car = car_model.step(car, steer, gas, sim.STEP)
-        t += LOOK_S
+        t, driver.cm = t + LOOK_S, driver.cm + LOOK_S * car["v"]
         middle = np.array([car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])])
         k = int(np.hypot(*(board.mid - middle).T).argmin())
         left = float((middle - board.mid[k]) @ board.normal[k])
