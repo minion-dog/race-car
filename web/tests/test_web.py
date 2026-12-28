@@ -146,7 +146,7 @@ class TheCar(unittest.TestCase):
             const cache={addAll:async all=>{for(const f of all) kept.set(new URL(f,home).href,f)},put:async()=>{}};
             const find=async(r,o)=>{const u=new URL(typeof r==='string'?r:r.url,home); if(o&&o.ignoreSearch) u.search=''; return kept.get(u.href)};
             const box={URL,Response:{error:()=>'missing'},location:new URL('sw.js',home),fetch:async()=>{throw new TypeError('no network')},
-              caches:{open:async()=>cache,keys:async()=>['race-car-0','race-car-1','something else'],delete:async k=>{gone.push(k)},match:find},
+              caches:{open:async()=>cache,keys:async()=>['race-car-0','race-car-2','something else'],delete:async k=>{gone.push(k)},match:find},
               self:{addEventListener:(k,f)=>{on[k]=f},skipWaiting(){},clients:{claim(){}}}};
             vm.runInNewContext(fs.readFileSync(given,'utf8'),box);
             const ask=async(path,mode)=>{let a; on.fetch({request:{method:'GET',url:new URL(path,home).href,mode},respondWith:q=>{a=q},waitUntil(){}}); return a===undefined?'not ours':a};

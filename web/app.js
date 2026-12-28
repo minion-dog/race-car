@@ -13,14 +13,15 @@
   const boards = BOARDS.map(raw => Object.assign(Car.unpack(raw), { key: raw.key }));
   const PAINTS = ["red", "blue", "white"];
   const rivals = GHOSTS[boards[0].key].map((g, i) => ({ name: g.name, number: Number(g.name.split(" ").pop()), paint: PAINTS[i], on: true }));
-  const VIEWS = ["behind", "camera", "above"], KMH = 0.036;
+  const VIEWS = ["behind", "camera", "above"];
   const touch = matchMedia("(pointer: coarse)").matches, calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const wrap = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
   const show = (id, yes) => { $(id).hidden = !yes; };
   const store = { get: k => { try { return JSON.parse(localStorage.getItem("racecar." + k)); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem("racecar." + k, JSON.stringify(v)); } catch (e) { /* a private window */ } } };
 
   let scene, board = boards[1] || boards[0], race = new Car.Race(board), mode = "start", view = "behind", watched = 0, clock = 0, moved = false;
-  const hand = { wheel: 0, target: 0, way: 0, gear: 2, keys: new Set(), steering: null, driving: null };
+  Hud.build();
+  const hand = new Hands($("steer"), $("gas"));
   const looks = new Map();
   const eye = { th: 0, orbit: 0.62 };
 
@@ -103,15 +104,7 @@
   // THE OVERLAY
   // ===================================================================
 
-  const ticks = [];
   function build() {
-    for (let i = 0; i < 26; i++) {                                  // the light segments around the speed: green, yellow, red, and they grow
-      const a = (150 + i * 240 / 25) * Math.PI / 180, b = a + 0.115, r0 = 78, r1 = 85 + i * 0.42, p = document.createElementNS("http://www.w3.org/2000/svg", "path"), q = (r, u) => (r * Math.cos(u)).toFixed(1) + " " + (r * Math.sin(u)).toFixed(1);
-      p.setAttribute("d", "M" + q(r0, a) + "L" + q(r1, a) + "L" + q(r1, b) + "L" + q(r0, b) + "Z");
-      p.dataset.colour = i < 13 ? "#9fe04a" : i < 20 ? "#ffcf33" : "#ff5a4d";
-      $("ticks").append(p); ticks.push(p);
-    }
-    for (const name of ["6", "5", "4", "3", "2", "1", "BACK"]) { const i = document.createElement("i"); i.textContent = name === "BACK" ? "R" : name; $("lever").append(i); }
     for (const b of boards) {
       const e = document.createElement("button"), d = q => q.map((p, i) => (i % 3 ? "" : (i ? "L" : "M") + p[0].toFixed(0) + " " + (b.size[1] - p[1]).toFixed(0))).join("") + "Z", turned = b.size[1] > b.size[0] * 1.02;
       e.type = "button"; e.setAttribute("role", "radio"); e.dataset.key = b.key;
@@ -146,38 +139,7 @@
     $("watch").style.opacity = $("watch").disabled ? 0.45 : 1;
   }
 
-  let road = null;
-  /** The round map: the whole board, and everyone on it. */
-  function drawMap(list) {
-    const c = $("map"), D = c.clientWidth, k = Math.min(devicePixelRatio || 1, 3);
-    if (!D) return;
-    if (c.width !== Math.round(D * k)) { c.width = c.height = Math.round(D * k); road = null; }
-    const g = c.getContext("2d"), R = c.width / 2, [w, h] = board.size, far = Math.max(...board.left.map(p => Math.hypot(p[0] - w / 2, p[1] - h / 2))), s = (R - 13 * k) / far;
-    const at = p => [R + (p[0] - w / 2) * s, R - (p[1] - h / 2) * s];
-    if (!road || road.key !== board.key) {
-      road = document.createElement("canvas"); road.width = road.height = c.width; road.key = board.key;
-      const q = road.getContext("2d"), line = (points, close) => { q.beginPath(); points.forEach((p, i) => { const [x, y] = at(p); if (i) q.lineTo(x, y); else q.moveTo(x, y); }); if (close) q.closePath(); };
-      q.beginPath(); q.arc(R, R, R - 2 * k, 0, 7); q.fillStyle = "rgba(16,28,41,.70)"; q.fill(); q.lineWidth = 2.5 * k; q.strokeStyle = "#4cc9f0"; q.stroke();
-      q.lineJoin = "round"; q.strokeStyle = "rgba(233,240,246,.95)"; q.lineWidth = 1.6 * k;
-      line(board.left, true); q.stroke(); line(board.right, true); q.stroke();
-      const a = board.way[0], [x, y] = at(board.mid[0]); q.save(); q.translate(x, y); q.rotate(-a);
-      for (let i = -3; i < 3; i++) for (let j = 0; j < 2; j++) { q.fillStyle = (i + j) % 2 ? "#fff" : "#101820"; q.fillRect(j * 2.4 * k, i * 2.4 * k, 2.4 * k, 2.4 * k); }
-      q.restore();
-    }
-    g.clearRect(0, 0, c.width, c.height); g.drawImage(road, 0, 0);
-    for (const q of [...list].reverse()) {
-      const [x, y] = at([q.x + 1.9 * Math.cos(q.th), q.y + 1.9 * Math.sin(q.th)]), first = q.name === "YOU" || (mode === "watch" && !q.ghost);
-      if (first) {
-        g.save(); g.translate(x, y); g.rotate(-q.th); g.beginPath(); g.moveTo(9 * k, 0); g.lineTo(-6 * k, 6 * k); g.lineTo(-3 * k, 0); g.lineTo(-6 * k, -6 * k); g.closePath();
-        g.fillStyle = "#ffcf33"; g.strokeStyle = "#101820"; g.lineWidth = 1.6 * k; g.fill(); g.stroke(); g.restore();
-      } else {
-        g.beginPath(); g.arc(x, y, 7 * k, 0, 7); g.fillStyle = { red: "#b32420", blue: "#1c57ad", white: "#eef2f5" }[q.paint]; g.fill(); g.strokeStyle = q.paint === "white" ? "#17212b" : "#fff"; g.lineWidth = 1.2 * k; g.stroke();
-        g.fillStyle = q.paint === "white" ? "#17212b" : "#fff"; g.font = "700 " + 8.5 * k + "px sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(q.number, x, y + 0.5 * k);
-      }
-    }
-  }
-
-  const text = (id, what) => { const e = typeof id === "string" ? $(id) : id; if (e.textContent !== what) e.textContent = what; };
+  const text = Hud.text;
 
   function overlay(list, t) {
     const all = ghosts(), way = race.referee.best, own = mode === "watch" ? Car.ghostWay(all[watched % all.length], t) : way, first = list.find(q => q.name === "YOU") || list.find(q => !q.ghost) || list[0];
@@ -191,16 +153,10 @@
       before = Math.max(wide * Car.ghostWay(g, t) / goal - 13, before + 29); g.rival.mark.style.left = before.toFixed(1) + "px";
     }
     for (const r of rivals) r.mark.hidden = !r.on || (mode === "watch" && r === seen());
-    const v = Math.abs(first.v) * KMH, on = Math.round(v / 4 * 26);
-    text("speed", v.toFixed(1));
-    ticks.forEach((p, i) => { const c = i < on ? p.dataset.colour : "rgba(90,104,118,.75)"; if (p.getAttribute("fill") !== c) p.setAttribute("fill", c); });
-    if (mode === "race") {
-      $("turned").setAttribute("transform", "rotate(" + (-hand.wheel * 110).toFixed(1) + ")");
-      text("gear", hand.way < 0 ? "BACK" : "GEAR " + (hand.gear + 1) + " of 6");
-      [...$("lever").children].forEach((e, i) => { const g = 5 - i; e.classList.toggle("on", hand.way > 0 ? g >= 0 && g <= hand.gear : hand.way < 0 && g < 0); });
-    } else text("gear", "DRIVES ITSELF");
+    Hud.speed(first.v);
+    if (mode === "race") Hud.hands(hand); else text("gear", "DRIVES ITSELF");
     show("warn", mode === "race" && race.referee.out); show("hint", !moved && mode === "race");
-    drawMap(list);
+    Hud.map($("map"), board, list.map(q => Object.assign({ first: q.name === "YOU" || (mode === "watch" && !q.ghost) }, q)));
   }
 
   function tags(list) {
@@ -215,41 +171,17 @@
   // THE HANDS
   // ===================================================================
 
-  const KEYS = { ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right", ArrowUp: "go", KeyW: "go", ArrowDown: "back", KeyS: "back" };
   addEventListener("keydown", e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const racing = mode === "race" || mode === "watch";
-    if (racing && KEYS[e.code]) { hand.keys.add(KEYS[e.code]); e.preventDefault(); }
-    else if (racing && /^(Digit|Numpad)[1-6]$/.test(e.code)) hand.gear = Number(e.code.slice(-1)) - 1;
+    if (racing && hand.press(e.code)) e.preventDefault();
     else if (racing && e.code === "KeyC") nextView();
     else if (mode === "race" && e.code === "KeyR") putBack();
     else if (racing && e.code === "Escape") home();
   });
-  addEventListener("keyup", e => { if (KEYS[e.code]) hand.keys.delete(KEYS[e.code]); });
-  addEventListener("blur", () => { hand.keys.clear(); hand.steering = hand.driving = null; });
+  addEventListener("keyup", e => hand.release(e.code));
+  addEventListener("blur", () => hand.drop());
   addEventListener("contextmenu", e => { if (mode === "race") e.preventDefault(); });
-
-  function pads() {
-    const steer = $("steer"), gas = $("gas"), range = () => Math.max(56, Math.min(110, Math.min(innerWidth, innerHeight) * 0.2));
-    const hold = (e, name, value) => { e.preventDefault(); if (hand[name]) return; hand[name] = Object.assign({ id: e.pointerId, x: e.clientX, y: e.clientY }, value); try { e.currentTarget.setPointerCapture(e.pointerId); } catch (x) { /* a pointer of the test */ } };
-    steer.addEventListener("pointerdown", e => hold(e, "steering", { wheel: 0 }));
-    steer.addEventListener("pointermove", e => { const q = hand.steering; if (q && q.id === e.pointerId) { const d = Math.max(-1, Math.min(1, (q.x - e.clientX) / range())); q.wheel = Math.sign(d) * Math.abs(d) ** 1.25; } });
-    gas.addEventListener("pointerdown", e => hold(e, "driving", { from: hand.gear, way: 1 }));
-    gas.addEventListener("pointermove", e => {
-      const q = hand.driving;
-      if (!q || q.id !== e.pointerId) return;
-      const g = q.from + Math.round((q.y - e.clientY) / (range() * 0.36));
-      q.way = g < 0 ? -1 : 1; hand.gear = Math.max(0, Math.min(5, g));
-    });
-    for (const [pad, name] of [[steer, "steering"], [gas, "driving"]]) for (const end of ["pointerup", "pointercancel", "lostpointercapture"]) pad.addEventListener(end, e => { if (hand[name] && hand[name].id === e.pointerId) hand[name] = null; });
-  }
-
-  function hands(dt) {
-    const k = hand.keys, keyed = (k.has("left") ? 1 : 0) - (k.has("right") ? 1 : 0);
-    if (hand.steering) hand.wheel += (hand.steering.wheel - hand.wheel) * (1 - Math.exp(-dt / 0.035));
-    else { const to = keyed, rate = (to === 0 || to * hand.wheel < 0 ? 6.5 : 3.6) * dt; hand.wheel += Math.max(-rate, Math.min(rate, to - hand.wheel)); }
-    hand.way = hand.driving ? hand.driving.way : k.has("go") ? 1 : k.has("back") ? -1 : 0;
-  }
 
   // ===================================================================
   // START, RACE, RESULT
@@ -261,7 +193,7 @@
 
   function begin(what) {
     if (what === "watch" && !rivals.some(r => r.on)) return;
-    mode = last = what; race = new Car.Race(board); clock = 0; moved = false; looks.clear(); eye.th = NaN; hand.keys.clear(); hand.wheel = 0; road = null;
+    mode = last = what; race = new Car.Race(board); clock = 0; moved = false; looks.clear(); eye.th = NaN; hand.keys.clear(); hand.wheel = 0;
     if (what === "watch") watched = 0;
     show("start", false); show("end", false); show("hud", true); show("qr", false); show("next", what === "watch");
     for (const id of ["wheel", "lever", "steer", "gas"]) $(id).style.display = what === "watch" ? "none" : "";
@@ -307,7 +239,7 @@
   // ===================================================================
 
   function frame(dt) {
-    hands(dt);
+    hand.move(dt);
     let t = 0;
     if (mode === "race") {
       const happened = race.run(dt, hand.wheel, hand.way, hand.gear);
@@ -357,7 +289,7 @@
     scene.scale = Math.min(devicePixelRatio || 1, 2);
     canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); blind = true; });       // the graphics program of the browser crashed: the race goes on, and the picture comes back
     canvas.addEventListener("webglcontextrestored", () => { const old = scene; scene = new Scene(canvas, sharp); scene.scale = old.scale; scene.night = old.night; scene.lay(board); blind = false; });
-    build(); pads(); choose(board); show("qr", online());
+    build(); choose(board); show("qr", online());
     if (/^https?:$/.test(location.protocol) && "serviceWorker" in navigator && !TEST) navigator.serviceWorker.register("sw.js").catch(() => {});
     addEventListener("beforeinstallprompt", e => { e.preventDefault(); show("install", true); $("install").onclick = () => { e.prompt(); show("install", false); }; });
     window.RaceCar = { frame, hand, begin, home, choose, boards, get scene() { return scene; }, get race() { return race; }, get mode() { return mode; }, set view(v) { view = v; } };

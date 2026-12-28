@@ -3,8 +3,8 @@
 
 "use strict";
 
-const NAME = "race-car-1";
-const FILES = ["./", "index.html", "style.css", "car.js", "boards.js", "ghosts.js", "scene.js", "app.js", "qr.svg", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const NAME = "race-car-2";
+const FILES = ["./", "index.html", "style.css", "car.js", "boards.js", "ghosts.js", "scene.js", "hands.js", "hud.js", "app.js", "qr.svg", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => { self.skipWaiting(); e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES))); });
 self.addEventListener("activate", e => e.waitUntil(caches.keys().then(all => Promise.all(all.filter(q => q.startsWith("race-car-") && q !== NAME).map(q => caches.delete(q)))).then(() => self.clients.claim())));
