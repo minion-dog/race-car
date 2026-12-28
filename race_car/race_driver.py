@@ -344,6 +344,7 @@ class RaceDriver:
         self.back, self.t_back, self.t_move, self.backs, self.n_off = None, -9.0, None, 0, 0     # backing up now; when it ended; when the car moved last; how often; off the road in so many pictures
         self.cm, self.slow_to, self.rolls = 0.0, -1.0, 0.0                            # cm driven, backwards counts minus; slower until this cm; in this share of the last pictures the floor moved
         self.cm_sure = -99.0                                                          # the way driven when it was last sure of its place in the race (cm)
+        self.slips = 0                                                               # so often it was really off the road or hung in the warm-up; stops before the line do not count
         self.n_lock, self.cm_firm = 0, -99.0                                         # wheels at the stop in so many pictures; the cm where it was last sure of its road
         self.none, self.rowed, self.picture = 0, {}, None                                                # pictures without a row of dashes; how often another tilt of the camera showed one
         self.good, self.tries = 0.0, 0                                               # cm on which it was sure of its road; pulled back so often without enough of them
@@ -664,7 +665,7 @@ class RaceDriver:
         and so was the place of the car on it: how it came from there to here the survey knows better"""
         lane = self.lane
         self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True)
-        self.backs, self.tries, self.good, self.n_off, self.n_out = self.backs + 1, self.tries + 1, 0.0, 0, 0
+        self.backs, self.slips, self.tries, self.good, self.n_off, self.n_out = self.backs + 1, self.slips + 1, self.tries + 1, 0.0, 0, 0
         for q, z in self.kept[1].items():
             setattr(lane, q, kept_as_is(z))
         (x, y, a), (x0, y0, a0), (x1, y1, a1) = *self.kept[3:], self.survey.pose[-1]
@@ -727,7 +728,7 @@ class RaceDriver:
                             return self.pull_back(t, -side)
                         self.back = dict(t=t, turn=-side, at=None, stuck=False)
             if self.back is not None:
-                self.backs, self.n_off = self.backs + 1, 0
+                self.backs, self.slips, self.n_off = self.backs + 1, self.slips + 1, 0
         elif b["at"] is not None:
             roll = v * BRAKE_S                                                       # so far it still rolls when the throttle turns round
             gone = math.hypot(x - b["at"][0], y - b["at"][1]) - roll
@@ -914,7 +915,7 @@ class RaceDriver:
         self.known, self.gap, self.strikes, self.trial = (lane.track, ring), V.gap, 0, None
         self.plans, self.bad, self.lost_in, self.leg, self.more_job, self.down, self.clean = {}, {}, {}, None, None, False, 0      # another road, or the same one learned anew: what went wrong before says nothing about it
         if self.auto:
-            self.set_gear(FIRST - (self.backs > 0) if self.narrow() > 0.8 else 1)    # on a narrow road the race begins in the lowest gear, and a turn it could not take forwards in the warm-up wants care
+            self.set_gear(FIRST - (self.slips > 0) if self.narrow() > 0.8 else 1)    # on a narrow road the race begins in the lowest gear, and a turn it could not take forwards in the warm-up wants care
         self.passed = self.laps                                                      # in a race it was lost and has learned the road anew: what it drove since then counts too
         self.place, self.t_lost, self.look, self.road, self.job = p, None, None, None, None
         self.roads, self.left, self.before_trial = self.roads + 1, None, None
@@ -1149,7 +1150,7 @@ class RaceDriver:
         ahead = min(max(known + float(np.interp(last, [0.03, 0.07], [MORE, self.more])), 14.0), FAR)
         n = int((8.0 + ahead) / STEP)
         bend = m[2:2 + 4 * n].reshape(n, 4).mean(1) if len(m) >= 2 + 4 * n else np.interp(np.arange(n) * STEP + 1.0, np.arange(len(m)) * 0.5, m)
-        slow, fast = (q * self.narrow() for q in (WARM if lane.track is None and not self.backs and "learn" not in self.other else self.g["learn"]))
+        slow, fast = (q * self.narrow() for q in (WARM if lane.track is None and not self.slips and "learn" not in self.other else self.g["learn"]))
         tight = np.clip((np.abs(bend) - 0.03) / 0.035, 0, 1) * np.sign(bend)         # nobody knows yet how the bend goes on: rather stay outside, from there also a tighter one can be driven
         aim = -self.outer * np.convolve(np.r_[[tight[0]] * 3, tight, [tight[-1]] * 3], np.ones(7) / 7, "valid")
         way = Way(bend, *self.wide_way(bend, *self.half(n, s0)), self.limits(), aim=aim, **dict(dict(middle=self.hug), **self.price))

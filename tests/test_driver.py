@@ -316,6 +316,16 @@ class FirstLapTest(unittest.TestCase):
                 self.assertEqual(wants(bend, backs=1), wants(bend, again=True))
 
 
+    def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
+        """TC-DRV-26: in the first lap the car has stopped before a line and backed up, because a turn did not fit in one go. It was never off the road: it drives on as fast as before, on straights and in bends.
+
+        Until Race Car 17 the rest of that lap went with the slower speeds, and the race began a gear lower. In the real drive 181231 (27 Dec) that were 5 seconds.
+        """
+        for name, bend in (("straight", 1e-6), ("bend", CURVED)):
+            with self.subTest(name):
+                self.assertEqual(wants(bend), wants(bend, backs=1))
+
+
 class NothingStoredTest(unittest.TestCase):
     """The car drives by its own camera only: nothing about any board is in the program (R1)."""
 
@@ -375,13 +385,13 @@ def throttle_after(car, v: float, goal: float = 35.0, soon: float = 25.0, bend: 
     return [throttle.byte(goal, v, car, bend, k / 25, v, soon) for k in range(10)][-1]
 
 
-def wants(bend: float, backs: int = 0, again: bool = False) -> float:
+def wants(bend: float, backs: int = 0, slips: int = 0, again: bool = False) -> float:
     """The real driver in its warm-up lap on a road that bends like this everywhere (1/cm). It knows its place and a meter of dashes, it needs no pictures. Returns the speed that it wants (cm/s).
 
-    backs: so often it had to back up in this lap. again: it has a closed road already and learns it once more.
+    backs: so often it backed up in this lap, slips: so often because it was off the road or hung on something. again: it has a closed road already and learns it once more.
     """
     driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, ROAD_CM, GAP_CM), 1000.0
-    own, driver.running, driver.backs = driver.lane, True, backs
+    own, driver.running, driver.backs, driver.slips = driver.lane, True, backs, slips
     remembers(own, np.stack([np.sin(bend * at) / bend, (1 - np.cos(bend * at)) / bend], 1), at, 10.0)
     own.X[:5], own.car.t = [np.sin(bend * own.at) / bend, (1 - np.cos(bend * own.at)) / bend, bend * own.at, TURN_V, bend], t
     own.track = object() if again else None

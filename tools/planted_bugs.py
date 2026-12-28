@@ -61,7 +61,7 @@ BUGS = [
         [("            if i.any():\n                s, D, real = ", "            if False:\n                s, D, real = ")], "TC-MEM-9"),
     Bug("A road that is known is never replaced by another one", "race_driver.py", [("elif self.cm >= self.look_cm and V.far_enough():", "elif self.cm >= self.look_cm and V.far_enough() and lane.track is None:")], "TC-MEM-8"),
     Bug("On another road the car goes on in its high gear", "race_driver.py",
-        [("self.set_gear(FIRST - (self.backs > 0) if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
+        [("self.set_gear(FIRST - (self.slips > 0) if self.narrow() > 0.8 else 1)", "pass")], "TC-MEM-8"),
     Bug("The strengths of the steering are carried on when the tilt is corrected", "lane.py",
         [("X[5:7], X[7] = STRENGTH, X[7] / scale", "X[7] = X[7] / scale")], "TC-TLT-2"),
     Bug("The tilt of the camera is not measured", "race_driver.py",
@@ -163,8 +163,8 @@ BUGS = [
     Bug("Nobody learns what a step over the table gives", "lane.py", [("ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.04", "ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.0")], "TC-THR-6"),
     Bug("What a step over the table gives goes on into the next drive", "lane.py", [("self.above = ABOVE ", "self.above = getattr(self, \"above\", ABOVE) ")], "TC-THR-7"),
     Bug("The first lap is as slow as in Race Car 12", "race_driver.py", [("WARM = 34.0, 54.0 ", "WARM = 22.0, 32.0 ")], "TC-DRV-22"),
-    Bug("The car had to back up, and the first lap goes on just as fast", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if lane.track is None and")], "TC-DRV-23"),
-    Bug("The road is learned once more in the race, as fast as a first lap", "race_driver.py", [("(WARM if lane.track is None and not self.backs and", "(WARM if not self.backs and")], "TC-DRV-23"),
+    Bug("The car was off the road, and the first lap goes on just as fast", "race_driver.py", [("(WARM if lane.track is None and not self.slips and", "(WARM if lane.track is None and")], "TC-DRV-23"),
+    Bug("The road is learned once more in the race, as fast as a first lap", "race_driver.py", [("(WARM if lane.track is None and not self.slips and", "(WARM if not self.slips and")], "TC-DRV-23"),
     Bug("A hand before the camera, and the place is forgotten, as until Race Car 12", "race_driver.py",
         [("(self.stood[0] + here, self.stood[1] + 1)\n", "(self.stood[0] + here, self.stood[1] + 1)\n            self.parked = self.parked if self.moved_n <= MOVED_N else None\n")], "TC-KEY-7"),
     Bug("Somebody pushed the car after W, and it does not notice", "race_driver.py",
@@ -216,6 +216,7 @@ BUGS = [
     # ---- what is new in Race Car 18
     Bug("Put down right before a tight turn the car stands for ever, as until Race Car 17", "race_driver.py", [("(STOP_S if self.n_see else CREEP_S if self.sides is not None else NEVER_S)", "(STOP_S if self.n_see else NEVER_S)")], "TC-DRV-24"),
     Bug("Creeping along the lines it changes its side from picture to picture", "race_driver.py", [(" - 80.0 * abs(k - self.k_free)", "")], "TC-DRV-25"),
+    Bug("After a stop before the line the first lap goes on slowly, as until Race Car 17", "race_driver.py", [("lane.track is None and not self.slips and", "lane.track is None and not self.backs and")], "TC-DRV-26"),
 ]
 
 # =====================================================================

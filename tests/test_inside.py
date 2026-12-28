@@ -136,6 +136,13 @@ class StopsBeforeTheLineTest(unittest.TestCase):
                 self.assertLess(first_time_round(TOO_TIGHT_CM, start, known, UNSURE)[0], 0.0, "cm over the line")
         self.assertEqual(1, first_time_round(*ONE_IS_ENOUGH, UNSURE)[2], "so often it backed up")
 
+    def test_tc_ins_13_a_stop_is_no_slip(self) -> None:
+        """TC-INS-13: at one of the places of TC-INS-8 the car stops before the line and backs up. It counts that as a back-up, but not as trouble: trouble is only what threw it off the road, or a car that hangs."""
+        driver, car, road = in_a_left_turn(*ONE_IS_ENOUGH, 0.0)
+        driver.cm_firm, driver.astray = driver.cm, lambda _: 0
+        over_the_lines(driver, car, road, AGAIN_S, sees_line=False, may_back_up=True)
+        self.assertEqual((1, 0), (driver.backs, driver.slips), "back-ups, and those that count as trouble")
+
     def test_tc_ins_9_not_only_when_it_would_be_over(self) -> None:
         """TC-INS-9: in the first lap the car knows its road, and 12 to 16 cm into a turn that is too tight for it its middle would come nearer than 1 cm to the outer line. That is a reason to stop and back up, too: what it believes of the road is not better than that. It keeps 1 cm of room.
 
