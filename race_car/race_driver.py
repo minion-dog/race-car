@@ -1326,6 +1326,8 @@ class RaceDriver:
         road["v"] = self.careful(road["way"])
         road["change"] = slope(road["v"])
         self.plans, self.more_job, self.redo = {}, None, True                        # every way has to be worked out again; until then it goes on with this one, slower here
+        if self.auto and self.gear > self.top and not self.down:                     # over a line in the gear above the highest one: back
+            self.bad[self.gear], self.down = self.bad.get(self.gear, 0) + 1, True
 
     def shift(self, t):
         """The automatic gear. The way for the next gear is worked out while it drives, a bit with every picture"""
@@ -1358,6 +1360,8 @@ class RaceDriver:
                 self.bad[self.gear], self.down = self.bad.get(self.gear, 0) + 1, self.gear > 1
             self.t_down, self.clean = t, 0
         clean = self.leg is not None and lane.way - leg["way"] > lane.ring           # a whole lap without trouble
+        if clean and self.gear > self.top and self.auto and leg["least"] <= CLEAN and not self.down:      # too near to a line in the gear above the highest one: back
+            self.bad[self.gear], self.down, self.leg, self.clean, self.t_down, clean = self.bad.get(self.gear, 0) + 1, True, None, 0, t, False
         up = self.gear if self.redo and not self.down else self.gear + (-1 if self.down else 1)
         bad = self.bad.get(up, 0)
         if not self.down and up != self.gear and (up > (min(self.top, HARD_TOP) if road["hard"].any() else max(self.top, EASY_TOP) if self.auto else self.top) or bad >= NEVER or bad and self.clean + clean < AGAIN_LAPS):

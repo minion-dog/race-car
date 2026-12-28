@@ -63,6 +63,7 @@ OVER_CM = 1.0                       # its middle will come so far over the outer
 CALM_V, CALM_CM = 26.0, 14.0        # it is too fast to stop: then it wants at most so many cm/s for so many cm
 WAYS = {"pink": (5, 6), "white1": (4,)}                    # in these gears a driver has worked out its way on the board
 FOR_GEAR_6, NOT_FOR_6, A_LOT = 1.5, 1.3, 5.0               # so much room to the solid lines the middle of the car had in its last lap, at the least (cm)
+TOO_LITTLE, JUST_ENOUGH = 0.7, 0.9  # and in gear 6: with so much room it goes back, with so much it stays (cm)
 ON_CM = 2.0                         # so far the car drives from one picture to the next (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
@@ -306,6 +307,20 @@ class SharpTurnTest(unittest.TestCase):
             self.assertTrue(driver.track["hard"].any(), "this board does not show it")
             self.assertEqual(4, gear_after(driver))
             self.assertIsNone(driver.more_job, "it works out the way for a higher gear")
+
+    def test_tc_trn_20_back_from_gear_6(self) -> None:
+        """TC-TRN-20: the car races in gear 6 on the pink board. After a lap in which its middle once had only 0.7 cm of room to a solid line it goes back to gear 5, with 0.9 cm it stays. And when its middle comes over a line it goes back at once, not after the lap."""
+        for room, gear in ((TOO_LITTLE, 5), (JUST_ENOUGH, 6)):
+            with self.subTest(room=room):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 6, room)))
+        with self.subTest("over the line"):
+            driver = a_lap_later("pink", 6, A_LOT)
+            driver.leg["way"] = driver.lane.way                                      # the lap has only begun
+            ways, way = driver.plans, driver.track
+            place = int(np.flatnonzero(~way["hard"] & ~way["tight"])[0])
+            picture_at(driver, place * race_driver.STEP / way["scale"], float(way["wide"][0][place]) + OVER_CM)
+            driver.plans = ways                                                      # it has worked out its ways again
+            self.assertEqual(5, gear_after(driver))
 
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
