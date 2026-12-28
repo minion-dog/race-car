@@ -114,6 +114,7 @@ FAILS = 1                                                     # or after so many
 CRAWL, CUT_BEHIND = 9.0, 7.0                                  # slower than this the car cannot drive: it stands. So much too fast behind a thing (cm/s): the throttle goes off, that is the brake
 FAR = 60.0                                                    # "CAR AHEAD" on the screen from here on (cm)
 GUESS = 14.0                                                  # first lap: another car hides the road behind it, so the known road ends right before that car. The eyes look for it so many cm further, on the road as the program thinks it goes on
+MET_LAPS = 2.0                                                    # and not longer than so many whole laps without another car: then nothing stands on this road
 MET_S, SIGHT_V = 30.0, 66.0                                   # so long after another car was seen the free road is driven only so fast (goal, cm/s; the car may well be a fifth faster): what stands is seen for sure from about 35 cm on, and from 90 cm/s it needs 35 cm to stop
 CLEAR_S = 2.0                                                 # so long after another car was beside us (or behind us) our car does not back up on purpose: that one still comes
 # what it will do (foresee.py)
@@ -270,6 +271,7 @@ class Rival:
         self.moves = False                                                          # the last car whose speed was known drove, it did not stand
         self.circle = None                                                         # the tightest bends to the left and to the right as they were measured with the wheels at the stop (1/cm)
         self.slower = None                                                          # the speeds of the planned way, and those of on_sight()
+        self.way_met = -1e9
         self.tables, self.last, self.lines, self.t_beside, self.t_met = {}, None, None, -1e9, -1e9     # last = the way that act() steered on; lines = numbers of the planned way; when another car was beside us or behind us for the last time; when one was seen for the last time
         self.new()
 
@@ -319,7 +321,7 @@ class Rival:
         if any(q.sure >= SURE and not q.known and q.s - 0.5 * LONG < self.at + NOSE for q in self.things):
             self.t_beside = t
         if float(lane.X[3]) > CRAWL and any(q.sure >= SURE and q.t_seen == t and not q.known and q.n >= FEW for q in self.things):       # only while our car drives: before the start it may be the hand that puts it down
-            self.t_met = t
+            self.t_met, self.way_met = t, lane.way
         for q in self.things:
             if q.t_seen == t:
                 q.seen_from = self.pose[1:4]
@@ -434,7 +436,7 @@ class Rival:
             for i in range(2 * m - 1, -1, -1):                                       # and slower in time
                 v[i % m] = min(v[i % m], math.sqrt(v[(i + 1) % m] ** 2 + 2 * w.gently * STEP))
             self.slower = road["v"], v
-        return dict(road, v=self.slower[1])
+        return dict(road, v=self.slower[1], same=True)                               # the same way, only slower: the automatic gear goes on working
 
     def may_back_up(self, t):
         """Not while it drives around another car: that way was compared with the lines already. And not when somebody is beside us or behind us, or was a moment ago"""
@@ -568,6 +570,10 @@ class Rival:
             return False
         a, b = self.pose[1:4], q.seen_from
         return math.hypot(a[0] - b[0], a[1] - b[1]) < STAYED[0] and abs(turn_back(a[2] - b[2])) < STAYED[1]
+
+    def slows(self, t, lane):
+        """Another car was here a moment ago: only so fast that ours can still stop when the eyes see it"""
+        return t - self.t_met < MET_S and not (lane.ring and lane.way - self.way_met > MET_LAPS * lane.ring)
 
     def expects(self, t):
         """Is another car on this road, so that the eyes may take it for one even if it is not whole in the picture? Behind a hairpin it is seen first at the edge of the picture, very near"""

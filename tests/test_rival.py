@@ -9,6 +9,7 @@ Run only this file:  python -m unittest discover -s tests -p test_rival.py -v
 import math
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -36,6 +37,8 @@ MIDDLE_V = 25.0                     # and in between (cm/s)
 NO_CAR_CM, CALM_V = 12.0, 25.0        # what is no car seems to be so far in front of the nose (cm), and so fast our car drives on all the same (cm/s)
 CREEP_V = 6.0                       # so slowly the other car of the real races of 28 Dec crept along (cm/s)
 ROOM_CM = 2.0                       # so far inside the solid line the middle of our car stays beside a car that drives (cm)
+PERSON_CM, CONE_CM = (1.6, 3.1), (1.6, 1.6)                         # a toy figure and a small cone: so long and so broad (cm)
+BEFORE_CM = 5.0                     # at least so far before a person our car stands (cm)
 
 # =====================================================================
 # PUBLIC
@@ -132,16 +135,47 @@ class RivalTest(unittest.TestCase):
                     self.assertGreater(drive.past, LONG_CM, "our car did not get past it")
                     self.assertEqual(drive.stood, places, "remembered places")
 
+    def test_tc_riv_10_the_gear_goes_on(self) -> None:
+        """TC-RIV-10: another car was here a moment ago and is gone. Our car drives only so fast that it could stop for it, but the lap counts for the automatic gear all the same. Right behind another car it does not count.
+
+        Until Race Car 25 no lap counted for 30 s after another car had been seen: in three real races of 28 Dec (19:26 to 19:28) our car stayed in gear 4 up to the end.
+        """
+        for there in (False, True):
+            with self.subTest("another car is there" if there else "it is gone"):
+                driver, board, plan, car = ready()
+                driver.rival.t_met, driver.rival.way_met = NOW, driver.lane.way
+                driver.things = seen(car, on_the_board(board, BEGIN + AHEAD_CM / 2, 0.0)) if there else []
+                with mock.patch.object(driver, "known_road"):       # where our car is it knows
+                    for k in range(5):
+                        driver.think(NOW + k * LOOK_S, [], None, None, 0.1)
+                self.assertIsNot(plan, driver.note[2], "it drives as if there had been nobody")
+                self.assertEqual(not there, driver.leg is not None)
+
+    def test_tc_riv_11_two_laps_alone(self) -> None:
+        """TC-RIV-11: since our car has seen another one it has driven two whole laps without meeting anybody. Then nothing stands on this road, and it follows the plan of the race itself again, at full speed. Until then it drives slower."""
+        for laps, slower in ((0.5, True), (1.9, True), (2.1, False)):
+            with self.subTest(laps=laps):
+                driver, _, plan, _ = ready()
+                driver.rival.t_met, driver.rival.way_met = NOW, driver.lane.way - laps * driver.lane.ring
+                driver.race(NOW, NOW)
+                self.assertEqual(slower, driver.note[2] is not plan)
+
 
 # =====================================================================
 # HELPERS
 # =====================================================================
 
 
-def rectangle(x: float, y: float, way: float) -> np.ndarray:
-    """The four corners of a car whose middle is there (cm), one after the other."""
-    c, s = math.cos(way), math.sin(way)
-    return np.array([(x + c * a - s * b, y + s * a + c * b) for a, b in ((LONG_CM / 2, WIDE_CM / 2), (LONG_CM / 2, -WIDE_CM / 2), (-LONG_CM / 2, -WIDE_CM / 2), (-LONG_CM / 2, WIDE_CM / 2))])
+def rectangle(x: float, y: float, way: float, size: tuple[float, float] = (LONG_CM, WIDE_CM)) -> np.ndarray:
+    """The four corners of a car whose middle is there (cm), one after the other. size: of something else that is so long and so broad."""
+    c, s, a, b = math.cos(way), math.sin(way), size[0] / 2, size[1] / 2
+    return np.array([(x + c * p - s * q, y + s * p + c * q) for p, q in ((a, b), (a, -b), (-a, -b), (-a, b))])
+
+
+def on_the_board(board: sim.Board, along: float, side: float, size: tuple[float, float] = (LONG_CM, WIDE_CM)) -> np.ndarray:
+    """The four corners of a car (or of something of this size) that stands so far along the road and so far to the left of its middle (cm)."""
+    k = int(along % board.lap / board.step) % board.n
+    return rectangle(*(board.mid[k] + side * board.normal[k]), float(board.way[k]), size)
 
 
 def between(one: np.ndarray, two: np.ndarray) -> float:
@@ -167,8 +201,8 @@ def beside(board: sim.Board, point: np.ndarray) -> float:
     return float((point - board.mid[j]) @ board.normal[j])
 
 
-def seen(car: dict, other: np.ndarray) -> list[dict]:
-    """What other.py says about this rectangle when our car stands there: a list with one thing, or nothing when it is not in the picture."""
+def seen(car: dict, other: np.ndarray, kind: str = "car") -> list[dict]:
+    """What other.py says about this rectangle when our car stands there: a list with one thing, or nothing when it is not in the picture. kind: "object" = a small thing, "human" = a person."""
     c, s = math.cos(car["th"]), math.sin(car["th"])
     a, b = other[:, 0] - car["x"], other[:, 1] - car["y"]
     x, y = a * c + b * s, b * c - a * s
@@ -177,35 +211,41 @@ def seen(car: dict, other: np.ndarray) -> list[dict]:
     column, row = lane.picture(x - lane.AHEAD, y)
     if column.max() < 0 or column.min() > 639:
         return []
-    return [dict(ahead=float(x.min()), left=float(y.max()), right=float(y.min()), sure=0.9, box=(max(float(column.min()), 0.0), 120.0, min(float(column.max()), 639.0), min(float(row.max()), 359.0)))]
+    return [dict(ahead=float(x.min()), left=float(y.max()), right=float(y.min()), sure=0.9, box=(max(float(column.min()), 0.0), 120.0, min(float(column.max()), 639.0), min(float(row.max()), 359.0)), **({} if kind == "car" else dict(kind=kind)))]
 
 
-def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken: float = math.inf, waits: bool = False) -> SimpleNamespace:
-    """The race on BOARD. Another car stands or drives (v cm/s) AHEAD_CM in front of ours, so many cm to the left of the middle of the road. Neither side nor v: the road is empty.
-    taken: after so many seconds a hand takes the other car away. waits: it stands until our nose is beside it, and only then it drives.
-
-    Returns: apart (least room between the two, cm), over (so far the middle of our car came over a line, less than 0 = it stayed inside), past (at the end our middle is so far in front of the other one, cm),
-    gone (cm that our car drove), v (its speed at the end), stood (so many places are remembered for the next lap), words (for the window), own_plan (it always followed the plan of the race itself)."""
+def ready() -> tuple[race_driver.RaceDriver, sim.Board, dict, dict]:
+    """Returns a driver in the race on BOARD, BEGIN cm along the road, the board, the plan of the race, and the car as the simulator sees it."""
     driver, board = knows(BOARD)
     for _ in driver.best_way(4, driver.g):
         pass
-    plan, there = driver.plans[4], side is not None or v > 0
+    plan = driver.plans[4]
     x, y, way = (float(plan[q][int(BEGIN / POINT_CM)]) for q in ("x", "y", "th"))
-    car, t, along = car_model.new(x, y, way, v=30.0), NOW, BEGIN + AHEAD_CM
+    car = car_model.new(x, y, way, v=30.0)
     driver.running, driver.track, driver.steer, driver.k_now, driver.k_way = True, plan, helpers.STOP, 0.0, 0.0
     driver.place, driver.lane.quality, driver.rolls, driver.cm = SimpleNamespace(lost=False, sure=1.0), 1.0, 1.0, 100.0
-    driver.cm_sure, driver.lane.since, driver.lane.at = 100.0, 1000.0, float(BEGIN)
+    driver.cm_sure, driver.lane.since, driver.lane.at, driver.lane.off = 100.0, 1000.0, float(BEGIN), 0.0
+    driver.lane.X[:], driver.lane.car.t, driver.lane.t_near = (x, y, way, 30.0, 0.0, 1.0, 1.0, 0.0), NOW, NOW
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
-    out = SimpleNamespace(apart=math.inf, over=-math.inf, past=0.0, gone=0.0, v=0.0, words=set(), own_plan=True)
+    return driver, board, plan, car
+
+
+def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken: float = math.inf, waits: bool = False, kind: str = "car", size: tuple[float, float] = (LONG_CM, WIDE_CM)) -> SimpleNamespace:
+    """The race on BOARD. Another car stands or drives (v cm/s) AHEAD_CM in front of ours, so many cm to the left of the middle of the road. Neither side nor v: the road is empty.
+    taken: after so many seconds a hand takes the other car away. waits: it stands until our nose is beside it, and only then it drives. kind and size: it is no car (see seen()), but so long and so broad (cm).
+
+    Returns: apart (least room between the two, cm), over (so far the middle of our car came over a line, less than 0 = it stayed inside), past (at the end our middle is so far in front of the other one, cm),
+    gone (cm that our car drove), v (its speed at the end), least (its lowest speed), stood (so many places are remembered for the next lap), words (for the window), own_plan (it always followed the plan of the race itself)."""
+    driver, board, plan, car = ready()
+    there, t, along = side is not None or v > 0, NOW, BEGIN + AHEAD_CM
+    out = SimpleNamespace(apart=math.inf, over=-math.inf, past=0.0, gone=0.0, v=0.0, least=math.inf, words=set(), own_plan=True)
     while t < NOW + seconds:
         there = there and t < NOW + taken
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
         step = (driver.on(plan, *place[:3])[0] - driver.lane.at + plan["ring"] / 2) % plan["ring"] - plan["ring"] / 2
         driver.lane.at, driver.lane.off, out.gone = (driver.lane.at + step) % plan["ring"], beside(board, np.array(place[:2])), out.gone + step
-        k = int(along % board.lap / board.step) % board.n
-        middle, turned = board.mid[k] + (side or 0.0) * board.normal[k], float(board.way[k])
-        other = rectangle(*middle, turned)
-        driver.lane.X[:], driver.lane.car.t, driver.lane.t_near, driver.things = place, t, t, seen(car, other) if there else []
+        other = on_the_board(board, along, side or 0.0, size)
+        driver.lane.X[:], driver.lane.car.t, driver.lane.t_near, driver.things = place, t, t, seen(car, other, kind) if there else []
         driver.race(t, t)
         driver.rescue(t)
         steer, gas, _ = driver.act(t)
@@ -215,6 +255,7 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken
             car = car_model.step(car, steer, gas, sim.STEP)
         waits = waits and out.gone + BEGIN + NOSE_CM < along - LONG_CM / 2 + 1.0
         t, driver.cm, along = t + LOOK_S, driver.cm + LOOK_S * car["v"], along + LOOK_S * (0.0 if waits else v)
+        out.least = min(out.least, car["v"])
         ours = np.array([car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])])
         if there:
             out.apart = min(out.apart, between(rectangle(*ours, car["th"]), other))

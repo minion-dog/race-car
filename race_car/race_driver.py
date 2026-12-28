@@ -634,7 +634,7 @@ class RaceDriver:
         self.t_way = t
         if lane.ring is not None and self.track is not None and self.track["at"] is lane.track:
             self.race(t, near)
-            if self.note[2] is not self.track:                                       # around another car, or behind it: that says nothing about the way and the gear
+            if self.note[2] is not self.track and not self.note[2].get("same"):       # around another car, or behind it: that says nothing about the way and the gear
                 self.leg, self.care["last"] = None, None
             elif self.auto and not self.only_learn:
                 self.shift(t)
@@ -1464,7 +1464,7 @@ class RaceDriver:
         i = int((s * road["scale"] + GAS_LATER * X[3]) / STEP) % len(road["v"])      # the throttle works a little later than the steering
         goal = plan = float(road["v"][i])
         soon = float(road["v"][int(i + LEAD_S * X[3] / STEP) % len(road["v"])])
-        if road is self.track and t - self.rival.t_met < MET_S:                      # another car is somewhere on this road: only so fast that it can still stop when the eyes see it
+        if road is self.track and self.rival.slows(t, self.lane):                      # another car is somewhere on this road: only so fast that it can still stop when the eyes see it
             road = self.rival.on_sight(road)
             goal, soon = (min(q, SIGHT_V, float(road["v"][int(j) % len(road["v"])])) for q, j in ((goal, i), (soon, i + LEAD_S * X[3] / STEP)))
         off = abs(side - road["side"][int(s * road["scale"] / STEP) % len(road["v"])])

@@ -264,6 +264,8 @@ BUGS = [
     Bug("It stays in gear 6 although it came over a line", "race_driver.py", [("if self.auto and self.gear > self.top and not self.down:", "if self.auto and self.gear > 9 and not self.down:")], "TC-TRN-20"),
     Bug("Gear 6 is as slow as until Race Car 21", "race_driver.py", [('dict(name="flat out", learn=(22.0, 32.0), race=(53.0, 90.0))', 'dict(name="flat out", learn=(22.0, 32.0), race=(50.0, 85.0))')], "TC-TRN-21"),
     Bug("A car that creeps along is remembered for the next lap, as in Race Car 24", "rival.py", [("and q.usual < STOOD_V and", "and")], "TC-RIV-9"),
+    Bug("No lap counts for the gear while another car may be near, as until Race Car 25", "rival.py", [("dict(road, v=self.slower[1], same=True)", "dict(road, v=self.slower[1])")], "TC-RIV-10"),
+    Bug("It stays slow for 30 s after another car, as until Race Car 25", "rival.py", [("MET_LAPS = 2.0 ", "MET_LAPS = 99.0 ")], "TC-RIV-11"),
     Bug("Where no road is known it ends with an error, as until Race Car 25", "lane.py", [("if len(S) > 1 else self.at, 1.0)", "if len(S) > 1 else 0.0, 1.0)")], "TC-LAN-9"),
 ]
 
