@@ -243,6 +243,7 @@ BUGS = [
     Bug("The first lap is fast, however little of the road is known, as until Race Car 19", "race_driver.py", [("SEEN = (3.0, 6.0, 26.0) ", "SEEN = (3.0, 6.0, 90.0) ")], "TC-DRV-28"),
     Bug("A line further away is never followed, as until Race Car 19", "lane.py", [("WIDER = True ", "WIDER = False")], "TC-LAN-7"),
     Bug("A second row of dashes is not known", "lane.py", [("ROWS = True ", "ROWS = False")], "TC-LAN-8"),
+    Bug("What another car covers counts as floor", "moved.py", [("if free is not None:", "if False:")], "TC-MOV-3"),
 ]
 
 # =====================================================================

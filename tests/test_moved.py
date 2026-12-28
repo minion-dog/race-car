@@ -32,6 +32,7 @@ EVEN_CM, STEEP = (0.8, 3.0), 2.0    # at full speed the dashes are smeared: betw
 HAIR, RIPPLE = 0.1, 0.1             # and in between every cell nearer to the car fits a hair better, with small ripples
 FLOORS = 200                        # so many such floors are made up
 WRONG_CM = 0.5                      # further than this from the expected way is a wrong answer. None is an honest one: then the driver goes on with the speed that it expects
+HIDES = 282, 179, 362, 275          # another car, 12 cm in front of our camera and as fast as ours: in every picture it covers the same place (left, top, right, bottom)
 WRONG_SHARE = 0.2                   # not more wrong answers than this
 
 # =====================================================================
@@ -52,6 +53,14 @@ def picture(driven: float, light: float, seed: int) -> np.ndarray:
     whole[HORIZON:] = np.where((ahead > 0) & (ahead < 120), floor, PAPER)
     whole = whole + np.random.default_rng(seed).normal(0, NOISE, whole.shape)
     return cv2.cvtColor(np.clip(whole, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+
+
+def with_a_car(floor: np.ndarray) -> np.ndarray:
+    """The same picture with another car in it, dark with light stripes."""
+    x0, y0, x1, y1 = HIDES
+    floor = floor.copy()
+    floor[y0:y1, x0:x1] = np.where(np.arange(y1 - y0) // 6 % 2, 40, 150)[:, None, None]
+    return floor
 
 
 def smeared(seed: int) -> np.ndarray:
@@ -95,6 +104,13 @@ class MovedTest(unittest.TestCase):
         for clear in (1.2, 1.5, 2.6):
             with self.subTest(clear=clear):
                 self.assertAlmostEqual(clear, answer(8 * ((np.arange(CELLS) - BACK) * CELL - clear) ** 2), delta=0.05)
+
+    def test_tc_mov_3_the_car_in_front_drives_too(self) -> None:
+        """TC-MOV-3: another car drives in front of ours, as fast as ours, so it stays at the same place in the picture. What it covers says nothing about our own way. With this piece left out, the floor in front of it gives the right way. Without that there is no answer at all."""
+        moved, way = Moved(), FAST * FRAME_S
+        said = [moved.see(with_a_car(picture(k * way, 0.0, k)), 0.0, FRAME_S, FAST, False, [HIDES]) for k in range(PICTURES + 1)][1:]
+        self.assertNotIn(None, said)
+        self.assertLess(max(abs(q - way) for q in said), NEAR_CM, f"it drove {way:.2f} cm, the floor said {[round(float(q), 2) for q in said]}")
 
 
 if __name__ == "__main__":
