@@ -267,7 +267,7 @@ BUGS = [
     Bug("No lap counts for the gear while another car may be near, as until Race Car 25", "rival.py", [("dict(road, v=self.slower[1], same=True)", "dict(road, v=self.slower[1])")], "TC-RIV-10"),
     Bug("It stays slow for 30 s after another car, as until Race Car 25", "rival.py", [("MET_LAPS = 2.0 ", "MET_LAPS = 99.0 ")], "TC-RIV-11"),
     Bug("It stops 1 cm before a person", "rival.py", [("STOPS_FOR, PERSON_V = 11.0, 52.0", "STOPS_FOR, PERSON_V = 1.0, 52.0")], "TC-RIV-12"),
-    Bug("It takes a cone for a car that stands", "rival.py", [('q["sure"], q["kind"]))', 'q["sure"], "car" if q["kind"] == "object" else q["kind"]))')], "TC-RIV-13"),
+    Bug("It forgets how broad a cone is", "rival.py", [('half = min(max(h, CONE[0]) + CONE[1], CONE[2]) if q["kind"] == "object"', 'half = -2.0 if q["kind"] == "object"')], "TC-RIV-13"),
     Bug("Where no road is known it ends with an error, as until Race Car 25", "lane.py", [("if len(S) > 1 else self.at, 1.0)", "if len(S) > 1 else 0.0, 1.0)")], "TC-LAN-9"),
     Bug("A cone is too slim to be seen, as until Race Car 25", "small.py", [("SMALL = 0.8, 3.4", "SMALL = 2.0, 3.4")], "TC-SMA-1"),
     Bug("A red mark on the paper is a cone", "small.py", [("HIGH, HIGH_NEAR = 1.0, 1.3", "HIGH, HIGH_NEAR = 0.0, 0.0")], "TC-SMA-3"),
