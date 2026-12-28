@@ -219,6 +219,7 @@ BUGS = [
     Bug("After a stop before the line the first lap goes on slowly, as until Race Car 17", "race_driver.py", [("lane.track is None and not self.slips and", "lane.track is None and not self.backs and")], "TC-DRV-26"),
     Bug("Backwards it gets faster and faster, as until Race Car 17", "race_driver.py", [("BACK_GAS if v > -BACK_V else BACK_HOLD", "BACK_GAS")], "TC-INS-14"),
     Bug("For a turn that does not fit it goes back 14 cm, as until Race Car 17", "race_driver.py", [("(BACK_MOST if \"tight\" in b else BACK_CM[1])", "BACK_CM[1]")], "TC-INS-15"),
+    Bug("Right after the first lap no rule stops the car before a line, as until Race Car 17", "race_driver.py", [(' or note[4] == "FIND" and road is self.track)', ")")], "TC-INS-16"),
 ]
 
 # =====================================================================

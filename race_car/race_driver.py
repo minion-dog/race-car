@@ -698,7 +698,7 @@ class RaceDriver:
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0
                 return
         self.cm_sure = self.cm if self.lane.quality > 0.8 else self.cm_sure
-        if b is None and note[4] in ("RACE", "READY") and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN:
+        if b is None and (note[4] in ("RACE", "READY") or note[4] == "FIND" and road is self.track) and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN:
             turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
             if abs(self.k_way) > 0.8 * self.tightest()[turn < 0]:
                 s, side, a = self.on(road, x, y, th)

@@ -130,6 +130,15 @@ class StopsBeforeTheLineTest(unittest.TestCase):
                 drives_on(driver, board, *OUT_OF_THE_BEND[1][1:], AGAIN_S, sure=UNSURE, **wrong)
                 self.assertEqual(0, driver.backs, "it backed up")
 
+    def test_tc_ins_16_while_it_finds_its_place(self) -> None:
+        """TC-INS-16: as TC-INS-6, but the first lap has only just closed. For the next 15 cm the car says FIND: it knows its road and is sure of its place, and only checks it. It stops before the line there, too.
+
+        Until Race Car 17 no rule worked in these 15 cm: the one of the first lap was over, and the one of the race had not begun. 3 of the 6 times that the car left the road in 40 simulated first laps happened there.
+        """
+        for name, begin, beside, turned in OUT_OF_THE_BEND:
+            with self.subTest(f"{name}, {begin} cm along the road"):
+                self.assertLess(drives_on(*races_on(name), begin, beside, turned, AGAIN_S, word="FIND")[0], 0.0, "cm over the line")
+
     def test_tc_ins_8_in_the_first_lap_too(self) -> None:
         """TC-INS-8: in the first lap the turn to the left is tighter than the car can. The wheels are at the stop, and the dashes leave the picture on the inner side: the car is not sure of its road any more. What it knew 25 cm ago is still good: it stops before the outer line, backs up and gets round. Its middle stays inside. It goes forward again only where the turn fits as it knew it before, not only the little that it still sees: one time is enough.
 
@@ -233,10 +242,11 @@ def races_on(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
 
 
 def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, seconds: float, may_back_up: bool = True, rolls_back: int = 0,
-              sure: float = 1.0, sure_cm_ago: float = 0.0, lost: bool = False) -> tuple[float, float]:
+              sure: float = 1.0, sure_cm_ago: float = 0.0, lost: bool = False, word: str = "RACE") -> tuple[float, float]:
     """The real driver and the car of the simulator go on in the race. They begin so many cm along the road, `beside` cm to the left of its middle, turned to the left by `turned` (rad). The driver knows where it is, it
     needs no pictures. may_back_up = False: only its steering is tested. rolls_back: it has just begun to roll backwards, for a turn to this side (1 = left, -1 = right).
     sure: from here on it is only so sure of its place (1 = sure), and it was last sure of it so many cm ago. lost: it believes that it has lost its place.
+    word: what it does there. "FIND" = its first lap has just closed, and it checks its place.
 
     Returns how far the middle of the car comes over a line (cm, less than 0 = it stays inside), and how far along the road it has come (cm).
     """
@@ -248,7 +258,7 @@ def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, besi
     driver.t_back, driver.t_move, driver.place, driver.lane.quality, driver.rolls = -math.inf, None, SimpleNamespace(lost=lost), sure, 1.0
     driver.cm = driver.cm_sure = 100.0
     driver.cm += sure_cm_ago
-    driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
+    driver.last_turn, driver.throttle, driver.track = (0.0, 0.0), race_driver.Throttle(driver.throttle.push), plan
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
     if rolls_back:
@@ -259,7 +269,7 @@ def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, besi
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
         step = (driver.on(plan, *place[:3])[0] - driver.lane.at + plan["ring"] / 2) % plan["ring"] - plan["ring"] / 2
         driver.lane.at, gone = (driver.lane.at + step) % plan["ring"], gone + step
-        driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, 0.0, "RACE", 0.0, 1.0)           # as fast as planned for the place where it is
+        driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, 0.0, word, 0.0, 1.0)             # as fast as planned for the place where it is
         if may_back_up:
             driver.rescue(t)
         steer, gas, _ = driver.act(t)
