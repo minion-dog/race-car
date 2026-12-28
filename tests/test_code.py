@@ -6,8 +6,11 @@ Run only this file:  python -m unittest discover -s tests -p test_code.py -v
 import ast
 import re
 import sys
+import tempfile
 import unittest
 from collections import defaultdict
+from pathlib import Path
+from types import SimpleNamespace
 
 from helpers import PROGRAM, ROOT
 
@@ -22,6 +25,8 @@ import test_report  # noqa: E402
 FOLDER = "C:" + r"\Users\somebody\Python 3.12\Lib\concurrent\futures" + "\\"          # what stands in an error. In two parts, or this file itself would be a find in TC-COD-4
 PERSONAL = r"[A-Za-z]:[\\/]+Users[\\/]|WindowsApps[\\/]|[\w.]+@[\w-]+\.(?:com|net|org|il|ac)\b"       # a folder that shows who owns the laptop, or an e-mail address
 TEXT = {".py", ".md", ".bat", ".yml", ".txt"}
+DRIVE, OTHER = (SimpleNamespace(start=lambda: None, result=lambda: None) for _ in range(2))            # what test_report.py takes for simulated drives. It starts the ones that a test names
+DRIVES = {"one": DRIVE}
 
 # =====================================================================
 # PUBLIC
@@ -50,13 +55,27 @@ class VersionTest(unittest.TestCase):
     """Which version is this? The tests, the reports and the tools read it from the program, no number is typed there."""
 
     def test_tc_cod_5_one_version_everywhere(self) -> None:
-        """TC-COD-5: TITLE, the first line of race_car.py, the name of the starter and the title of its window all name the same version. And the folder has exactly the files that the program uses."""
+        """TC-COD-5: TITLE, the first line of race_car.py, the names of the starters and the titles of their windows all name the same version. The starter for the race has this name and nothing else, and it switches nothing on.
+        Every other one says behind the name what it switches on. And the folder has exactly the files that the program uses."""
         text = (PROGRAM / "race_car.py").read_text(encoding="utf-8")
         title, starters = refresh_program.title_of(text), list(PROGRAM.glob("*.bat"))
-        self.assertEqual([f"{title}.bat"], [q.name for q in starters])
-        self.assertIn(f"title {title}", starters[0].read_text(encoding="utf-8").splitlines())
+        self.assertIn(f"{title}.bat", [q.name for q in starters])
+        for starter in starters:
+            with self.subTest(starter.name):
+                lines = starter.read_text(encoding="utf-8").splitlines()
+                self.assertIn(f"title {title}", lines)
+                self.assertRegex(starter.stem, rf"^{title}( .+)?$")
+                self.assertEqual(starter.stem != title, any(line.startswith('set "RACE_') for line in lines), "a switch")
         self.assertTrue(text.startswith(f'"""{title}:'), text[:40])
         self.assertEqual(sorted(refresh_program.own_modules(PROGRAM)), sorted(q.stem for q in PROGRAM.glob("*.py")))
+
+    def test_tc_cod_7_copy_of_the_program(self) -> None:
+        """TC-COD-7: tools/refresh_program.py copies the whole program, with every starter, and takes away what is left there of an older version."""
+        with tempfile.TemporaryDirectory() as folder:
+            old = Path(folder) / "Race Car 1.bat"
+            old.write_text("an old starter", encoding="utf-8")
+            refresh_program.refresh(PROGRAM, Path(folder))
+            self.assertEqual({q.name for q in PROGRAM.iterdir() if q.is_file()}, {q.name for q in Path(folder).iterdir()})
 
 
 class ReportTest(unittest.TestCase):
@@ -76,10 +95,29 @@ class ReportTest(unittest.TestCase):
             with self.subTest(str(file.relative_to(ROOT))):
                 self.assertEqual([], re.findall(PERSONAL, file.read_text(encoding="utf-8", errors="replace")))
 
+    def test_tc_cod_6_report_of_some_tests(self) -> None:
+        """TC-COD-6: a report can be made of some tests only. TC-TRN-1 does not mean TC-TRN-10 too, only the drives of these tests are computed, and the report says that it was not a whole run."""
+        names = ["test_tc_trn_1_measures_its_circle", "test_tc_trn_10_not_slower_than_needed", "test_tc_lin_1_between_the_lines"]
+        for wanted, found in (([], names), (["TC-TRN"], names[:2]), (["TC-TRN-1"], names[:1]), (["tc-lin-1", "TC-TRN-10"], names[1:])):
+            with self.subTest(wanted):
+                self.assertEqual(found, [q for q in names if test_report.is_wanted(q, wanted)])
+        nothing = SimpleNamespace(lines=[], failures=[], errors=[])
+        self.assertIn("NOT A WHOLE RUN: only TC-TRN, 2 of 3 tests", test_report.report(nothing, 2, 1.0, ["TC-TRN"], 3))
+        self.assertNotIn("WHOLE RUN", test_report.report(nothing, 3, 1.0))
+        self.assertEqual([DRIVE], test_report.drives_of(LooksAtADrive("looks_at_one")))
+
 
 # =====================================================================
 # HELPERS
 # =====================================================================
+
+
+class LooksAtADrive(unittest.TestCase):
+    """A made-up test for TC-COD-6. unittest does not run it: its name does not begin with test."""
+
+    def looks_at_one(self) -> None:
+        """Names one of the two drives of this file."""
+        self.assertTrue(DRIVES)
 
 
 def constants(tree: ast.Module) -> list[tuple[str, int]]:

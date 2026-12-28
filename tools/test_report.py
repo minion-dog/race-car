@@ -1,6 +1,7 @@
 """Runs all tests and writes a short report into docs/test-reports/<date>_<time>.md. Old reports are kept.
 
-Run:  python tools/test_report.py        or double click "Run Tests.bat"
+Run:  python tools/test_report.py                      or double click "Run Tests.bat"
+      python tools/test_report.py TC-TRN TC-LIN-3      only some tests: all of TC-TRN, and TC-LIN-3. The report says that it was not a whole run
 
 The report says for every test if it passed and how long it took. No result is left out. The exit code is 1 when a test failed.
 The tests that open the window of the program are "not run", unless EX4_WINDOW is set (tests/test_whole_program.py).
@@ -57,12 +58,16 @@ class Notes(unittest.TextTestResult):
         super().stopTest(test)
 
 
-def report(notes: Notes, planned: int, seconds: float) -> str:
-    """Returns the text of the report. planned: so many tests there are. When the preparation of a class fails, its tests do not run at all."""
+def report(notes: Notes, planned: int, seconds: float, wanted: list[str] | None = None, there: int = 0) -> str:
+    """Returns the text of the report. planned: so many tests there are. When the preparation of a class fails, its tests do not run at all.
+
+    wanted: only these tests were asked for, of so many that there are.
+    """
     count = {result: sum(q[2] == result for q in notes.lines) for result in ("passed", "FAILED", "not run")}
     title = title_of((PROGRAM / f"{FIRST_FILE}.py").read_text(encoding="utf-8"))
     text = [f"# Test report {time.strftime('%d.%m.%Y %H:%M')}", "",
-            f"**{planned} tests: {count['passed']} passed, {count['FAILED']} failed, {planned - count['passed'] - count['FAILED']} did not run. {seconds:.0f} seconds.**", "", NOTE, "",
+            f"**{planned} tests: {count['passed']} passed, {count['FAILED']} failed, {planned - count['passed'] - count['FAILED']} did not run. {seconds:.0f} seconds.**", "",
+            *([f"**NOT A WHOLE RUN: only {', '.join(wanted)}, {planned} of {there} tests.**", ""] if wanted else []), NOTE, "",
             f"Program: {title}. Python {platform.python_version()}, numpy {numpy.__version__}, OpenCV {cv2.__version__}, {platform.system()} {platform.release()}.", "",
             "| Test | What it checks | Result | Seconds |", "|---|---|---|---|"]
     text += [f"| `{name}` | {what.replace('|', '/')} | {'**FAILED**' if result == 'FAILED' else result} | {t:.1f} |" for name, what, result, t in sorted(notes.lines, key=order)]
@@ -87,6 +92,24 @@ def one_by_one(tests: unittest.TestSuite) -> list[unittest.TestCase]:
     return [test for part in tests for test in (one_by_one(part) if isinstance(part, unittest.TestSuite) else [part])]
 
 
+def is_wanted(name: str, wanted: list[str]) -> bool:
+    """Was this test asked for? TC-TRN = the whole group, TC-TRN-1 = this one and not TC-TRN-10 too. Nothing asked for = all of them."""
+    return not wanted or any(name.startswith(f"test_{q.lower().replace('-', '_')}_") for q in wanted)
+
+
+def drives_of(test: unittest.TestCase) -> list:
+    """Returns the simulated drives that a test looks at: the ones that it names, from the top of its file. So they can be computed together, and no others."""
+    names = vars(sys.modules[type(test).__module__])
+    waiting, found = [names.get(q) for q in getattr(test, test._testMethodName).__code__.co_names], []
+    while waiting:
+        q = waiting.pop()
+        if isinstance(q, (dict, list, tuple)):
+            waiting += q.values() if isinstance(q, dict) else q
+        elif hasattr(q, "start") and hasattr(q, "result"):
+            found.append(q)
+    return found
+
+
 def waits_for_drives(test: unittest.TestCase) -> bool:
     """Returns True when the test only waits for simulated drives, which other processes compute (tests/simulations.py)."""
     return hasattr(sys.modules.get(type(test).__module__), "background")
@@ -102,12 +125,19 @@ def reason(trace: str) -> str:
 
 
 def main() -> int:
-    """Runs everything. Returns the exit code."""
-    begin = time.perf_counter()
-    tests = one_by_one(unittest.defaultTestLoader.discover(str(ROOT / "tests")))
+    """Runs everything, or the tests whose names are given. Returns the exit code."""
+    begin, wanted = time.perf_counter(), sys.argv[1:]
+    if wanted:
+        os.environ["EX4_ON_DEMAND"] = "1"                           # tests/simulations.py: no drive begins before somebody asks for it
+    there = one_by_one(unittest.defaultTestLoader.discover(str(ROOT / "tests")))
+    tests = [q for q in there if is_wanted(q.id().split(".")[-1], wanted)]
+    if not tests:
+        sys.exit(f"no test is called {', '.join(wanted)}")
+    for drive in (q for test in tests if wanted for q in drives_of(test)):
+        drive.start()
     tests.sort(key=waits_for_drives)                                # the others run while the drives are computed: that saves half of the time
     notes = unittest.TextTestRunner(verbosity=2, resultclass=Notes).run(unittest.TestSuite(tests))
-    text = report(notes, len(tests), time.perf_counter() - begin)
+    text = report(notes, len(tests), time.perf_counter() - begin, wanted, len(there))
     REPORTS.mkdir(parents=True, exist_ok=True)
     file = REPORTS / time.strftime("%Y-%m-%d_%H%M%S.md")
     file.write_text(text, encoding="utf-8", newline="\n")

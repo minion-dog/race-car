@@ -3,7 +3,7 @@
 Run:  python tools/refresh_program.py <folder with race_car.py>              only copies
       python tools/refresh_program.py <folder with race_car.py> test         copies and then runs all tests, with a new report in docs/test-reports
 
-Takes race_car.py, every file of ours that it imports (directly or through another file) and the starter "<TITLE>.bat".
+Takes race_car.py, every file of ours that it imports (directly or through another file) and its starters: "<TITLE>.bat", and those that switch on something more, for example "<TITLE> new look.bat". And foresee.npz, the network that foresee.py loads.
 TITLE is the name of the program with its version. It is written in race_car.py and nowhere else.
 Nothing else is taken, so no map and no recorded drive can slip into the project (requirement R1).
 A program file or a starter that is not used any more is removed from race_car/.
@@ -66,10 +66,10 @@ def refresh(source: Path, target: Path) -> list[str]:
     modules = own_modules(source)
     if FIRST_FILE not in modules:
         raise FileNotFoundError(f"there is no {FIRST_FILE}.py in {source}")
-    starter = f"{title_of(modules[FIRST_FILE])}.bat"
-    if not (source / starter).exists():
-        raise FileNotFoundError(f"there is no {starter} in {source}: the starter must have the name that TITLE has in {FIRST_FILE}.py")
-    names = [f"{name}.py" for name in modules] + [starter]
+    title = title_of(modules[FIRST_FILE])
+    if not (source / f"{title}.bat").exists():
+        raise FileNotFoundError(f"there is no {title}.bat in {source}: the starter must have the name that TITLE has in {FIRST_FILE}.py")
+    names = [f"{name}.py" for name in modules] + [f"{title}.bat"] + [q.name for q in source.glob(f"{title} *.bat")] + [q.name for q in source.glob("*.npz")]
     target.mkdir(exist_ok=True)
     lines = []
     for name in names:

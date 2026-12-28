@@ -10,7 +10,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install numpy opencv-python
+      - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: python -m unittest discover -s phone -v          # the page for a phone, also when a test above was red
+        if: always()
+      - run: python -m unittest discover -s manual_car -v     # driving by hand
         if: always()

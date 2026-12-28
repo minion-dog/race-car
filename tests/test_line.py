@@ -32,6 +32,7 @@ POWER = sum(sim.POWER) / 2          # battery and floor of an average drive
 RUB = sum(car_model.ROUGH["rub"]) / 2                               # so much of what the table car_model.KEEP says a bend really costs the car: the middle of six real races
 MOST_RUB = max(car_model.ROUGH["rub"])                              # and the most in one of them
 HALF_CAR = 1.65                     # half the width of the car (cm)
+OFTEN_CM = 2.0                      # the real car comes nearer to a line than its path wants, in 90 % of the pictures by no more than this (16 real races of 27 Dec, cm)
 AXLE_TO_MIDDLE = 1.9                # the path is the one of the rear axle, the middle of the car is so far ahead of it (cm)
 CLOSE = 1.05                        # 5 % for the difference between a smooth path and one with a point every 2 cm
 BACK_CM = 40.0                      # after so many cm a car that was beside the path must be back on it, about six car lengths
@@ -50,6 +51,15 @@ class LineTest(unittest.TestCase):
         for name in BOARDS:
             with self.subTest(name):
                 self.assertGreater(least_room(name), HALF_CAR)
+
+    def test_tc_lin_8_room_for_a_slip(self) -> None:
+        """TC-LIN-8: between the side of the car and the solid lines there is so much room on the path that a slip does not matter: more than the real car leaves its path by, in 90 % of the pictures.
+
+        Until Race Car 16 it was 1.7 cm. In 16 real races of 27 Dec the car came over a line with one side 69 times. In 34 of them small slips had added up.
+        """
+        for name in BOARDS:
+            with self.subTest(name):
+                self.assertGreater(least_room(name), HALF_CAR + OFTEN_CM)
 
     def test_tc_lin_2_never_too_tight(self) -> None:
         """TC-LIN-2: no bend of the path is tighter than the car can turn, to the left and to the right."""

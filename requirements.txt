@@ -1,0 +1,3 @@
+# The versions that we tried, with Python 3.12.10 on Windows. The .bat in race_car/ installs the newest ones by itself when they are missing.
+numpy==2.5.5
+opencv-python==5.1.0.95

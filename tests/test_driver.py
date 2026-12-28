@@ -7,13 +7,17 @@ import ast
 import re
 import unittest
 
+import numpy as np
+
 import helpers
 import race_driver
 import lane
 from helpers import MOST_BACK, MOST_GAS, OLD_S, PROGRAM, STOP
+from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, half_circle, remembers
 from real_look import INK_BESIDE
 from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
-from simulations import FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_look, held_before_bends, planned_speeds, throw_off
+from simulations import (FLAT_V, ROOMS_CM, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_lap, first_look, held_before_bends, planned_speeds,
+                         throw_off)
 
 # =====================================================================
 # CONSTANTS
@@ -32,6 +36,7 @@ WRONG_INK = {                                                       # G, and the
     "dark road, G at once": background(first_look, 5731, "triangle", USUAL_SIGHT, 0.0, look=NIGHT_LANE),
     "bright board, misled while it stood": background(first_look, 5732, "oval", USUAL_SIGHT, 0.0, misled=True),
 }
+FIRST_LAPS = {name: [background(first_lap, seed, name, older=older) for older in (False, True)] for name, seed in {"rectangle": 5771, "bean": 5772}.items()}        # the same car on the same board twice
 TIGHT = LAB["white1"]                                               # its U-turn to the left is tighter than this car can turn: 16 cm at the least, where the middle of the road has less
 DRIVE = NEW["rectangle"]                                            # the warm-up lap and a race
 DELAYS = {"slowest car": NEW["S"], "quickest car": NEW["free, against the clock"]}
@@ -40,6 +45,12 @@ EVERY_RUN = {**LAB, **NEW, **KNOCKED, "pen runs on": PEN_RUNS_ON}
 GIVE_UP_S = 6.0                     # nothing seen for this long: the car must have stopped for good (R7)
 CREEP_LEAST_CM = 15.0               # a car that has seen its road has driven at least so far two seconds later
 CREEP_CM = 40.0                     # and it must not have gone further than this without ever seeing a road
+CREEPS_S, NO_LINE_S = 9.0, 2.5       # G, and it sees no row of dashes: so long it creeps on along solid lines, and so long without a line in the picture (s)
+U_TURN_CM, ENTRANCE_CM = 12.0, -6.0                                # radius of a U-turn, and the car stands so far behind its beginning (minus = before it) (cm)
+SHARP_CM, IN_IT_CM = 9.0, 2.0       # the same with a turn that is tighter than the car can to the left (cm)
+SIGHT_CM = 36.0                     # so far the camera sees a solid line here (cm)
+ACROSS_CM, BEGUN = 16.0, 0.04       # a line right ahead, across the whole road (cm), and the bend with which the car has begun to creep (1/cm)
+NOW = 1000.0                        # the clock of the made-up moments (s)
 LET_GO = 0x88                       # with this much throttle or less the motor does nothing, and the car brakes hard
 TURN_V = 20.0                       # a usual speed for a U-turn (cm/s)
 BACK_AFTER_S = 6.0                  # so long after a hit from the side the car must be back on the road and race again
@@ -57,9 +68,18 @@ ROLLS_S = OLD_S + 0.3               # and it may not go further than it drives i
 ON_AGAIN_CM = 60.0                  # so far it must have driven 6 seconds after the pictures came again
 KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the way from one dash to the next
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
+SOONER = 0.9                        # the first lap must take less than this share of the time that it takes with the older speeds
+FIRST_V, FIRST_BEND_V = 60.0, 35.0  # what the first lap wants on a straight, and at least in a bend with a radius of 18 cm (cm/s). Until Race Car 17 it was 54 and 32
+SLOW_V, HARDLY_V = 21.0, 10.0        # a car that comes out of a tight bend, and one that hardly moves (cm/s)
+BLIND_N, MORE_V = 2, 7.0             # so many pictures with at most one dash, and then at most the throttle for so much more speed (cm/s)
+TIGHTER = 1 / 12.0                   # the bend for which its wheels are turned (1/cm)
+ROAD_CM = 100.0                     # the road of wants(): so much of it is known (cm)
+SHORT_CM, SHORT_V = 22.0, 26.0      # and in TC-DRV-28 only so much, that is 12 cm ahead of the rear axle. The picture begins 8 cm before it. Then it may want no more than this (cm/s)
+CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
 PACKED = r"[A-Za-z0-9+/=]{60,}"     # packed data looks like this: 60 or more letters and digits without a space
 CODE = {".py", ".bat"}              # what the program folder consists of
+NETWORK, ITS_READER = "foresee.npz", "foresee"                      # and the one file with numbers: the small network that says what another car will do next. It knows no road, TC-FOR-2 looks into it. Only this file reads it
 MADE_BY_DRIVING = {"Drives", "__pycache__"}                         # what a drive leaves there: the recordings, never read again
 READERS = {"open", "imread", "load", "loadtxt", "genfromtxt", "fromfile", "read_text", "read_bytes", "memmap", "VideoCapture"}     # ways to read a file
 
@@ -101,6 +121,29 @@ class SafetyTest(unittest.TestCase):
         self.assertLess(drive["speed"], 0.5)
 
 
+class PutDownAtATurnTest(unittest.TestCase):
+    """The car was put down right before a tight turn: after G its camera sees the solid lines, but no row of dashes. Made-up moments, the lines are given (R2, R7)."""
+
+    def test_tc_drv_24_creeps_on_along_the_lines(self) -> None:
+        """TC-DRV-24: the car sees the two solid lines of a U-turn and no road. It creeps on between them for up to 9 seconds, until the dashes come into the picture. When it does not even see a line, it stops after 2.5 seconds.
+
+        Until Race Car 17 it always stopped after 2.5 seconds, and then it stood there for ever: 3 of 80 simulated starts, and once the real car (Race Car 10, 27 Dec, pink board).
+        """
+        self.assertAlmostEqual(CREEPS_S, creeps_for(lines_of_a_turn(U_TURN_CM, 1, ENTRANCE_CM)), delta=0.1)
+        self.assertAlmostEqual(NO_LINE_S, creeps_for(None), delta=0.1)
+
+    def test_tc_drv_25_as_tightly_as_it_can(self) -> None:
+        """TC-DRV-25: between the lines of a sharp U-turn the creeping car turns its wheels as far as they go, to the left and to the right. When a line lies right ahead, nothing says where the road goes: then it keeps the side with which it has begun."""
+        for side, name in ((1, "to the left"), (-1, "to the right")):
+            with self.subTest(name):
+                driver = race_driver.RaceDriver()
+                driver.sides = lines_of_a_turn(SHARP_CM, side, IN_IT_CM)
+                self.assertGreater(side * driver.free_way(), 0.98 * driver.tightest()[side < 0])
+                driver.k_free, across = side * BEGUN, np.arange(-9.0, 9.5, 0.5)
+                driver.sides = np.stack([np.full(len(across), ACROSS_CM), across])
+                self.assertGreater(side * driver.free_way(), 0.0, "it turned to the other side")
+
+
 class CarefulTest(unittest.TestCase):
     """What the driver does not know well makes it slower, not blind and not stiff (R7)."""
 
@@ -126,6 +169,18 @@ class CarefulTest(unittest.TestCase):
         self.assertAlmostEqual(1.0, drive["sure"] / FLAT_V, delta=0.01)
         self.assertLess(drive["unsure"] / FLAT_V, LEAST_SURE)
         self.assertGreater(drive["unsure"] / FLAT_V, SLOWEST)
+
+    def test_tc_drv_31_beside_its_way(self) -> None:
+        """TC-DRV-31: in the race the car is 4 cm beside its planned way. With a line near it wants less speed until it is back on its way. With plenty of room to both lines it stays as fast as planned.
+
+        Until Race Car 23 it got slower everywhere. On the printed white board (drive 145057, 28 Dec) it drove the left turn and the way out of it with 22 to 30 instead of 30 to 55 cm/s, 5 to 8 cm away from the lines.
+        """
+        drive = SPEEDS.result()
+        self.assertTrue(drive["raced"], drive["before"])
+        near, far = (drive["beside"][room] / FLAT_V for room in ROOMS_CM)
+        self.assertLess(near, LEAST_SURE)
+        self.assertGreater(near, SLOWEST)
+        self.assertAlmostEqual(1.0, far, delta=0.02)
 
     def test_tc_drv_21_bright_or_dark_ink(self) -> None:
         """TC-DRV-21: while the car stood the driver has taken the road for ink and the ink for road, or it had no time to look. After G it finds that out by itself, before it gives up, and drives."""
@@ -165,9 +220,9 @@ class SteeringTest(unittest.TestCase):
         """TC-DRV-12: the car never rolls back in a normal lap. It may when its middle was over a solid line in the last second, or when a turn does not fit in one go: in the warm-up lap for its middle,
         on the learned road for its wheels.
 
-        The second reason is new since Race Car 8, the wheels since Race Car 12: in the race the car crossed the outer line of the U-turn in every lap (drive 031826). The test does not take the program's word
-        for it: simulations.does_not_fit() works out from the true board, the true place and the true turning circle if the car would really have come over the line. A car that backs up before a turn
-        that it could have driven still fails here.
+        The second reason is new since Race Car 8, the wheels since Race Car 12: in the race the car crossed the outer line of the U-turn in every lap (drive 031826). Since Race Car 17 a turn does not fit in the
+        warm-up lap either when its middle would come nearer than 1 cm to the line. The test does not take the program's word for it: simulations.does_not_fit() works out from the true board, the true place
+        and the true turning circle how near the car would really have come. A car that backs up before a turn that it could have driven still fails here.
         """
         for name, run in EVERY_RUN.items():
             with self.subTest(name):
@@ -256,12 +311,85 @@ class ThrottleTest(unittest.TestCase):
         self.assertGreater(fast, LET_GO, "it lets go of the throttle, that is braking")
 
 
+class FirstLapTest(unittest.TestCase):
+    """The first lap may count: the 60 seconds can begin with it (R5, R6). So Race Car 13 drives it with 34 to 54 cm/s, not with 22 to 32, and Race Car 18 with 38 to 60."""
+
+    def test_tc_drv_22_first_lap_is_faster(self) -> None:
+        """TC-DRV-22: the same car on the same board, once as it is and once with the speeds of Race Car 12: now it races after less than 90 % of the time."""
+        for name, drives in FIRST_LAPS.items():
+            with self.subTest(name):
+                now, older = (q.result() for q in drives)
+                self.assertTrue(now["raced"], now["story"])
+                self.assertTrue(older["raced"], older["story"])
+                self.assertLess(now["seconds"], SOONER * older["seconds"], f"{now['story']}\n{older['story']}")
+
+    def test_tc_drv_23_careful_again(self) -> None:
+        """TC-DRV-23: a car that was off the road in its first lap, or hung on something, drives the rest of that lap with the slower speeds of its gear, on straights and in bends. So does one that learns its road once more in the middle of a race.
+
+        Until Race Car 17 every back-up did that, also a stop before the line. That one does not count any more: TC-DRV-26.
+        """
+        slow, fast = race_driver.GEARS[race_driver.FIRST - 1]["learn"]
+        for name, bend, usual in (("straight", 1e-6, fast), ("bend", CURVED, slow)):
+            with self.subTest(name):
+                self.assertGreater(wants(bend), 1.2 * usual, "the first lap is not faster than before")
+                self.assertLessEqual(wants(bend, slips=1), fast)
+                self.assertLess(wants(bend, slips=1), wants(bend))
+                self.assertEqual(wants(bend, slips=1), wants(bend, again=True))
+
+
+    def test_tc_drv_27_faster_once_more(self) -> None:
+        """TC-DRV-27: in the first lap the car wants 60 cm/s on a straight and more than 35 cm/s in a bend with a radius of 18 cm.
+
+        SIMULATION, 30 first laps: 14.6 s became 13.5 s, and the car left the road 3 times instead of 5. That goes only together with the better stop before a line (TC-INS-16 and TC-TRN-15).
+        """
+        self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
+        self.assertGreater(wants(CURVED), FIRST_BEND_V)
+
+    def test_tc_drv_28_not_faster_than_it_can_see(self) -> None:
+        """TC-DRV-28: in the first lap the car knows only the next 12 cm of its road: right in front of a tight turn the dashes leave the picture. It wants no more than 26 cm/s then. With a meter of known road it is as fast as before.
+
+        Until Race Car 19 the lowest limit was the speed for tight bends, 38 cm/s, however little it knew. So it came into a tight turn with 47 cm/s and 12 cm of known road (simulation).
+        """
+        self.assertLess(wants(1e-6, road=SHORT_CM), SHORT_V + 0.5)
+        self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
+
+    def test_tc_drv_29_no_hard_push_where_it_sees_nothing(self) -> None:
+        """TC-DRV-29: in the first lap, in a bend, the car is slower than planned. When two pictures in a row show at most one dash, it gives no more throttle than belongs to 7 cm/s more than planned on a straight road.
+        When it sees its road, or when it hardly moves, it pushes as before.
+
+        On 28 Dec (drive 132941) it gave 193 of 200 for a tight bend with one dash in the picture. The bend was over, it jumped from 20 to 60 cm/s and came 13 cm too far out.
+        """
+        free, _ = push(0, SLOW_V)
+        calm, limit = push(BLIND_N, SLOW_V)
+        self.assertGreater(free, limit, "it does not push hard at all here, so this shows nothing")
+        self.assertLessEqual(calm, limit)
+        self.assertEqual(push(0, HARDLY_V)[0], push(BLIND_N, HARDLY_V)[0], "a car that hardly moves may push: otherwise it never gets going")
+
+    def test_tc_drv_30_creeps_only_through_the_bend(self) -> None:
+        """TC-DRV-30: in the first lap the car has backed up. For the next 25 cm it creeps, because a slow car turns more tightly. Then the bend is over, and it is as fast as before.
+
+        Until Race Car 22 it crept for 45 cm. In the real drive 132941 (28 Dec) that were 13 of the 24 seconds of the first lap.
+        """
+        for far, creeps in ((20.0, True), (30.0, False)):
+            with self.subTest(f"{far:.0f} cm after it backed up"):
+                self.assertEqual(creeps, wants(1e-6, after=far) < 0.5 * FIRST_V)
+
+    def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
+        """TC-DRV-26: in the first lap the car has stopped before a line and backed up, because a turn did not fit in one go. It was never off the road: it drives on as fast as before, on straights and in bends.
+
+        Until Race Car 17 the rest of that lap went with the slower speeds, and the race began a gear lower. In the real drive 181231 (27 Dec) that were 5 seconds.
+        """
+        for name, bend in (("straight", 1e-6), ("bend", CURVED)):
+            with self.subTest(name):
+                self.assertEqual(wants(bend), wants(bend, backs=1))
+
+
 class NothingStoredTest(unittest.TestCase):
     """The car drives by its own camera only: nothing about any board is in the program (R1)."""
 
     def test_tc_drv_7_only_code_in_the_folder(self) -> None:
-        """TC-DRV-7: the program folder has only code, and in the code there is no long table of numbers and no packed data."""
-        strange = [q.name for q in PROGRAM.iterdir() if q.suffix not in CODE and q.name not in MADE_BY_DRIVING]
+        """TC-DRV-7: the program folder has only code and the network of the forecast, and in the code there is no long table of numbers and no packed data."""
+        strange = [q.name for q in PROGRAM.iterdir() if q.suffix not in CODE and q.name not in MADE_BY_DRIVING and q.name != NETWORK]
         self.assertEqual([], strange)
         for file in PROGRAM.glob("*.py"):
             text = file.read_text(encoding="utf-8")
@@ -274,10 +402,10 @@ class NothingStoredTest(unittest.TestCase):
         self.assertEqual([], DRIVE.result()["files"])
 
     def test_tc_drv_9_cannot_read_files(self) -> None:
-        """TC-DRV-9: the files that decide how to drive do not even contain a call that could read a file or a picture."""
+        """TC-DRV-9: the files that decide how to drive do not even contain a call that could read a file or a picture. One of them has one such call: it loads the network of the forecast when the program begins, and nothing else (TC-FOR-2)."""
         for name in driving_files():
             with self.subTest(name):
-                self.assertEqual(set(), READERS & called_names((PROGRAM / f"{name}.py").read_text(encoding="utf-8")))
+                self.assertEqual({"load"} if name == ITS_READER else set(), READERS & called_names((PROGRAM / f"{name}.py").read_text(encoding="utf-8")))
 
 
 class RacingTest(unittest.TestCase):
@@ -313,6 +441,66 @@ def throttle_after(car, v: float, goal: float = 35.0, soon: float = 25.0, bend: 
     """Returns the throttle byte for a car that drives v cm/s while its plan goes from `goal` to `soon` (cm/s), with its wheels turned for this bend (1/cm), after ten commands with the same measured speed."""
     throttle = race_driver.Throttle()
     return [throttle.byte(goal, v, car, bend, k / 25, v, soon) for k in range(10)][-1]
+
+
+def wants(bend: float, backs: int = 0, slips: int = 0, again: bool = False, road: float = ROAD_CM, after: float | None = None) -> float:
+    """The real driver in its warm-up lap on a road that bends like this everywhere (1/cm). It knows its place and a meter of dashes, it needs no pictures. Returns the speed that it wants (cm/s).
+
+    backs: so often it backed up in this lap, slips: so often because it was off the road or hung on something. again: it has a closed road already and learns it once more. road: so much of it is known (cm), the car stands 10 cm behind its beginning.
+    after: it has backed up and has driven so far forward again (cm).
+    """
+    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, road, GAP_CM), 1000.0
+    own, driver.running, driver.backs, driver.slips = driver.lane, True, backs, slips
+    remembers(own, np.stack([np.sin(bend * at) / bend, (1 - np.cos(bend * at)) / bend], 1), at, 10.0)
+    own.X[:5], own.car.t = [np.sin(bend * own.at) / bend, (1 - np.cos(bend * own.at)) / bend, bend * own.at, TURN_V, bend], t
+    own.track = object() if again else None
+    own.where()
+    if after is not None:
+        driver.back = {"mine": True}
+        driver.back = driver.go_on(t)
+        driver.cm += after
+    driver.follow(t, t)
+    if after is not None:
+        driver.act(t)
+        return driver.goal
+    return driver.note[3]
+
+
+def push(few: int, v: float) -> tuple[int, int]:
+    """The real driver in its warm-up lap on a road with a radius of 18 cm, its wheels turned for a tighter bend. few: so many pictures in a row had at most one dash in them. v: it drives so fast (cm/s).
+
+    Returns the throttle that it gives, and the one that belongs to MORE_V more than it wants on a straight road.
+    """
+    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, ROAD_CM, GAP_CM), 1000.0
+    own, driver.running = driver.lane, True
+    remembers(own, np.stack([np.sin(CURVED * at) / CURVED, (1 - np.cos(CURVED * at)) / CURVED], 1), at, 10.0)
+    own.X[:5], own.car.t = [np.sin(CURVED * own.at) / CURVED, (1 - np.cos(CURVED * own.at)) / CURVED, CURVED * own.at, v, TIGHTER], t
+    own.where()
+    driver.follow(t, t)
+    driver.few = few
+    gas = driver.act(t)[1]
+    return gas, int(round(own.car.gas(driver.goal + MORE_V, 0.0)))
+
+
+def lines_of_a_turn(radius: float, side: int, start: float) -> np.ndarray:
+    """Returns the two solid lines of half a circle as the camera sees them from a car that stands `start` cm behind the beginning of the turn: cm ahead of the camera, cm to the left. side: 1 = a turn to the left, -1 = to the right."""
+    x, y, way = half_circle(radius, side)
+    here, lines = int((BEFORE_CM + start) / STEP_CM), []
+    for half in (HALF_CM, -HALF_CM):
+        line = ((x - half * np.sin(way) - x[here]) + 1j * (y + half * np.cos(way) - y[here])) * np.exp(-1j * way[here]) - lane.AHEAD
+        lines.append(line[(line.real > 3) & (np.abs(line) < SIGHT_CM) & (np.abs(line.imag) < 1.1 * line.real + 2)][::10])
+    points = np.concatenate(lines)
+    return np.stack([points.real, points.imag])
+
+
+def creeps_for(lines: np.ndarray | None) -> float:
+    """After G no picture shows a row of dashes, only these solid lines, or not even them. Returns how many seconds the throttle was on."""
+    driver, last = race_driver.RaceDriver(), 0.0
+    driver.running, driver.t_first, driver.sides = True, NOW - 1.0, lines
+    for t in np.arange(0.0, 12.0, 0.04):
+        driver.note = NOW + t, driver.lane.X.copy(), None, None, "NO LINE"
+        last = t if driver.act(NOW + t)[1] > STOP else last
+    return last
 
 
 def longest_table(text: str) -> int:

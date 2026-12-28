@@ -7,13 +7,15 @@ The drives here are SIMULATION, not a result of the real car.
 Run only this file:  python -m unittest discover -s tests -p test_tilt.py -v
 """
 
+import math
 import unittest
 
 import numpy as np
 
-import helpers  # noqa: F401  (sets the paths)
+import helpers  # noqa: F401  (sets the paths for the next lines)
 import lane
 import race_driver
+from moments import GAP_CM, remembers
 from runs import KNOCKED
 from simulations import background, camera_touched, correct_tilt, first_look, lifted_after_w
 
@@ -26,6 +28,11 @@ WRONG = 1.15, 0.90, 0.02            # what a car could have learned about its st
 SURE = 1e-6                         # and how sure it was of that
 HIGHER, LONGER = 0.02, 1.25         # a correction: the camera looks so much higher, so all distances are so much longer
 CORRECTED = background(correct_tilt, 4403, "oval", WRONG, SURE, ((HIGHER, LONGER), (HIGHER, LONGER), (0.001, 1.0)))     # two of these, and a tiny one that changes no distance
+
+BEND_CM = 12.0                      # a turn to the left, radius of its middle (cm)
+KNOWN_CM = 18                       # so far ahead of the rear axle the solid lines have shown it. No dash of it is in the picture (cm)
+STAYS_CM = 15.0                     # so much of that must still be known after the correction (cm)
+NOW = 1000.0                        # the time of that moment (s)
 
 LOW = 0.0                           # the camera of drive 210445 looked straight ahead (radians). Usual is 0.05
 LOW_ERROR = 0.02                    # the search goes in steps of about this size. The exact tilt is worked out later, on the way
@@ -124,6 +131,28 @@ class CorrectionTest(unittest.TestCase):
         steering, unsure = CORRECTED.result()[2]
         np.testing.assert_allclose(steering, WRONG)
         np.testing.assert_allclose(unsure, SURE)
+
+    def test_tc_tlt_8_road_ahead_stays_known(self) -> None:
+        """TC-TLT-8: right in front of a tight turn, where no dash is in the picture any more, the car finds out that its camera looks higher than it believed. The road ahead that the solid lines have shown goes along to its new, longer distance and stays known.
+
+        Until Race Car 19 it was forgotten in this moment, and the car had to guess in the turn. It came into it with 2 cm of known road instead of 16 (simulation).
+        """
+        self.addCleanup(lane.LENS.__setitem__, slice(None), list(lane.LENS))
+        at = np.arange(-6, 2) * GAP_CM                              # the last dash that it saw lies under its nose
+        own = lane.Lane()
+        remembers(own, np.stack([at, np.zeros(len(at))], 1), at - at[0], -at[0])
+        own.car.t = NOW
+        cm = np.arange(0.0, KNOWN_CM + 1.0)
+        turn = np.maximum(cm - at[-1], 0.0) / BEND_CM
+        places = np.stack([np.minimum(cm, at[-1]) + BEND_CM * np.sin(turn), BEND_CM * (1 - np.cos(turn))], 1)
+        along = (cm - at[0]).round()
+        own.fore[along.astype(int) % lane.FORE_N] = np.column_stack([places, np.full(len(cm), 3.0), np.full(len(cm), NOW), along])
+        before = own.path(0.0, 30.0)[1]
+        self.assertGreater(before, STAYS_CM, "it did not know the turn before either, so this shows nothing")
+        own.tilted(lane.LENS[4] + HIGHER, lane.LENS[5], LONGER)
+        (_, _, direction, _), known = own.path(0.0, 30.0)
+        self.assertGreater(known, STAYS_CM, f"cm of road, before the correction {before:.0f}")
+        self.assertGreater(direction[int(2 * STAYS_CM)], math.radians(20), "and it is still a turn to the left")
 
 
 if __name__ == "__main__":

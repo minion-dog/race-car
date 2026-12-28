@@ -11,6 +11,7 @@ from lane import AHEAD, HALF, WIDE_N, WIDE_STEP, WIDEST, floor
 
 STEP = 1.5                                                                          # cm from point to point of the line
 NEAR = 17.0                                                                         # points of the solid lines count up to so far from the lens (cm): there they are exact
+FAR, OPEN = 27.0, 4.0                                                               # ... and on a road with more room on a side (survey.open): there the line is seen only from 19 cm on; it lies at most so much further away than lane.py found it (cm)
 STIFF = 100.0                                                                       # how much the line resists a sudden change of its bend
 WIDTH, WIDTH_STEP = 0.07, 5.0                                                       # how much the width of the road resists being another one than usual, and changing from point to point
 SMOOTH = 2.2                                                                        # the line is smoothed over so many cm in the end
@@ -142,7 +143,7 @@ def lay(V, same):
         l = np.asarray(l, float).reshape(-1, 2)
         if len(l):
             x, y = floor(l[:, 0], l[:, 1])
-            ok = np.isfinite(x) & (np.hypot(x, y) < NEAR)
+            ok = np.isfinite(x) & (np.hypot(x, y) < (FAR if any(V.open) else NEAR))
             if ok.any():
                 X, Y = V.world(P[k], x[ok] + AHEAD, y[ok])
                 E.append(X + 1j * Y)
@@ -157,21 +158,25 @@ def lay(V, same):
     (z, step, S), half, V.like = yield from middle(z, step, dash, seen, E, V.gap, *believed(z, step, car, B, KB))
     yield
     z, step, S = even(z, int(round(S / (2 * STEP))))
-    wide, more = [half, half], np.zeros((2, len(z)))                                # half the road, and how much more it is place by place (left, right)
+    wide, more = [q or half for q in V.open], np.zeros((2, len(z)))                 # half the road, and how much more it is place by place (left, right)
     t = np.roll(z, -1) - np.roll(z, 1)
     t = t / np.abs(t)
     c = (np.abs(car[:, None] - z).argmin(1)[K][:, None] + np.arange(-2, int(24 / step))) % len(z)
     j = c[np.arange(len(E)), np.abs(E[:, None] - z[c]).argmin(1)]
     d = (E - z[j]) * np.conj(t[j])
     for k, sign in ((0, 1), (1, -1)):                                               # where a solid line runs far out all the time, that is so from the beginning: it must not pull the middle after it
-        q = np.full(len(z), half)
+        q = np.full(len(z), wide[k])
         e = d.imag * sign
-        ok = (np.abs(d.real) < 1.2 * step) & (e > 3.0) & (e < WIDEST)
+        ok = (np.abs(d.real) < 1.2 * step) & (e > 3.0) & (e < (V.open[k] + OPEN if V.open[k] else WIDEST))
+        some = np.zeros(len(z), bool)
         for i in np.unique(j[ok]):
             u = np.sort(e[ok & (j == i)])
             if len(u) >= 6:
-                q[i] = u[len(u) // 4]                                                # the first line, not one behind it
-        more[k] = np.convolve(np.r_[q[-1], q, q[0]], [0.25, 0.5, 0.25], "valid") - half
+                q[i], some[i] = u[len(u) // 4], True                                 # the first line, not one behind it
+        if V.open[k] and some.any():                                                 # it may be wide only on a piece: where nothing was seen it is as wide as before and after that place
+            i = np.nonzero(some)[0]
+            q = np.interp(np.arange(len(z)), np.r_[i[-1] - len(z), i, i[0] + len(z)], q[np.r_[i[-1], i, i[0]]])
+        more[k] = np.convolve(np.r_[q[-1], q, q[0]], [0.25, 0.5, 0.25], "valid") - wide[k]
     yield
     for turn, (gd, ge) in enumerate(((2.0, 2.0), (1.8, 1.8), (1.5, 1.5), (1.2, 1.2), (1.0, 1.0), (0.8, 0.8), (0.7, 0.7), (0.7, 0.7))):
         n = len(z)
@@ -279,6 +284,7 @@ def lay(V, same):
     e = (E - z[j]) * np.conj(t[j])
     cell = (((j * step + e.real - W[-1]) % S) / WIDE_STEP).astype(int) % WIDE_N
     table = np.zeros((2, WIDE_N, 2))
+    points = np.zeros((2, WIDE_N))                                                  # of how many points that is, for unseen()
     for side, sign in ((0, 1), (1, -1)):
         d = sign * e.imag
         ok = (np.abs(d - wide[side] - more[side][j]) < 1.5) & (np.abs(e.real) < 1.5 * step)
@@ -286,10 +292,15 @@ def lay(V, same):
             u = d[ok][cell[ok] == b]
             m = float(np.median(u))
             table[side, b] = m, min(40.0, float((np.abs(u - m) < 0.5).sum()))
+        points[side] = table[side, :, 1]
+        if V.open[side]:                                                             # no place without a width: usual is not the same everywhere here
+            b = np.unique(((np.arange(n) * step - W[-1]) % S / WIDE_STEP).astype(int) % WIDE_N, return_index=True)
+            b, i = (q[table[side, b[0], 1] < 12.0] for q in b)
+            table[side, b] = np.stack([wide[side] + more[side][i], np.full(len(b), 12.0)], 1)
     zero = W[-1]                                                                    # cm 0 is the last dash
     fine = at(zero + np.arange(n) * step)
     _, v, a = smooth(fine, 1.0, step)
-    V.road = dict(q=np.array(Q), size=np.r_[(np.array(W[:-1]) - zero) % S, S], S=S, ghost=np.array(G), gap=gap, half=wide, wide=table, z=fine, th=np.unwrap(np.angle(v)), k=(np.conj(v) * a).imag / np.abs(v) ** 3)
+    V.road = dict(q=np.array(Q), size=np.r_[(np.array(W[:-1]) - zero) % S, S], S=S, ghost=np.array(G), gap=gap, half=wide, wide=table, points=points, open=V.open, z=fine, th=np.unwrap(np.angle(v)), k=(np.conj(v) * a).imag / np.abs(v) ** 3)
     yield
 
 
@@ -301,6 +312,6 @@ def unseen(road):
     for a, b in zip(dashes, np.r_[dashes[1:], dashes[:1] + S]):
         run = 0.0
         for s in np.arange(a + 0.5, b, 1.0):
-            run = 0.0 if road["wide"][:, int((s % S) / WIDE_STEP), 1].max() >= LINE_SEEN else run + 1.0
+            run = 0.0 if road["points"][:, int((s % S) / WIDE_STEP)].max() >= LINE_SEEN else run + 1.0
             longest = max(longest, (run, s % S))
     return longest

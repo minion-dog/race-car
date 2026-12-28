@@ -8,6 +8,7 @@ On the pink board it steered too softly into the second sharp turn, in every lap
 Run only this file:  python -m unittest discover -s tests -p test_turns.py -v
 """
 
+import copy
 import functools
 import math
 import unittest
@@ -16,12 +17,14 @@ from unittest import mock
 
 import numpy as np
 
-import helpers  # noqa: F401  (sets the paths for the next five)
+import helpers  # noqa: F401  (sets the paths for the next six)
 import boards
 import car_model
 import lane
+import line
 import race_driver
 import sim
+from moments import AFTER_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle, knows, remembers
 from simulations import WHEELS_CM, background, hang_in_a_turn
 
 # =====================================================================
@@ -36,17 +39,37 @@ RATE = 25                           # places of the car a second
 EXACT = 0.02                        # so exactly the circle must be measured (share)
 FAR_CM = 60.0                       # so far the car drives in a circle: more than half of a round
 LEFT_OVER = 0.25                    # and then less than this share of its first mistake may be left: of the 8 % of 27 Dec that is 2 %
-STEP_CM = 0.1                       # the made-up roads have a point every so many cm
 FREE_S = 1.0                        # so soon the car must drive again after it hung on something: earlier than it would back up
 HANGS = {name: background(hang_in_a_turn, 1, name) for name in ("white1", "pink")}               # the two boards of the lab with U-turns
 SHARP = 8.0, 8.5, 9.0               # turns that are sharper than the car can: radius of the middle of the road (cm)
 NOT_WIDER, NO_ROAD = 1.03, 7.4      # the believed radius may be 3 % too large at the most, and never smaller than this: no board has such a road (cm)
-GAP_CM, HALF_CM = 4.5, 6.0          # from the middle of one dash to the next, and from the dashes to the solid lines (cm)
-BEFORE_CM, AFTER_CM = 45.0, 25.0    # straight road before and behind the turn (cm)
 MORE_CM = 0.25                      # so much more room to the lines the path must have around a too tight turn: half of what the program asks for
+LEAST_CM = 3.5                      # and on a road with such a turn it never plans to come nearer to a solid line than this (cm)
 EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
+BEFORE_A_BEND = ("to the left", 1, 152, 0.0), ("to the right", -1, 196, 0.3)             # pink board: the side, cm along the road, and the car looks so far to the left of its way (rad)
+FAST_V = 60.0                       # and it comes so fast (cm/s)
+POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
+WILL_BE_CM, NEAR_CM = 2.0, 3.0      # its middle will come to so many cm before the outer line, and 3 cm further on it is there
+TOO_NEAR_CM = 1.0                   # and that is too near, everywhere (cm)
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
+IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
+TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle bend (cm)
+FEW, ENOUGH = 3, 4                  # with fewer dashes in the picture than this the road ahead is only a guess
+ASIDE_CM = 2.0                      # so far on the outer side of the road the last dash was seen, because it was read wrongly (cm). The road through it goes to the other side
+KEEPS_CM = 9.0                      # after so many cm the wheels may follow that road all the same
+HARDLY_CM = 0.5                     # read wrongly by only this, the road through it still goes to the same side, but far too gently (cm)
+STOPS_V = 34.0, 45.0                # up to this speed it stops before a line and backs up: in an ordinary bend, and in the turn that is tighter than it can (cm/s)
+OVER_CM = 1.0                       # its middle will come so far over the outer line (cm)
+CALM_V, CALM_CM = 26.0, 14.0        # it is too fast to stop: then it wants at most so many cm/s for so many cm
+WAYS = {"pink": (5, 6), "white1": (4,)}                    # in these gears a driver has worked out its way on the board
+FOR_GEAR_6, NOT_FOR_6, A_LOT = 1.5, 1.3, 5.0               # so much room to the solid lines the middle of the car had in its last lap, at the least (cm)
+TOO_LITTLE, JUST_ENOUGH = 0.7, 0.9  # and in gear 6: with so much room it goes back, with so much it stays (cm)
+WORTH_IT = 0.01                     # by so much of the lap time gear 6 must be faster than gear 5, at the least
+TYRES = 170.0                       # so hard the plan may pull the car sideways in a bend (cm/s2). The real tyres begin to slide at 200, and the car is often faster than its plan
+BEST_S, WORSE_S, BETTER_S = 4.90, 5.05, 4.75               # its best lap in gear 5; a lap in gear 6 that was slower than that, and one that was faster (s)
+ON_CM = 2.0                         # so far the car drives from one picture to the next (cm)
+NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
 # PUBLIC
@@ -99,6 +122,45 @@ class HangingTest(unittest.TestCase):
                 self.assertIsNone(drive["end"], drive["story"])
 
 
+@functools.lru_cache(maxsize=None)
+def ways_of(name: str) -> tuple[race_driver.RaceDriver, dict[int, dict], dict]:
+    """Returns a driver that knows this board, its planned way for each gear of WAYS, and what it has learned about the lines until then."""
+    driver, _ = knows(name)
+    for gear in WAYS[name]:
+        for _ in driver.best_way(gear, dict(race_driver.GEARS[gear - 1], **driver.other)):
+            pass
+    return driver, driver.plans, copy.deepcopy(driver.care)
+
+
+def a_lap_later(name: str, gear: int, room: float, lap_s: float = BETTER_S, alone: bool = True) -> race_driver.RaceDriver:
+    """Returns a driver that has just raced one whole lap in this gear without trouble, with this much room to the solid lines at the least (cm). It took lap_s seconds; its best lap in the gear below took BEST_S. alone: no other car was near."""
+    driver, plans, care = ways_of(name)
+    driver.plans, driver.care = {g: dict(way) for g, way in plans.items()}, copy.deepcopy(care)
+    driver.gear, driver.g, driver.track = gear, dict(race_driver.GEARS[gear - 1], **driver.other), driver.plans[gear]
+    driver.bad, driver.clean, driver.down, driver.redo, driver.more_job, driver.t_touch = {}, 0, False, False, None, 0.0
+    driver.leg = dict(road=driver.track, way=driver.lane.way - driver.lane.ring - 1.0, least=room, t=None, began=NOW - lap_s, alone=alone, told=False)
+    driver.took = {gear - 1: BEST_S}
+    return driver
+
+
+def picture_at(driver: race_driver.RaceDriver, along: float, aside: float = 0.0) -> None:
+    """The next picture: the car is so far along its road (cm), on the middle of it or so far to the left (cm), and thinks about its gear."""
+    road = driver.track
+    x, y, th = (float(road[q][round(along / POINT_CM)]) for q in ("x", "y", "th"))
+    driver.lane.at, driver.lane.X[:4] = along, (x - aside * math.sin(th), y + aside * math.cos(th), th, SPEED)
+    driver.note = NOW, tuple(driver.lane.X), road, 0.0, "RACE", 0.0, 1.0
+    driver.shift(NOW)
+
+
+def gear_after(driver: race_driver.RaceDriver) -> int:
+    """The car drives on for a whole lap, or until it takes another gear. Returns its gear then."""
+    gear = driver.gear
+    for along in np.arange(0.0, len(driver.track["x"]) * POINT_CM - ON_CM, ON_CM):
+        picture_at(driver, float(along))
+        if driver.gear != gear:
+            break
+    return driver.gear
+
 class SharpTurnTest(unittest.TestCase):
     """The road is tighter than the car can (R2, R4, R6)."""
 
@@ -111,8 +173,7 @@ class SharpTurnTest(unittest.TestCase):
             with self.subTest(f"radius {radius} cm"):
                 x, y, _ = half_circle(radius)
                 at = np.arange(2.0, len(x) * STEP_CM, GAP_CM)
-                points = np.stack([np.interp(at / STEP_CM, np.arange(len(x)), q) for q in (x, y)], 1)
-                bend = lane.curve(at, points, np.full(len(at), 0.2), at[0], at[-1], 0.5, 1.15 * GAP_CM)[3]
+                bend = lane.curve(at, dashes_of(x, y, at), np.full(len(at), 0.2), at[0], at[-1], 0.5, 1.15 * GAP_CM)[3]
                 self.assertLess(1 / np.abs(bend).max(), NOT_WIDER * radius)
                 self.assertGreater(1 / np.abs(bend).max(), NO_ROAD)
 
@@ -125,6 +186,14 @@ class SharpTurnTest(unittest.TestCase):
         (tight, room, _), (_, before, _) = planned("white1"), planned("white1", 0.0)
         self.assertTrue(tight.any(), "no turn of this board is too tight, so this shows nothing")
         self.assertGreater(room[tight].min(), before[tight].min() + MORE_CM)
+
+    def test_tc_trn_13_never_near_a_line_there(self) -> None:
+        """TC-TRN-13: on a road with such a turn the planned path never comes nearer than 3.5 cm to a solid line, with the middle of the car, anywhere on the board.
+
+        Until Race Car 17 the path pressed itself against the line before the turn, to make the turn wider: here it was 3.3 cm, in the simulation of a hand-drawn board 2.2. What the car believes about its place and the line can be wrong by just as much there.
+        """
+        (_, room, _) = planned("white1")
+        self.assertGreater(room.min(), LEAST_CM - 0.1)
 
     def test_tc_trn_8_nothing_changes_elsewhere(self) -> None:
         """TC-TRN-8: on a road where every turn fits the path is exactly the same with TIGHT_ROOM and without it: the extra room would only cost time there."""
@@ -139,13 +208,184 @@ class SharpTurnTest(unittest.TestCase):
 
         Until Race Car 11 only the middle counted: on 27 Dec the car crossed the outer line there in every lap (drive 031826).
         """
-        driver, board = knows("white1")
-        driver.stops[0] = [9.0, driver.limits()[0] / race_driver.SPARED]           # it has measured its circle to the left: just as the table says
-        for _ in driver.best_way(4, driver.g):
-            pass
+        driver, board = in_front_of_the_u_turn()
         ways = {least: into_the_u_turn(driver, board, least) for least in (BARELY, (99.0, SAFE))}
         self.assertTrue(backs_up(driver, ways[BARELY]), "its wheels come over the line and it drives on")
         self.assertFalse(backs_up(driver, ways[99.0, SAFE]), "it backs up although everything fits")
+
+    def test_tc_trn_15_wider_when_it_is_fast(self) -> None:
+        """TC-TRN-15: before two bends of the pink board. With the wheels at the stop and 20 cm/s the car gets round them. With 60 cm/s its middle would come over the outer line, because a fast car turns less: at 65 cm/s 0.7 of what it does at 20. So when it is fast it knows that this bend does not fit, and when it is slow it drives on. The car of the simulator says for each of them what would happen.
+
+        At 60 cm/s it is too fast to stop there: from Race Car 21 on it goes on slowly instead (TC-TRN-17). Until Race Car 17 it reckoned with the circle of a slow car at every speed. SIMULATION, 15 races that begin quickly: it left the road 3 times instead of 10.
+        """
+        driver, board = knows("pink")
+        for _ in driver.best_way(4, driver.g):
+            pass
+        plan = driver.plans[4]
+        for name, side, begin, turned in BEFORE_A_BEND:
+            x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
+            place = x, y, way + turned
+            for v, too_wide in ((SPEED, False), (FAST_V, True)):
+                with self.subTest(name, speed=v):
+                    driver.calm_to = -1.0
+                    self.assertEqual(too_wide, runs_wide(board, place, side, v) > 0.0, "the car of the simulator")
+                    self.assertEqual(too_wide, backs_up(driver, [place], side, v) or driver.calm_to > driver.cm)
+
+    def test_tc_trn_14_not_too_early_there(self) -> None:
+        """TC-TRN-14: in the race, in a turn that is tighter than the car can: when its middle will come to 2 cm before the outer line, the car drives on. When it will come to 1 cm before it, the car stops and backs up.
+
+        Race Car 18 to 22 stopped there already 2.5 cm before the line. On the real white board 1 (28 Dec, drive 132941) two of the three back-ups in every lap came only from that. SIMULATION, a car that turns like the real one,
+        12 races: 79 back-ups on the two white boards 1 became 56, and no race left the road.
+        """
+        driver, _ = in_front_of_the_u_turn()
+        plan = driver.plans[4]
+        for will_be, stops in ((WILL_BE_CM, False), (TOO_NEAR_CM, True)):
+            with mock.patch.object(driver, "swing", lambda *_, room=will_be: (-room, NEAR_CM)):
+                for piece in np.flatnonzero(plan["hard"])[::3]:
+                    x, y, way = (float(plan[q][int((piece + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+                    with self.subTest(f"{will_be} cm before the line", piece=int(piece)):
+                        self.assertEqual(stops, backs_up(driver, [(x, y, way)]))
+
+    def test_tc_trn_16_standing_is_nothing_to_stop(self) -> None:
+        """TC-TRN-16: in this turn the car stands, with throttle: it has not moved for 0.2 s. There is nothing to stop any more, so it does not back up once again. A car that moved a moment ago does.
+
+        Race Car 17 and 18 stopped a car that hung on the thick outer line again and again, so it never came to the half second of throttle after which the wheels come back. 2 of 12 cars that something held on that line never came free (simulation).
+        """
+        driver, _ = in_front_of_the_u_turn()
+        plan = driver.plans[4]
+        place = tuple(float(plan[q][int((np.flatnonzero(plan["hard"])[0] + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+        driver.lane.command(999.0, LEFT, WEAK)
+        with mock.patch.object(driver, "swing", lambda *_: (-TOO_NEAR_CM, NEAR_CM)):
+            for stands, stops in ((0.05, True), (0.2, False)):
+                with self.subTest(f"it has not moved for {stands} s"):
+                    self.assertEqual(stops, backs_up(driver, [place], v=0.0, stands=stands))
+
+    def test_tc_trn_17_too_fast_to_stop(self) -> None:
+        """TC-TRN-17: in the race the car comes to a bend and works out that its middle will come over the outer line. With 35 cm/s in an ordinary bend, or 46 in the turn that is tighter than it can, it does not stop and back up. It wants at most 26 cm/s for the next 14 cm, and after an ordinary bend it is more careful there in the next laps. With 33 and 44 it backs up as before.
+
+        On 28 Dec, on white board 1, Race Car 19 and 20 stopped from 52 cm/s with the wheels at the stop. That turned the real car round by 82 and by 107 degrees, and it stayed beside the road. The simulated car does not turn round when it stops, so no simulated drive shows it.
+        """
+        for name, limit, ordinary in (("an ordinary bend", STOPS_V[0], True), ("the turn that is too tight", STOPS_V[1], False)):
+            driver, _ = in_front_of_the_u_turn()
+            plan = driver.plans[4]
+            piece = int(np.flatnonzero((plan["v"] > CALM_V + 5.0) & ~plan["tight"] if ordinary else plan["hard"])[0])
+            place = tuple(float(plan[q][int((piece + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+            driver.running, driver.track, driver.cm = True, plan, 100.0
+            with self.subTest(name), mock.patch.object(driver, "swing", lambda *_: (OVER_CM, NEAR_CM)):
+                self.assertTrue(backs_up(driver, [place], v=limit - 1.0), "slowly enough, and it does not back up")
+                self.assertFalse(backs_up(driver, [place], v=limit + 1.0), "it stops although it is too fast for that")
+                self.assertEqual(ordinary, bool(driver.care["slow"][piece] > 0.0), "more care at this place in the next laps")
+                self.assertLessEqual(wants(driver, plan, place, limit + 1.0), CALM_V, "and it goes on fast")
+                driver.cm += CALM_CM - 1.0
+                self.assertLessEqual(wants(driver, plan, place, CALM_V), CALM_V, "not even 14 cm further on")
+                if ordinary:
+                    driver.cm += 2.0
+                    self.assertGreater(wants(driver, plan, place, CALM_V), CALM_V, "it stays slow for ever")
+
+    def test_tc_trn_18_not_above_gear_4(self) -> None:
+        """TC-TRN-18: the car races in gear 4. On the pink board, where every turn fits, it begins to work out the way for gear 5. On white board 1 one turn is tighter than the car can: there it does not.
+
+        In gear 5 it came to the other corners of that board with 52 cm/s, and both races of 28 Dec ended there (TC-TRN-17).
+        """
+        for name, higher in (("pink", True), ("white1", False)):
+            driver, _ = knows(name)
+            for _ in driver.best_way(4, driver.g):
+                pass
+            plan = driver.track = driver.plans[4]
+            driver.gear, driver.lane.X[:4] = 4, (float(plan["x"][0]), float(plan["y"][0]), float(plan["th"][0]), SPEED)
+            driver.note = NOW, tuple(driver.lane.X), plan, 0.0, "RACE", 0.0, 1.0
+            driver.shift(NOW)
+            with self.subTest(name):
+                self.assertEqual(not higher, bool(plan["hard"].any()), "this board does not show it")
+                self.assertEqual(higher, driver.more_job is not None and driver.more_job[0] == 5)
+
+    def test_tc_trn_19_gear_6_on_an_easy_road(self) -> None:
+        """TC-TRN-19: the car has raced a whole lap in gear 5 on the pink board, where every turn fits. When it always had 1.5 cm of room to the solid lines it takes gear 6, with 1.3 cm it does not. On white board 1, where one turn is tighter than the car can, it stays in gear 4, with as much room as it likes.
+
+        Until Race Car 21 gear 6 was only there by hand.
+        """
+        for room, gear in ((FOR_GEAR_6, 6), (NOT_FOR_6, 5)):
+            with self.subTest("pink", room=room):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 5, room)))
+        with self.subTest("white1"):
+            driver = a_lap_later("white1", 4, A_LOT)
+            self.assertTrue(driver.track["hard"].any(), "this board does not show it")
+            self.assertEqual(4, gear_after(driver))
+            self.assertIsNone(driver.more_job, "it works out the way for a higher gear")
+
+    def test_tc_trn_20_back_from_gear_6(self) -> None:
+        """TC-TRN-20: the car races in gear 6 on the pink board. After a lap in which its middle once had only 0.7 cm of room to a solid line it goes back to gear 5, with 0.9 cm it stays. And when its middle comes over a line it goes back at once, not after the lap."""
+        for room, gear in ((TOO_LITTLE, 5), (JUST_ENOUGH, 6)):
+            with self.subTest(room=room):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 6, room)))
+        with self.subTest("over the line"):
+            driver = a_lap_later("pink", 6, A_LOT)
+            driver.leg["way"] = driver.lane.way                                      # the lap has only begun
+            ways, way = driver.plans, driver.track
+            place = int(np.flatnonzero(~way["hard"] & ~way["tight"])[0])
+            picture_at(driver, place * race_driver.STEP / way["scale"], float(way["wide"][0][place]) + OVER_CM)
+            driver.plans = ways                                                      # it has worked out its ways again
+            self.assertEqual(5, gear_after(driver))
+
+    def test_tc_trn_21_gear_6_spares_the_tyres(self) -> None:
+        """TC-TRN-21: on the pink board the plan of gear 6 never pulls the car sideways with more than 170 cm/s2, and its lap is still faster than the one of gear 5.
+
+        Until Race Car 26 it was up to 200, where the real tyres begin to slide: on 28 Dec the car came 7 cm beside the middle in a right bend. In simulation with such tyres it left the road in 16 of 144 races, now in 1.
+        """
+        ways = ways_of("pink")[1]
+        for gear in (5, 6):
+            with self.subTest(gear=gear):
+                self.assertLess(float((ways[gear]["v"] ** 2 * np.abs(ways[gear]["way"].bend)).max()), TYRES)
+        lap = {gear: float((race_driver.STEP / ways[gear]["v"]).sum()) for gear in (5, 6)}
+        self.assertLess(lap[6], (1.0 - WORTH_IT) * lap[5])
+
+    def test_tc_trn_22_a_faster_gear_has_to_be_faster(self) -> None:
+        """TC-TRN-22: every lap in gear 6 is a try, and the best lap in gear 5 is what it has to beat. That one took 4.90 s. After a lap of 5.05 s in gear 6 the car goes back to gear 5, after 4.75 s it stays. When another car was near in the slow lap it stays, too: that lap says nothing about the gear.
+
+        On 28 Dec gear 6 was slower than gear 5 on the printed white board (5.5 against 5.1 s) and on the camel board (7.1 against 6.8 s), and until Race Car 26 the car stayed in it.
+        """
+        for lap_s, alone, gear in ((WORSE_S, True, 5), (BETTER_S, True, 6), (WORSE_S, False, 6)):
+            with self.subTest(lap_s=lap_s, alone=alone):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 6, A_LOT, lap_s, alone)))
+
+    def test_tc_trn_10_not_slower_than_needed(self) -> None:
+        """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
+
+        Until Race Car 13 it was 20: the car crept through the U-turn although it backs up there anyway. Faster is not better: with 32 it left the road more often (simulation, 20 races each).
+        """
+        tight, _, (_, _, speed) = planned("white1")
+        self.assertTrue(tight.any(), "no turn of this board is too tight, so this shows nothing")
+        self.assertAlmostEqual(IN_TIGHT_V, speed[tight].min(), delta=0.5)
+        self.assertGreater(speed.min(), IN_TIGHT_V - 0.5)
+
+    def test_tc_trn_11_wheels_stay_on_their_side(self) -> None:
+        """TC-TRN-11: in the warm-up lap, in the middle of a tight turn, there are only 3 dashes in the picture, and the road that is guessed from them goes to the other side. The wheels stay on their side, but not longer than 8 cm. With 4 dashes, or in a gentle bend, the car follows the road that it sees.
+
+        On 27 Dec Race Car 13 and 14 both left the road in this way in their first lap.
+        """
+        for side, name in ((1, "to the left"), (-1, "to the right")):
+            with self.subTest(name):
+                stays = lambda driver: (driver.act(NOW)[0] < 0x80) == (side > 0)
+                driver = in_a_turn(TIGHT_CM, FEW, side, ASIDE_CM)
+                self.assertTrue(stays(driver), "three dashes, and the wheels went to the other side")
+                driver.cm += KEEPS_CM
+                self.assertFalse(stays(driver), "it never lets go of this side")
+                self.assertFalse(stays(in_a_turn(TIGHT_CM, ENOUGH, side, ASIDE_CM)), "it sees enough of the road and does not follow it")
+                self.assertFalse(stays(in_a_turn(WIDE_CM, FEW, side, ASIDE_CM)), "in a gentle bend it does not follow the road")
+
+    def test_tc_trn_12_all_the_way_and_slowly(self) -> None:
+        """TC-TRN-12: at the same place, 3 dashes in the picture, the road that is guessed from them goes on to the right side, but too gently. The others left the picture on the inner side, so the road is further in: the wheels go all the way to that side, and the car drives as slowly as in its tightest turns. After 8 cm, or with 4 dashes, it follows the road that it sees.
+
+        Until Race Car 16 the wheels went back in the middle of the turn, and the car got faster there (simulation: from 21 to 34 cm/s, and then off the road).
+        """
+        for side, stop in ((1, LEFT), (-1, RIGHT)):
+            with self.subTest("to the left" if side > 0 else "to the right"):
+                driver, sees_more = in_a_turn(TIGHT_CM, FEW, side, HARDLY_CM), in_a_turn(TIGHT_CM, ENOUGH, side, HARDLY_CM)
+                self.assertEqual(stop, driver.act(NOW)[0])
+                self.assertLessEqual(driver.goal, driver.g["learn"][0], "cm/s, and it does not see where it drives")
+                driver.cm += KEEPS_CM
+                self.assertNotEqual(stop, driver.act(NOW)[0], "it never lets go")
+                self.assertNotEqual(stop, sees_more.act(NOW)[0], "it sees enough of the road and does not follow it")
 
 
 # =====================================================================
@@ -164,23 +404,14 @@ def driven(steer: int = LEFT, gas: int = WEAK, v: float = SPEED, far: float = FA
     return driver
 
 
-def half_circle(radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns the middle of a road that is straight, turns to the right by half a circle and is straight again: x, y (cm) and the direction, a point every STEP_CM."""
-    bend = np.r_[np.zeros(int(BEFORE_CM / STEP_CM)), np.full(int(math.pi * radius / STEP_CM), -1 / radius), np.zeros(int(AFTER_CM / STEP_CM))]
-    way = np.cumsum(bend) * STEP_CM
-    return np.cumsum(np.cos(way)) * STEP_CM, np.cumsum(np.sin(way)) * STEP_CM, way
-
-
 def swings_out(radius: float) -> float:
     """The real driver in the warm-up lap and the car of the simulator on such a road. The driver knows where the dashes and the car are, it needs no pictures. Returns how far the middle of the car comes
     to the outer side of the dashes at the most (cm)."""
     x, y, way = half_circle(radius)
     at = np.arange(1.0, len(x) * STEP_CM, GAP_CM)
-    n, driver = len(at), race_driver.RaceDriver()
+    driver = race_driver.RaceDriver()
     own, driver.running, driver.n_see, driver.road = driver.lane, True, 0, None
-    own.p, own.s = np.stack([np.interp(at / STEP_CM, np.arange(len(x)), q) for q in (x, y)], 1), at.copy()
-    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
-    own.gap, own.half, own.quality, own.at = GAP_CM, [HALF_CM, HALF_CM], 1.0, 10.0
+    remembers(own, dashes_of(x, y, at), at, 10.0)
     car, t, out, near = car_model.new(own.at, 0.0, 0.0, v=SPEED), 1000.0, 0.0, 0
     while near < len(x) - AFTER_CM / STEP_CM and t < 1010.0:
         own.X[:5], own.car.t = [car[q] for q in ("x", "y", "th", "v", "k")], t
@@ -199,23 +430,20 @@ def swings_out(radius: float) -> float:
     return out
 
 
-def knows(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
-    """Returns a driver that has learned this board without a mistake, and the board."""
-    board = sim.Board(1, name)
-    middle, dashes = (q[:, 0] + 1j * q[:, 1] for q in (board.mid, board.dash))
-    at = np.sort(np.abs(dashes[:, None] - middle).argmin(1))
-    begin, cells = -at[-1], (np.arange(board.n) * board.step / lane.WIDE_STEP).astype(int)                 # its map begins at the last dash
-    middle, way, bend, *half = (np.roll(q, begin) for q in (middle, np.unwrap(board.way), boards.bend(board.mid), board.half_left, board.half_right))
-    size = np.r_[(at[:-1] - at[-1]) % board.n, board.n] * board.step
-    size.sort()
-    driver = race_driver.RaceDriver(auto=True)
-    wide = np.zeros((2, driver.lane.wide.shape[1], 2))
-    for side in (0, 1):
-        for cell in np.unique(cells):
-            wide[side, cell] = np.median(half[side][cells == cell]), 40.0
-    driver.lane.know(dict(q=middle[(size / board.step).round().astype(int) % board.n], size=size, S=board.lap, ghost=np.zeros(len(size), bool), gap=float(np.median(np.diff(size))),
-                          half=[float(np.median(q)) for q in half], wide=wide, z=middle, th=way, k=bend))
-    return driver, board
+def in_a_turn(radius: float, seen: int, side: int, aside: float) -> race_driver.RaceDriver:
+    """Returns the driver in its warm-up lap, in the middle of a turn: radius in cm, side 1 = to the left, -1 = to the right. It needs no pictures: it has seen six dashes behind it, and one 4.5 cm ahead that lies
+    `aside` cm too far on the outer side. In the picture there are `seen` dashes."""
+    driver, at = race_driver.RaceDriver(), np.arange(-5, 2) * GAP_CM
+    own, way = driver.lane, at / radius
+    x, y = radius * np.sin(way), radius * (1 - np.cos(way))
+    x[-1], y[-1] = x[-1] + aside * math.sin(way[-1]), y[-1] - aside * math.cos(way[-1])
+    driver.running, driver.k_now, driver.cm, driver.marks = True, side / radius, 100.0, [None] * seen
+    driver.turns.extend((NOW - k / RATE, side * SPEED / RATE / radius, SPEED) for k in range(20, -1, -1))
+    remembers(own, np.stack([x, side * y], 1), at + 30.0, 30.0)
+    own.X[:5], own.car.t = [0.0, 0.0, 0.0, SPEED, side / radius], NOW
+    own.where()
+    driver.follow(NOW, NOW)
+    return driver
 
 
 @functools.lru_cache(maxsize=None)
@@ -232,6 +460,15 @@ def planned(name: str, room: float | None = None) -> tuple[np.ndarray, np.ndarra
     near = np.array([np.hypot(*(board.mid - q).T).argmin() for q in middle])
     side = ((middle - board.mid[near]) * board.normal[near]).sum(1)
     return np.array(plan["tight"]), np.minimum(board.half_left[near] - side, board.half_right[near] + side), np.array([way.X, way.Y, plan["v"]])
+
+
+def in_front_of_the_u_turn() -> tuple[race_driver.RaceDriver, sim.Board]:
+    """Returns a driver that has learned white board 1 and planned its race there, and the board."""
+    driver, board = knows("white1")
+    driver.stops[0] = [9.0, driver.limits()[0] / race_driver.SPARED]               # it has measured its circle to the left: just as the table says
+    for _ in driver.best_way(4, driver.g):
+        pass
+    return driver, board
 
 
 def into_the_u_turn(driver: race_driver.RaceDriver, board: sim.Board, least: tuple[float, float]) -> list[tuple[float, float, float]]:
@@ -262,15 +499,40 @@ def into_the_u_turn(driver: race_driver.RaceDriver, board: sim.Board, least: tup
     raise ValueError("there is no such way on this board")
 
 
-def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]]) -> bool:
-    """In the race the car drives along these places with its wheels at the left stop. Returns if it begins to back up on the way."""
+def wants(driver: race_driver.RaceDriver, plan: dict, place: tuple[float, float, float], v: float) -> float:
+    """Returns the speed that the car wants with its next command: in the race, at this place, now this fast (cm/s)."""
+    driver.note = NOW, (*place, v, 0.0, 1.0, 1.0, 0.0), plan, 0.0, "RACE", 0.0, 1.0
+    driver.act(NOW)
+    return driver.goal
+
+
+def runs_wide(board: sim.Board, place: tuple[float, float, float], side: int, v: float) -> float:
+    """The car of the simulator begins at this place with v cm/s, its wheels are at the stop (side 1 = left) and it gets slower as its plan does. Returns how far its middle comes over the outer line (cm, less than 0 = it does not)."""
+    steer, most, gone = (RIGHT, LEFT)[side > 0], -math.inf, 0.0
+    car = car_model.new(*place, v=v)
+    car["line"] = [(-9.0, steer, WEAK)]                             # this command was sent long ago
+    while gone < FAR_CM:
+        car["v"] = max(math.sqrt(max(v ** 2 - 2 * line.GENTLY * gone, 0.0)), SPEED)
+        car, gone = car_model.step(car, steer, WEAK, sim.STEP), gone + car["v"] * sim.STEP
+        middle = np.array([car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])])
+        k = int(np.hypot(*(board.mid - middle).T).argmin())
+        out = -side * float((middle - board.mid[k]) @ board.normal[k])
+        most = max(most, out - float((board.half_right if side > 0 else board.half_left)[k]))
+        if out < 0.0 and side * math.sin(car["th"] - board.way[k]) > 0.15:
+            break                                                   # it has come round
+    return most
+
+
+def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]], side: int = 1, v: float = SPEED, stands: float = 0.0) -> bool:
+    """In the race the car drives along these places with this speed and its wheels at the stop (side 1 = left). stands: so long it has not moved (s). Returns if it begins to back up on the way."""
     middle = driver.lane.fine[0]
     for x, y, way in places:
         driver.lane.at = float(np.abs(middle - complex(x, y)).argmin()) * driver.lane.ring / len(middle)       # it knows where on the road it is
-        driver.note = 1000.0, (x, y, way, SPEED, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
-        driver.back, driver.t_back, driver.t_move, driver.t_stop, driver.k_now = None, -9.0, 1000.0, None, driver.tightest()[0]
-        driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, SPEED)
-        driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, SPEED): now)
+        driver.note = 1000.0, (x, y, way, v, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
+        driver.back, driver.t_back, driver.t_move, driver.t_stop = None, -9.0, 1000.0 - stands, None
+        driver.k_now = driver.k_way = side * driver.tightest()[side < 0]
+        driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, v)
+        driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, v): now)
         driver.rescue(1000.0)
         if driver.back is not None:
             return True

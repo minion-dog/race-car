@@ -41,13 +41,15 @@ CAUGHT_UP, HELD_MOST_S = 0.75, 3.0  # it has caught up when it drives this share
 STANDS = 1.0                        # slower than this the car stands (cm/s)
 LOOK_MOST_S = 6.0                   # so long first_look waits for the road (s)
 LOCKED = 0x00, 0xFF                 # the wheels as far to the left and to the right as they go
-FITS_CM, SWING_CM = 0.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm
+FITS_CM, SWING_CM = 1.5, 40.0       # a turn fits when the middle of the car stays so far inside the outer line on so many cm. 1 cm: since Race Car 17 it stops on purpose when it would come nearer. 0.5 cm: it cannot know its road better
 WHEELS_CM = 1.65                    # half as wide is the car: with its middle nearer to a line than this its wheels are over it (cm, measured on the real car)
 HAND_S = 2.0                        # lifted_after_w: so long the car is in the hand, and so long it stands after that before G (s)
 HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not start while its wheels are turned further than this (bytes from straight; the stops are 0x80 away)
 FREE_CM = 3.0                       # it is free again when it has driven so far (cm)
 FLAT_V = 40.0                       # planned_speeds: the plan is this speed everywhere (cm/s)
 UNSURE = 0.3                        # and so sure the driver is of its place, from 0 to 1. In good drives it is 0.9 and more
+AWAY_CM, ROOMS_CM = 4.0, (2.0, 8.0)    # its planned way lies so far beside the car, and it has so much room to the nearer line: little, and much (cm)
+TOUCHED_S = 1.0                     # two_keys: so long it has stood when somebody pushes it (s). In the first 10 pictures after it stopped the program still learns how its place looks
 STRAIGHT_CM = 20.0                  # two_keys: the direction of the road is looked at on so many cm before the car
 
 # =====================================================================
@@ -63,9 +65,13 @@ class Drive:
         self.begin = lambda: workers().submit(job, *arguments, **more)
         self.future: Future | None = None if ON_DEMAND else self.begin()
 
+    def start(self) -> None:
+        """Begins the drive, if it has not begun yet."""
+        self.future = self.future or self.begin()
+
     def result(self):
         """Waits for the end of the drive and returns what it returned. A mistake in the program during the drive is raised here again."""
-        self.future = self.future or self.begin()
+        self.start()
         return self.future.result()
 
 
@@ -137,11 +143,11 @@ def road_facts(race: sim.Race) -> dict:
 def needless_backs(race: sim.Race) -> list[float]:
     """Returns the moments (s) when the car began to roll back without a good reason. There are three: its middle was over a solid line within the last second;
     or it still learned the road, its wheels were at the stop, and the turn did not fit all the same (see does_not_fit);
-    or it is on the road that it has learned, and in this turn its wheels would come over the line even with the steering at the stop."""
+    or it is on the road that it has learned (it still looks for its place there: FIND), and in this turn its wheels would come over the line even with the steering at the stop."""
     begins = [(b[0], a[1], a[3]) for a, b in zip(race.commands, race.commands[1:]) if b[3] == "BACK" and a[3] != "BACK"]
     return [t for t, steer, word in begins if max((beyond(race.board, q) for q in race.path if t - 1.0 < q[0] <= t), default=-9.0) < 0
             and not (word == "LEARN" and steer in LOCKED and does_not_fit(race, t, steer, FITS_CM))
-            and not (word in ("RACE", "READY") and does_not_fit(race, t, LOCKED[steer > helpers.STOP], WHEELS_CM))]
+            and not (word in ("RACE", "READY", "FIND") and does_not_fit(race, t, LOCKED[steer > helpers.STOP], WHEELS_CM))]
 
 
 def does_not_fit(race: sim.Race, t: float, steer: int, room: float) -> bool:
@@ -308,9 +314,10 @@ def first_look(seed: int, shape: str, sight: float, stand: float, misled: bool =
 
 
 def planned_speeds(seed: int, shape: str, seconds: float) -> dict:
-    """In the race the plan is made flat, FLAT_V everywhere. So it shows at once when the driver wants less than its plan: first it is not sure of its place, later no picture comes for so many seconds.
+    """In the race the plan is made flat, FLAT_V everywhere. So it shows at once when the driver wants less than its plan: first it is not sure of its place, then its planned way lies AWAY_CM beside it,
+    later no picture comes for so many seconds.
 
-    Returns the speeds that it wanted: when all was well, while it was unsure, and (how old the newest picture was, speed, throttle) while no picture came.
+    Returns the speeds that it wanted: when all was well, while it was unsure, beside its way with so much room to the nearer line, and (how old the newest picture was, speed, throttle) while no picture came.
     """
     race = new_race(seed, shape)
     race.start()
@@ -330,6 +337,14 @@ def planned_speeds(seed: int, shape: str, seconds: float) -> dict:
         place.see = see
         race.run(0.2)
         out["unsure"], place.see = driver.goal, look
+        race.run(0.2)
+        track, out["beside"] = driver.track, {}
+        side, wide = track["side"], track["wide"]
+        for room in ROOMS_CM:
+            track["side"], track["wide"] = side + AWAY_CM, np.stack([np.abs(side) + room] * 2)
+            race.run(0.2)
+            out["beside"][room] = driver.goal
+        track["side"], track["wide"] = side, wide
         race.run(0.2)
         race.view, out["old"] = "none", []
         race.run(0.05)                                              # the pictures that are on their way still come
@@ -525,10 +540,14 @@ def drive_twice(first_seed: int, first_shape: str, seed: int, shape: str) -> tup
 # =====================================================================
 
 
-def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dict:
+def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0, pushed: tuple[float, float] | None = None, covered: float | None = None) -> dict:
     """The key W: the warm-up lap. At MAP READY the program is stopped, as race_car.py does it. A hand may put the car down somewhere else, so big a share of the lap further on. A second later the key G.
 
-    Returns how it stood after W, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is still on trial at the end.
+    pushed: a second later somebody touches the car: it stands so many cm further on along the road and is turned by so much (radians, + = to the left).
+    covered: something covers the road in the pictures while the car waits, and for so many seconds after G. Before G it is gone for a second when that is 0.
+
+    Returns how it stood after W, if it still believes to stand there when G comes, the words after G with their times (s after G), the laps that it counted since G and really drove, and if its place is
+    still on trial at the end.
     """
     race = new_race(seed, shape)
     race.start(learn=True)
@@ -542,15 +561,39 @@ def two_keys(seed: int, shape: str, seconds: float, carried: float = 0.0) -> dic
     out.update(speed=race.car["v"], beyond=race.beyond, dashes=len(driver.marks), bend=abs(float(np.angle(np.exp(1j * (ahead - board.way[race.place]))))), knows_place=driver.info["parked"])
     if carried:
         race.put(race.place + int(carried * board.n))
+    if pushed:
+        race.stand(TOUCHED_S)
+        race.put(race.place + round(pushed[0] / board.step), race.side, float(race.car["th"] - board.way[race.place]) + pushed[1])
+    if covered is not None:
+        race.view = "floor"
+        race.stand(1.0)
+        race.view = "floor" if covered else "road"
     begin, laps = race.t, race.laps
-    race.start(1.0)
+    race.stand(1.0)
+    out["stays"] = driver.info["parked"]
+    driver.start()
     out["laps_at_g"] = float(driver.laps)
+    race.run(covered or 0.0)
+    race.view = "road"
     race.run(seconds)
     out.update(words=[(t - begin, word) for t, _, _, word in race.commands if t >= begin], counted=float(driver.laps), laps=race.laps - laps, on_trial=driver.trial is not None,
                end=race.end, story=race.story())
     driver.stop()
     driver.start(learn=True)                                        # W once more: it learns the road anew
     return dict(out, forgets=driver.lane.track is None)
+
+
+def first_lap(seed: int, shape: str, older: bool = False) -> dict:
+    """The key G on a new road, until the race begins. older: with the speeds that its gear has for the warm-up lap, as until Race Car 12.
+
+    Returns after how many seconds it raced, and how the lap went.
+    """
+    race = new_race(seed, shape)
+    if older:
+        race.driver.other["learn"] = race.driver.g["learn"]
+    race.start()
+    race.run(WARM_S, word="RACE")
+    return dict(raced=race.command[2] == "RACE", seconds=race.t, story=race.story())
 
 
 def lose_place(seed: int, shape: str, seconds: float, unsure: float = 0.0) -> dict:
