@@ -57,6 +57,10 @@ SEES, SEES_CM = 3, (4.0, 26.0)      # so many dashes are still in the picture; s
 SHORT_OF_DASHES = 16.0, 6.0, 12.0   # radius, cm into the turn, cm of the road ahead that it has seen: here it has to turn away at once
 MORE_LEFT = 0x20                    # that is so much more steering at least
 NOT_ITS_LINE_CM = 3.0               # a line so near to the dashes is not the line of this lane: no lane is so narrow (cm)
+USUAL_BACK_V, FAST_BACK_V = -10.0, -25.0            # it rolls backwards so fast (cm/s): as usual, and too fast. A laptop that is twice as slow believed -20 when it was -34
+BACK_MOST_CM = 8.0                  # in a turn that does not fit it goes back so far at most (cm). It needs 2 to 7
+STRAIGHTS = ("white1", 0), ("pink", 0), ("long", 20)                # here nothing else ends the way backwards (cm along the road)
+NEVER_FITS_CM = 9.0                 # and it believes that the turn does not fit from anywhere: so far it would come over the line (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
@@ -159,6 +163,22 @@ class StopsBeforeTheLineTest(unittest.TestCase):
         self.assertGreater(throttle(HOLE_S, backwards=False), helpers.STOP, "forwards it stops for every small hole")
 
 
+    def test_tc_ins_14_not_fast_backwards(self) -> None:
+        """TC-INS-14: backwards the car gets faster than 18 cm/s. From there on it only holds its speed: less throttle than before, but the car still rolls.
+
+        With a laptop that is twice as slow the simulated car rolled with 34 cm/s, turned by 40 degrees and left the road backwards, and it believed that it rolled with 20.
+        """
+        usual, fast = (helpers.STOP - rolls_backwards(v) for v in (USUAL_BACK_V, FAST_BACK_V))
+        self.assertGreater(usual, fast, "it gets still faster")
+        self.assertGreater(fast, helpers.LEAST_BACK, "it lets go of the throttle, that is braking")
+
+    def test_tc_ins_15_not_far_backwards(self) -> None:
+        """TC-INS-15: the turn does not fit, and whatever the car believes, it does not fit from further back either. After 8 cm it goes forward all the same: every cm backwards makes its place less sure."""
+        for name, begin in STRAIGHTS:
+            with self.subTest(f"{name}, {begin} cm along the road"):
+                self.assertAlmostEqual(BACK_MOST_CM, goes_back(name, begin), delta=0.6)
+
+
 class InnerLineTest(unittest.TestCase):
     """In the first lap the car plans its way along a road that it has only just seen."""
 
@@ -258,6 +278,38 @@ def throttle(age: float, backwards: bool) -> int:
     driver, board = races_on("white1")
     drives_on(driver, board, 0, 0.0, 0.0, LOOK_S, may_back_up=False, rolls_back=int(backwards))            # one picture, at NOW
     return driver.act(NOW + age)[1]
+
+
+def rolls_backwards(v: float) -> int:
+    """In the race the car backs up and rolls with this speed (cm/s). Returns its throttle."""
+    driver, _ = races_on("white1")
+    here = place_on(driver.plans[4], 0.0, v)
+    driver.running, driver.back = True, dict(t=NOW, turn=1, at=here[:2], stuck=False, tight=True)
+    driver.lane.command(NOW - 1.0, helpers.STOP, helpers.MOST_BACK)                             # the throttle is already on
+    driver.note = NOW, np.array(here), driver.plans[4], 0.0, "RACE", 0.0, 1.0
+    return driver.act(NOW)[1]
+
+
+def goes_back(name: str, begin: float) -> float:
+    """In the race the car backs up for a turn, and it believes that this turn fits from nowhere. Returns after how many cm it goes forward again."""
+    driver = races_on(name)[0]
+    plan, at = driver.plans[4], place_on(driver.plans[4], begin)[:2]
+    driver.running, driver.place, driver.lane.quality, driver.rolls, driver.t_move, driver.astray = True, SimpleNamespace(lost=False), 1.0, 1.0, NOW, lambda _: 0
+    with mock.patch.object(driver, "swing", lambda road, x, y, th, turn, known, *_: (NEVER_FITS_CM if known > race_driver.STEP else 0.0, 0.0)):
+        for cm in np.arange(0.0, 20.0, 0.5):
+            driver.back = dict(t=NOW - 0.3, turn=1, at=at, stuck=False, tight=True)
+            driver.lane.X[:], driver.lane.at = place_on(plan, begin - cm), (begin - cm) % plan["ring"]
+            driver.note = NOW, tuple(driver.lane.X), plan, 0.0, "RACE", 0.0, 1.0
+            driver.rescue(NOW)
+            if driver.back is None:
+                return float(cm)
+    return 99.0
+
+
+def place_on(plan: dict, along: float, v: float = 0.0) -> tuple[float, ...]:
+    """Returns the state of a car on its planned way, so many cm along the road, with this speed (cm/s)."""
+    x, y, way = (float(plan[q][int(along % plan["ring"] / POINT_CM)]) for q in ("x", "y", "th"))
+    return x, y, way, v, 0.0, 1.0, 1.0, 0.0
 
 
 def guarded(driver: race_driver.RaceDriver, quick: bool) -> tuple[list[float], int]:

@@ -217,6 +217,8 @@ BUGS = [
     Bug("Put down right before a tight turn the car stands for ever, as until Race Car 17", "race_driver.py", [("(STOP_S if self.n_see else CREEP_S if self.sides is not None else NEVER_S)", "(STOP_S if self.n_see else NEVER_S)")], "TC-DRV-24"),
     Bug("Creeping along the lines it changes its side from picture to picture", "race_driver.py", [(" - 80.0 * abs(k - self.k_free)", "")], "TC-DRV-25"),
     Bug("After a stop before the line the first lap goes on slowly, as until Race Car 17", "race_driver.py", [("lane.track is None and not self.slips and", "lane.track is None and not self.backs and")], "TC-DRV-26"),
+    Bug("Backwards it gets faster and faster, as until Race Car 17", "race_driver.py", [("BACK_GAS if v > -BACK_V else BACK_HOLD", "BACK_GAS")], "TC-INS-14"),
+    Bug("For a turn that does not fit it goes back 14 cm, as until Race Car 17", "race_driver.py", [("(BACK_MOST if \"tight\" in b else BACK_CM[1])", "BACK_CM[1]")], "TC-INS-15"),
 ]
 
 # =====================================================================

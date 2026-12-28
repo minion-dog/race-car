@@ -30,6 +30,7 @@ HEAD = bytes.fromhex("ca47d5000000000066")                      # bytes 0 to 8 o
 STEER, GAS, MIDDLE, CHECK = 9, 10, 11, 14                       # bytes that matter: steering, throttle, always 0x80, checksum
 MOST_GAS = 0xC8                     # NFR-12: more throttle than this the program never gives. It was 0xB4 until Race Car 12, the last throttle that was measured. With a weak battery the car could not
                                     # reach its planned speed with it. When it may take more, and that a strong car never does: TC-THR-3 and TC-THR-4
+LEAST_BACK = 8                      # with this much throttle or less, forwards or backwards, the motor does nothing (bytes from the middle)
 MOST_BACK = 0x5C                    # and backwards never more than this: it is as strong as 0xA4 forwards
 DOOR = "47123"                      # the port with which race_car.py finds out if another car program is open
 OLD_S = 0.45                        # NFR-9: no new picture for this long, then the throttle is off. It was 0.3 s until 27 Dec, before we had measured how long the car's WiFi pauses in

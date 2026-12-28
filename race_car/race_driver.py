@@ -110,6 +110,7 @@ SLOWS = 32.0                                # so quickly it gets slower in the w
 OFF, OFF_N = 1.0, 3                         # its middle is so far beyond a solid line (cm), in so many pictures one after the other: it is off the road
 RETURN, FURTHER = 24.0, 6.0                 # if steering brings it back on the road within so many cm forwards, and it does not get so much further away on the way: then it drives. Only otherwise it is pulled back
 BACK_GAS, BACK_CM, BACK_S = 0x5C, (2.5, 14.0), 2.0      # throttle, at least and at most so many cm, at most so long
+BACK_V, BACK_HOLD, BACK_MOST = 18.0, 0x6C, 8.0         # faster backwards than this (cm/s) a weaker throttle only holds the speed; in a turn that does not fit at most so many cm back (it needs 2 to 7): what it believes about its place gets worse with every cm backwards
 HANGS_S, HANGS = 0.45, (0x58, 0xA8)         # the throttle is on for so long and the car does not move: the wheels are turned no further than this. Six times the real car stood on the thick outer line of a U-turn with the wheels at the stop.
                                             # Four times they came back to half: it rolled on 0.1 to 0.3 s later with the same weak throttle. Two times they stayed at the stop: much more throttle did nothing, forwards and backwards, for 4 to 6 s
 HOLE_CM, HOLE_GAPS, HOLE_LAPS, HOLE_MORE = 10.0, 3.0, 2.6, 5.0      # a closed road with a longer piece than this of which nothing was seen, no dash and no line, in cm and in gaps between dashes, is not believed yet (for so many laps at most): so many cm behind that piece it looks again. In 38 real warm-up laps the good ones had at most 9 cm (two exceptions: 13 cm, but only 2 gaps, and the hard blue board with 9 to 12 cm), the one that went wrong had 30 cm and 6 gaps
@@ -747,7 +748,7 @@ class RaceDriver:
                 far = self.swing(*stand, known)[0]
                 fine = far < -FITS or bool(road["ring"]) and far < self.swing(*stand, STEP)[0] + 0.1      # it fits with room. Or forwards it only gets away from the line: further back would be worse
             beside = "mine" in b and self.out is not None and self.out[0] > 0        # the pictures still show a line between it and the road, whatever it believes
-            if gone > BACK_CM[1] or not beside and (gone > (BACK_CM[1] / 2 if b["stuck"] else BACK_CM[0]) and fine or gone > 1.0 and (here < 0.0 or here > now + 0.05) and behind > max(here, -0.8)):       # and it must not leave the road backwards
+            if gone > (BACK_MOST if "tight" in b else BACK_CM[1]) or not beside and (gone > (BACK_CM[1] / 2 if b["stuck"] else BACK_CM[0]) and fine or gone > 1.0 and (here < 0.0 or here > now + 0.05) and behind > max(here, -0.8)):       # and it must not leave the road backwards
                 self.back = self.go_on(t)
 
     def go_on(self, t):
@@ -1435,7 +1436,7 @@ class RaceDriver:
             if back["at"] is None and v < 2.5:                                       # it stands: now the wheels go to the other side
                 back["at"] = x, y
             left = (back["turn"] > 0) == (back["at"] is None)
-            steer, gas, word = self.steer, _, _ = (HANGS if back["stuck"] else (0x00, 0xFF))[not left], BACK_GAS, "BACK"
+            steer, gas, word = self.steer, _, _ = (HANGS if back["stuck"] else (0x00, 0xFF))[not left], BACK_GAS if v > -BACK_V else BACK_HOLD, "BACK"
         elif road is not None:
             X = note[1]
             x, y, th, v = self.ahead(note, t)
