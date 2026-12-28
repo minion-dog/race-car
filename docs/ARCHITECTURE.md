@@ -306,7 +306,7 @@ flowchart TD
 | `qr_bridges/` | תוספת: תוכנה נפרדת בלי כביש. `finder.py` מוצא וקורא כרטיסים, `pilot.py` מחליט לאן נוסעים, `bridges.py` הוא החלון והקשר לרכב, `demo.py` הוא חדר מצויר במקום הרכב | `race_car.py`, `lane.py`, `turned.py`, OpenCV, numpy. החדר המצויר: גם `sim/car_model.py` |
 | `dark/` | תוספת: `light_test.py` מחפש איזו פקודה מדליקה את האורות, קובץ אחד שלא צריך שום דבר אחר. `night.py` הוא העיניים ללילה, ו-`add_night.py` מוסיף אותן לעותק של תוכנת המרוץ | OpenCV, numpy |
 | `hand_steering/` | תוספת: `hand_eyes.py` מוצא את הידיים בתמונה של המחשב, `hand_stick.py` עושה מהן הגה והילוך, ו-`hand_car.py` נותן אותן ל-`manual_car.py` במקום המקשים | `manual_car/`, `race_car/`, OpenCV, numpy |
-| `virtual_car/` | רכב שקיים רק במחשב ומדבר ברשת כמו הרכב האמיתי. `radio.py` הוא הרשת, `game.py` הרכבים והשופט, `car_view.py` ו-`toy.py` מה שהמצלמה רואה, `join.py` מפעיל תוכנה בלי לשנות אותה, ו-`virtual_car.py` הוא החלון | `sim/`, OpenCV, numpy. לתמרורים, ל-QR וללילה גם `signs/`, `qr_bridges/` ו-`dark/` |
+| `virtual_car/` | רכב שקיים רק במחשב ומדבר ברשת כמו הרכב האמיתי. `radio.py` הוא הרשת, `game.py` הרכבים והשופט, `car_view.py` ו-`toy.py` מה שהמצלמה רואה, `join.py` מפעיל תוכנה בלי לשנות אותה, ו-`virtual_car.py` הוא החלון. `phone_car.py` עם `phone_page/` הוא `manual_car` שמקבל טלפון במקום מקשים | `sim/`, OpenCV, numpy. לתמרורים, ל-QR וללילה גם `signs/`, `qr_bridges/` ו-`dark/`. לטלפון גם `manual_car/`, השרת הקטן של `phone/`, והאגודלים והמחוגים של `web/` |
 | `web/` | דף לדפדפן, ב-JavaScript ובלי ספריות. `car.js` הוא הרכב, השופט והמרוץ, והוא לא מכיר את המסך. `scene.js` רק מצייר, ו-`app.js` מחבר ביניהם ומקבל את המקשים והאגודלים | כלום בזמן הנסיעה. את הלוחות והרוחות עושה `tools/make_web.py` מתוך `sim/` ומתוך כל גרסה |
 
 **הרכב הווירטואלי, בזמן שהוא נוסע.** כל קופסה גדולה היא תהליך של Windows. תוכנה שנוהגת לא יודעת שהרכב לא אמיתי: היא מקבלת רק תמונות. רק השופט יודע איפה כל רכב נמצא:
@@ -327,8 +327,9 @@ flowchart LR
     end
     subgraph drives["The program that drives, unchanged"]
         join["join.py, tells it the address"]
-        prog["Race Car, Manual Car, Signs or QR Bridges"]
+        prog["Race Car, Manual Car, Signs, QR Bridges or phone_car.py"]
     end
+    phone["A phone: phone_page/ in its browser"]
     page -->|"orders, Pipe"| cars
     cars -->|"places and laps, Pipe"| page
     cars -->|"where every car is, Pipe"| view
@@ -337,6 +338,7 @@ flowchart LR
     net -->|"steering and throttle"| cars
     net -->|"video, RTSP"| prog
     prog -->|"commands, UDP"| net
+    phone <-->|"only with phone_car.py, HTTP: thumbs one way, pictures and laps the other"| prog
     page -->|"starts it, sends W, G and stop"| join
     join --> prog
 ```
