@@ -128,6 +128,8 @@ EXTRAS = {
         ("The picture does not get bright enough", "../dark/night.py", [("GOAL, MOST = 150.0, 20.0", "GOAL, MOST = 50.0, 20.0")], "TC-DRK-14"),
         ("The colours are mixed as always, so blue light is lost", "../dark/night.py", [("        mix = now * now.max() / (now @ now)", "        mix = np.float32([0.11, 0.59, 0.30])")], "TC-DRK-15"),
         ("The noise of a black picture is made bright, too", "../dark/night.py", [("BLIND = 6.0, 9.0", "BLIND = -2.0, -1.0")], "TC-DRK-16"),
+        ("The blue light of its own lamps makes a dark room bright", "../dark/night.py", [("best = float(max(now[1], now[2]))", "best = float(now.max())")], "TC-DRK-21"),
+        ("What lies behind the light of its own lamps stays dark", "../dark/night.py", [("BESIDE = 2, 9", "BESIDE = 7, 7")], "TC-DRK-21"),
         ("The usual start file has the night eyes, too", "../dark/add_night.py", [("Night() if os.environ.get(\\\"RACE_NIGHT\\\") else None", "Night()")], "TC-DRK-17"),
         ("The night eyes are on, but the driver gets the dark picture", "../dark/add_night.py", [("(night.lift(img) if night else img, t, last)", "(img, t, last)")], "TC-DRK-18"),
     ],

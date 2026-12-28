@@ -8,7 +8,8 @@ In normal light the very same picture comes back, so nothing changes. When the f
    while the eyes of the race program look at red and at a mixture with hardly any blue: they would not see that light at all
 2. the noise is smoothed, more in a darker picture. More sideways than up and down: a dash far away is wide, but only a few rows high
 3. every part is made as bright as a board in normal light, but at most MOST times brighter: what is black stays black, because there is nothing to see
-TESTED ONLY WITH DARKENED PICTURES, NOT WITH THE CAR IN THE DARK."""
+Whether it is dark is decided by green and red alone. Until 28 Dec the brightest of the three colours decided. That day the real car stood in a dark room with its blue lamps on, and the picture stayed dark: the blue light counted as a bright room.
+THE REPAIR IS TESTED ONLY WITH DARKENED PICTURES, NOT WITH THE CAR IN THE DARK."""
 import cv2
 import numpy as np
 
@@ -20,6 +21,7 @@ BLIND = 6.0, 9.0                                                # a part of the 
 DIM, DARK = 50.0, 15.0                                          # from here to there the smoothing grows
 FAR = (0.8, 0.4), (3.2, 0.8)                                    # smoothing far away (pixels sideways, up and down), at DIM and at DARK. Tried out on 60 darkened pictures of ten real drives
 NEAR = (1.1, 1.1), (3.3, 2.4)                                   # and right before the car
+BESIDE = 2, 9                                                   # how high and how wide "beside" is (of 24 rows and 40 columns). Low, because the light of the own lamps ends within a few rows: with 7 rows everything behind it stayed dark
 ROWS = np.clip((np.arange(360) - 215) / 70, 0, 1).astype(np.float32)[:, None]             # 0 = far, 1 = near
 
 
@@ -36,7 +38,7 @@ class Night:
     def lift(self, img):
         """The picture for the driver. By day it is img itself, not even a copy"""
         now = level(img)
-        best = float(now.max())
+        best = float(max(now[1], now[2]))                       # green and red: the blue lamps of the car light the floor in every room, and the eyes of the race program hardly look at blue
         self.n = self.n + 1 if (best > OFF if self.on else best < ON) else 0
         if self.n >= WAIT:
             self.on, self.n = not self.on, 0
@@ -51,7 +53,7 @@ class Night:
         far, near = (cv2.GaussianBlur(q, (0, 0), a[0] + k * (b[0] - a[0]), sigmaY=a[1] + k * (b[1] - a[1])) for a, b in (FAR, NEAR))
         q = far + (near - far) * ROWS
         small = cv2.resize(q, (40, 24), interpolation=cv2.INTER_AREA)
-        board = cv2.GaussianBlur(cv2.dilate(small, np.ones((7, 7), np.uint8)), (0, 0), 3.0)          # the brightest thing near every place: the board without its ink
+        board = cv2.GaussianBlur(cv2.dilate(small, np.ones(BESIDE, np.uint8)), (0, 0), 3.0, sigmaY=0.7)      # the brightest thing beside every place: the board without its ink
         gain = GOAL / np.maximum(board, GOAL / MOST) * np.clip((board - BLIND[0]) / (BLIND[1] - BLIND[0]), 0, 1)
         gain = cv2.resize(gain, (640, 360), interpolation=cv2.INTER_LINEAR)
         return cv2.cvtColor(cv2.multiply(q, gain, dtype=cv2.CV_8U), cv2.COLOR_GRAY2BGR)

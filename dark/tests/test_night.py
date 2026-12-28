@@ -1,4 +1,4 @@
-"""Night eyes with drawn boards in darkened pictures (TC-DRK-12 to TC-DRK-18). SIMULATION: nobody has driven the real car in the dark yet.
+"""Night eyes with drawn boards in darkened pictures (TC-DRK-12 to TC-DRK-18 and TC-DRK-21). SIMULATION: nobody has driven the real car in the dark yet.
 
 Run only this file:  python -m unittest discover -s dark/tests -p test_night.py -v
 """
@@ -105,6 +105,20 @@ class NightTest(unittest.TestCase):
         found = sum(same_line(eyes.middle_line(eyes_.lift(blue(q))), line) for q, line in zip(self.light, self.lines))
         self.assertEqual(alone, 0)
         self.assertGreaterEqual(found / self.seen, 0.7)
+
+    def test_tc_drk_21_its_own_lamps_do_not_make_a_room_bright(self):
+        """TC-DRK-21: a dark room, and the blue lamps of the car light the floor right before it. The night eyes switch on all the same, and with them the middle line is found in many pictures, without them in none.
+
+        On 28 Dec the real car stood in a dark room with its lamps on, and the picture stayed dark: the blue light counted as a bright room.
+        """
+        for bright, own, share in ((12, 100, 0.4), (25, 170, 0.7), (25, 220, 0.6)):
+            with self.subTest(room=bright, lamps=own):
+                eyes_, room = night.Night(), DarkRoom(bright, own=own)
+                for q in self.light + self.light:
+                    eyes_.lift(room.picture(q))
+                self.assertTrue(eyes_.on)
+                self.assertEqual(self.found(DarkRoom(bright, own=own), lambda q: q), 0)
+                self.assertGreaterEqual(self.found(DarkRoom(bright, own=own), eyes_.lift) / self.seen, share)
 
     def test_tc_drk_16_nothing_is_made_up(self):
         """TC-DRK-16: an empty floor in a black or nearly black room, only the noise of the camera: the night eyes make no middle line out of it, and hardly ever a dash."""
