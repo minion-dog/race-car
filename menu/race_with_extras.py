@@ -77,6 +77,12 @@ if "look" in ON:
 
 if __name__ == "__main__":
     mp.freeze_support()
+    if "look" in ON:
+        try:
+            import freeze
+            freeze.start()                                           # only in the window's own process: it says when the camera picture stands still
+        except Exception as e:
+            print("No message for a frozen picture (%s). The race goes on." % e, flush=True)
     print("Extras: " + (", ".join(ON) or "none, the usual race"), flush=True)
     try:
         race_car.main()
