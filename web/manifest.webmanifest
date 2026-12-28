@@ -1,0 +1,15 @@
+{
+  "name": "Race Car: beat the bot",
+  "short_name": "Race Car",
+  "description": "A simulation of our self-driving toy car: drive one minute against the programs that drive it by themselves.",
+  "start_url": "index.html",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#101c29",
+  "theme_color": "#101c29",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -157,6 +157,25 @@ class TheFiles(unittest.TestCase):
                 mid = np.reshape(q["mid"], (-1, 2)) / make_web.UNIT
                 self.assertGreater(abs(np.hypot(*(np.roll(mid, -1, 0) - mid).T).sum() - lap), 1.0, "%s is as long as %s" % (q["name"], name))
 
+    def test_nothing_from_outside(self):
+        """TC-WEB-7: the page loads nothing from the internet and sends nothing, and every file that it names is there: it works without a network."""
+        texts = {q.name: q.read_text(encoding="utf-8") for q in WEB.iterdir() if q.suffix in (".html", ".js", ".css", ".webmanifest")}
+        for name, text in texts.items():
+            with self.subTest(file=name):
+                links = [q for q in re.findall(r"https?://[^\s\"'<>)]+", text) if not q.startswith(("http://www.w3.org/", "https://minion-dog.github.io/race-car", "https://github.com/minion-dog/race-car"))]
+                self.assertEqual(links, [])
+                self.assertIsNone(re.search(r"XMLHttpRequest|sendBeacon|WebSocket|document\.cookie", text))
+        named = re.findall(r"(?:src|href)=\"([^\"#:]+)\"", texts["index.html"])
+        named += [q["src"] for q in json.loads(texts["manifest.webmanifest"])["icons"]]
+        kept = re.search(r"const FILES = \[(.*?)\]", texts["sw.js"], re.S).group(1)
+        kept = [q for q in re.findall(r"\"([^\"]*)\"", kept) if q != "./"]
+        for name in named + kept:
+            with self.subTest(names=name):
+                self.assertTrue((WEB / name).is_file(), name)
+        needed = {q for q in named if not q.endswith("sw.js")} | {"index.html"}
+        self.assertEqual(needed - set(kept), set(), "these are missing when there is no network")
+
+
 @unittest.skipUnless(BROWSER, "no Edge or Chrome on this computer")
 class ThePage(unittest.TestCase):
     """The whole page in a real browser without a window. It drives by itself when its address ends with ?test, and writes down what happened."""
