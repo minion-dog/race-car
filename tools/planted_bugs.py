@@ -233,6 +233,10 @@ BUGS = [
     Bug("A road may cross a solid line", "scan.py", [(" + 4.0 * (d < 1.0)).sum())", ").sum())"), ("0.20 * np.maximum(half - 1.7 - d, 0.0) ** 2", "0.0")], "TC-MAP-3"),
     Bug("The first lap believes the last picture, whatever it has seen before, as until Race Car 17", "race_driver.py", [("if found is not None and lane.mend(*found[0][:2], found[1]):", "if False:")], "TC-LAN-6"),
     Bug("The laps from the key on leave out the warm-up lap", "race_car.py", [("                    whole = way\n", "                    whole = laps\n")], "TC-PLY-7"),
+    Bug("The new look does not know the word RACE", "look.py", [('text, after = WARN.get(word, ("", 0.0))', "text, after = WARN[word]")], "TC-LOK-1"),
+    Bug("The new look comes with the start file of the race, too", "race_car.py", [('if os.environ.get("RACE_LOOK"):', "if True:")], "TC-LOK-3"),
+    Bug("A fault in the new look ends the window", "race_car.py", [("                return self.look.draw(img, *words, live=live, laptop=laptop())\n            except Exception as e:", "                return self.look.draw(img, *words, live=live, laptop=laptop())\n            except KeyError as e:")], "TC-LOK-4"),
+    Bug("The film of the new look has the shape of the plain window", "race_car.py", [("self.size, self.dir = size, HERE", "self.size, self.dir = (WIDE // 2, HIGH // 2), HERE"), ('"overlay.mp4"), code, 25, size)', '"overlay.mp4"), code, 25, self.size)')], "TC-LOK-5"),
 ]
 
 # =====================================================================

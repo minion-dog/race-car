@@ -6,8 +6,10 @@ Run only this file:  python -m unittest discover -s tests -p test_code.py -v
 import ast
 import re
 import sys
+import tempfile
 import unittest
 from collections import defaultdict
+from pathlib import Path
 from types import SimpleNamespace
 
 from helpers import PROGRAM, ROOT
@@ -53,13 +55,27 @@ class VersionTest(unittest.TestCase):
     """Which version is this? The tests, the reports and the tools read it from the program, no number is typed there."""
 
     def test_tc_cod_5_one_version_everywhere(self) -> None:
-        """TC-COD-5: TITLE, the first line of race_car.py, the name of the starter and the title of its window all name the same version. And the folder has exactly the files that the program uses."""
+        """TC-COD-5: TITLE, the first line of race_car.py, the names of the starters and the titles of their windows all name the same version. The starter for the race has this name and nothing else, and it switches nothing on.
+        Every other one says behind the name what it switches on. And the folder has exactly the files that the program uses."""
         text = (PROGRAM / "race_car.py").read_text(encoding="utf-8")
         title, starters = refresh_program.title_of(text), list(PROGRAM.glob("*.bat"))
-        self.assertEqual([f"{title}.bat"], [q.name for q in starters])
-        self.assertIn(f"title {title}", starters[0].read_text(encoding="utf-8").splitlines())
+        self.assertIn(f"{title}.bat", [q.name for q in starters])
+        for starter in starters:
+            with self.subTest(starter.name):
+                lines = starter.read_text(encoding="utf-8").splitlines()
+                self.assertIn(f"title {title}", lines)
+                self.assertRegex(starter.stem, rf"^{title}( .+)?$")
+                self.assertEqual(starter.stem != title, any(line.startswith('set "RACE_') for line in lines), "a switch")
         self.assertTrue(text.startswith(f'"""{title}:'), text[:40])
         self.assertEqual(sorted(refresh_program.own_modules(PROGRAM)), sorted(q.stem for q in PROGRAM.glob("*.py")))
+
+    def test_tc_cod_7_copy_of_the_program(self) -> None:
+        """TC-COD-7: tools/refresh_program.py copies the whole program, with every starter, and takes away what is left there of an older version."""
+        with tempfile.TemporaryDirectory() as folder:
+            old = Path(folder) / "Race Car 1.bat"
+            old.write_text("an old starter", encoding="utf-8")
+            refresh_program.refresh(PROGRAM, Path(folder))
+            self.assertEqual({q.name for q in PROGRAM.iterdir() if q.is_file()}, {q.name for q in Path(folder).iterdir()})
 
 
 class ReportTest(unittest.TestCase):

@@ -207,7 +207,7 @@ def play(*parts: Iterator[tuple], x_s: float = math.inf) -> SimpleNamespace:
     class Recording:
         """Takes the place of the recording: writes nothing."""
 
-        def __init__(self, title: str) -> None:
+        def __init__(self, title: str, _: tuple[int, int] = (0, 0)) -> None:
             """Remembers nothing."""
             self.commands, self.t0, self.title = [], 0.0, title
 

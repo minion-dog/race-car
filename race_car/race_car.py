@@ -396,14 +396,14 @@ class Recording:
     """original.mp4, overlay.mp4, drive.csv (one line a picture) and commands.csv (every command sent), zipped at the end.
     To play a drive again: picture k of original.mp4 is line k of drive.csv, there is the second it came; frame in commands.csv = the newest picture the driver had looked at."""
 
-    def __init__(self, text):
-        self.dir = HERE / "Drives" / time.strftime("Drive_%Y%m%d_%H%M%S")
+    def __init__(self, text, size=(WIDE // 2, HIGH // 2)):
+        self.size, self.dir = size, HERE / "Drives" / time.strftime("Drive_%Y%m%d_%H%M%S")
         while self.dir.exists():                               # two drives in one second
             self.dir = self.dir.with_name(self.dir.name + "b")
         self.dir.mkdir(parents=True)
         code = cv2.VideoWriter_fourcc(*"mp4v")
         self.original = cv2.VideoWriter(str(self.dir / "original.mp4"), code, 25, (640, 360))
-        self.overlay = cv2.VideoWriter(str(self.dir / "overlay.mp4"), code, 25, (WIDE // 2, HIGH // 2))
+        self.overlay = cv2.VideoWriter(str(self.dir / "overlay.mp4"), code, 25, size)
         self.file = open(self.dir / "drive.csv", "w", newline="", encoding="utf-8")
         self.csv = csv.writer(self.file)
         self.csv.writerow(["time", "frame", "wheel", "speed", "word", "steer_byte", "gas_byte", "dashes", "send_errors", "x", "y", "heading", *INFO, "look_ms", "more", *LAST])
@@ -412,7 +412,7 @@ class Recording:
 
     def add(self, img, shown, row):
         self.original.write(img)
-        self.overlay.write(cv2.resize(shown, (WIDE // 2, HIGH // 2), interpolation=cv2.INTER_AREA))
+        self.overlay.write(cv2.resize(shown, self.size, interpolation=cv2.INTER_AREA))
         self.csv.writerow(row)
 
     def close(self, t0):
@@ -486,6 +486,32 @@ def draw(img, head, color, second, third="", marks=(), road=None):
     return out
 
 
+class Page:
+    """What the window shows: the plain page of draw(), or the racing-game look (look.py) when the second start file asks for it. When the look fails, the plain page goes on"""
+    look, size = None, (WIDE // 2, HIGH // 2)
+
+    def __init__(self):
+        if os.environ.get("RACE_LOOK"):
+            try:
+                from look import Look
+                self.look = Look()
+                self.size = self.look.size
+            except Exception as e:
+                self.no(e)
+
+    def no(self, e):
+        self.look = None
+        print("The new look does not work on this computer (%s: %s). The plain window goes on." % (type(e).__name__, e), flush=True)
+
+    def __call__(self, img, *words, live=None):
+        if self.look is not None:
+            try:
+                return self.look.draw(img, *words, live=live, laptop=laptop())
+            except Exception as e:
+                self.no(e)
+        return draw(img, *words)
+
+
 def on_screen():
     """The window opens where it was closed the last time. When a part of it would be outside the screen, it goes back to the top left corner"""
     x, y, w, h = cv2.getWindowImageRect(TITLE)
@@ -526,7 +552,8 @@ def main():
     keep = when_black_window_closes(lambda: (leave.set(), time.sleep(4.8)))  # noqa: F841
     rec, start, race, note, result, lap_t, laps, laps0, raced, problem, closing, done, gear, t_dashes, known, roads, learn, whole = None, None, None, "", "", [], 0.0, 0.0, 0.0, None, None, False, 0, -9.0, False, 0, False, None      # gear 0 = automatic; whole = laps in the first 60 seconds from the key on, with the warm-up lap
     clock = lambda now: RACE_S - (now - race) if race else WARM_S - (now - start)                                         # seconds left of the race, or of the warm-up
-    cv2.imshow(TITLE, draw(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
+    page, source = Page(), "SIMULATION" if IS_FILE else "REAL CAR"
+    cv2.imshow(TITLE, page(black, doctor.text[0], RED, ((doctor.text[1], WHITE),)))
     on_screen()
     while True:
         key = cv2.waitKey(1) & 0xFF
@@ -546,7 +573,7 @@ def main():
         if start is None:                                                             # the numbers: the same keys on a Hebrew keyboard
             test, learn = key in (ord("t"), ord("T"), 0xE0, 0xD0), key in (ord("w"), ord("W"), ord("'"))
             if (test or learn or key in (ord("g"), ord("G"), 13, 0xF2, 0xE2)) and seen.img is not None:
-                rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "warm-up lap only" if learn else "gear %d: %s" % (gear, GEARS[gear - 1]) if gear else "automatic gear", laptop()[0]))
+                rec = Recording("%s, %s, %s" % (TITLE, "turning test" if test else "warm-up lap only" if learn else "gear %d: %s" % (gear, GEARS[gear - 1]) if gear else "automatic gear", laptop()[0]), page.size)
                 orders.send(("go", "test" if test else "learn" if learn else "race"))
                 rec.t0, start, note, result, laps, laps0, raced, problem, closing, done, whole = now, now, "", "", 0.0, 0.0, 0.0, None, None, False, None
                 race = now if known and not test and not learn else None                  # it knows the road: the time runs from the key on
@@ -592,8 +619,9 @@ def main():
                     hint = "It knows this road from its own drive. The car may stand anywhere. Another board: it notices that by itself (or press N)." if known else "The car may stand anywhere on the road. W: it learns the road and stops by itself, then G = 60 s from zero."
                     old = "" if IS_FILE else wifi.words()
                     ready = ("READY: press G   (it knows this road%s)" % (" and starts from here" if info.get("parked") else "") if known else "READY: press W for the warm-up lap   (or G for warm-up and race in one go)") if ok else "Put the car on the road, dashes in front of it", GREEN if ok else RED
-                    shown = draw(img, *((result, GREEN, (ready,)) if result else (*ready, (speed, (KEYS, WHITE)))),      # the result of the last race stays big on the screen until the next start
-                                 "ERROR " + problem if problem else "    ".join(q for q in (old, note, "" if old else hint) if q), marks, road)
+                    shown = page(img, *((result, GREEN, (ready,)) if result else (*ready, (speed, (KEYS, WHITE)))),      # the result of the last race stays big on the screen until the next start
+                                 "ERROR " + problem if problem else "    ".join(q for q in (old, note, "" if old else hint) if q), marks, road,
+                                 live=dict(kind="wait", ok=ok, known=known, result=result, speed=speed[0], old=old, note=note, hint=hint, problem=problem, info=info, gear=gear, gears=len(GEARS), source=source))
                 if start is None or not racing:
                     continue
                 if info.get("roads", roads) != roads:          # it has learned a road in this drive
@@ -614,11 +642,12 @@ def main():
                 what, color = WORDS.get(word, (word, YELLOW))
                 if not gear and info.get("gear"):
                     speed = "SPEED %d of %d, automatic" % (info["gear"], len(GEARS)), YELLOW
-                shown = draw(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
+                shown = page(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
                              (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),
                               ("%2.0f cm/s now%s   steering %d   throttle %d %%   SPACE = stop   Q = quit" % (info.get("v") or 0.0, last_lap, steer, round((gas - 128) / 1.27)), WHITE)),
-                             "ERROR " + problem if problem else "From the key on, with the warm-up lap: %.1f laps in %.0f s" % ((way, now - start) if whole is None else (whole, RACE_S)) if both else "", marks, road)
+                             "ERROR " + problem if problem else "From the key on, with the warm-up lap: %.1f laps in %.0f s" % ((way, now - start) if whole is None else (whole, RACE_S)) if both else "", marks, road,
+                             live=dict(kind="drive", word=word, steer=steer, gas=gas, laps=laps, race=race, start=start, now=now, lap_t=lap_t, info=info, gear=gear, gears=len(GEARS), problem=problem, source=source))
                 if t >= start:
                     info.setdefault("laps", laps)
                     rec.add(img, shown, ["%.4f" % (t - start), n, round((steer - 64) / 1.28), round((gas - 128) / 1.27), word, steer, gas, len(marks[0]), errors,
@@ -639,7 +668,7 @@ def main():
         if shown is not None:
             cv2.imshow(TITLE, shown)
         elif now - seen.t > 1.0:
-            cv2.imshow(TITLE, draw(black if seen.img is None else seen.img, doctor.text[0], RED, ((doctor.text[1], WHITE),),
+            cv2.imshow(TITLE, page(black if seen.img is None else seen.img, doctor.text[0], RED, ((doctor.text[1], WHITE),),
                                    "Q = quit" if start is None else "The throttle is off until the picture is back.   SPACE = stop   Q = quit"))
             time.sleep(0.03)
         else:
