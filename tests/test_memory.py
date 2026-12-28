@@ -11,7 +11,6 @@ import numpy as np
 
 import helpers  # noqa: F401  (sets the paths)
 import lane
-import line
 import place
 import sim
 from moments import HALF_CM, known_ring
@@ -30,8 +29,8 @@ OTHER = background(other_board, 5108, "bean", 5109, "S")
 LOST = {"L": background(lose_place, 5741, "L", 15.0), "bean": background(lose_place, 5742, "bean", 15.0)}
 
 SIZE = 0.15                         # share by which the car's map may be too large or too small: it cannot know how high its camera sits
-PLACE_ERROR_CM = 1.0                # so well the car knows its own place (race_driver.py)
-ROAD_CM = line.NEAR - PLACE_ERROR_CM                                # its middle keeps line.NEAR = 2.8 cm away from the solid lines. What is left of that, the road may be wrong by: 1.8 cm
+ROAD_CM = 1.8                       # the road may be wrong by this. Until Race Car 16 the path kept 2.8 cm between the middle of the car and the solid lines, and 1 cm of that is for its place. Now it is 3.5 cm, but the road must not
+                                    # get worse because of that: the number stays
 PLACE_CM = 4.0                      # a car that knows its place knows it to less than the way from one dash to the next
 TURNS = "pink", "white1"            # boards with tight turns
 ASIDE_CM, TURNED = 5.0, 0.4         # after a tight turn without a dash in the picture it believes to be so far beside its true place (cm), and to look so much away from its true direction (rad)

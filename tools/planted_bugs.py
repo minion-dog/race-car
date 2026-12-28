@@ -195,6 +195,7 @@ BUGS = [
     Bug("In the first lap the guess of the road may lead across a solid line that the camera sees", "race_driver.py", [("self.rails(road, t, x, y, th, v, self.keeps(k))", "self.keeps(k)")], "TC-INS-2"),
     Bug("One picture of a line is enough to turn away from it", "race_driver.py", [("if n < RAIL_SEEN:", "if False:")], "TC-INS-3"),
     Bug("The car turns away from the line of another lane", "race_driver.py", [(" or not self.own_line(road, T, sign):", ":")], "TC-INS-3"),
+    Bug("The path of the race goes as near to the lines as until Race Car 16", "line.py", [("SPARE, NEAR = 2.3, 3.5", "SPARE, NEAR = 1.7, 2.8")], "TC-LIN-8"),
 ]
 
 # =====================================================================

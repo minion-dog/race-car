@@ -14,7 +14,7 @@ import numpy as np
 
 BODY, MIDDLE = 1.65, 1.9                                      # half the width of the car, from its rear axle to its middle (cm)
 STRONG, UP, GENTLY = 76.0, 0.37, 60.0                         # speeding up: towards this speed (cm/s) with this time (s); getting slower: cm/s2
-SPARE, NEAR = 1.7, 2.8                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
+SPARE, NEAR = 2.3, 3.5                                        # the side of the car stays so far away from the solid line if it can, its middle always (cm)
 KNOT = 7.0                                                    # the path has a handle every so many cm of road
 RELAY = 7.0, 6.0, 5.0, 8.0                                    # and when the search goes on from the best path so far: at other places, every so many cm
 SHARE = 0.9                                                   # so much of the tightest bend is planned, the rest is for corrections
