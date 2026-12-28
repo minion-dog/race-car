@@ -195,7 +195,7 @@ EXTRAS = {
         ("The laps go on after the 60 seconds", "../virtual_car/game.py", [("if r.laps60 is None and r.s >= RACE_S:", "if r.s >= RACE_S:")], "TC-VIR-9"),
         ("Nobody counts how often a car left the road", "../virtual_car/game.py", [("else len(self.outs) - r.outs", "else 0")], "TC-VIR-10"),
         ("A command works before it has arrived", "../virtual_car/game.py", [("(self.t if t is None else t, steer, gas)", "(self.t, steer, gas)")], "TC-VIR-11"),
-        ("The other cars are not in the picture", "../virtual_car/eyes.py", [("            self.add(img, pose, q)", "            pass")], "TC-VIR-12"),
+        ("The other cars are not in the picture", "../virtual_car/car_view.py", [("            self.add(img, pose, q)", "            pass")], "TC-VIR-12"),
         ("At night a phone is as dark as paper", "../virtual_car/game.py", [("return self.what == \"signs\"", "return False")], "TC-VIR-13"),
         ("The signs stand on the road", "../virtual_car/game.py", [("BESIDE = 4.5", "BESIDE = -4.5")], "TC-VIR-14"),
         ("The traffic light never gets green", "../virtual_car/game.py", [("t %= sum(LIGHT_S.values())", "t %= 5.0")], "TC-VIR-15"),
@@ -204,5 +204,9 @@ EXTRAS = {
         ("A program that does not exist ends in a crash", "../virtual_car/virtual_car.py", [("            if who[-1] is None:", "            if False:")], "TC-VIR-18"),
         ("It closes the window that is open for the real car", "../virtual_car/join.py", [("DOOR, KEYS = 47300", "DOOR, KEYS = 47122")], "TC-VIR-19"),
         ("The order counts what is driven after the 60 seconds", "../virtual_car/virtual_car.py", [("return q[\"laps\"] if q[\"laps60\"] is None else q[\"laps60\"]", "return q[\"laps\"]")], "TC-VIR-20"),
+        ("At night the programs are left in the dark", "../virtual_car/virtual_car.py", [("if plan.night and plan.night_eyes else {}", "if False else {}")], "TC-VIR-21"),
+        ("Every QR card counts, whatever its number", "../virtual_car/game.py", [("self.cards[self.found % len(self.cards)]", "min(self.cards, key=lambda q: abs(complex(*self.middle()) - complex(q[1], q[2])))")], "TC-VIR-22"),
+        ("The QR cards are not in the picture", "../virtual_car/car_view.py", [("            self.put_cards(img, pose)", "            pass")], "TC-VIR-23"),
+        ("A Race Car is sent to the QR cards, where there is no road", "../virtual_car/virtual_car.py", [("else bridges if car is self.rows[4] else 0", "else usual")], "TC-VIR-24"),
     ],
 }

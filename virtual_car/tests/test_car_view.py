@@ -11,7 +11,7 @@ sys.path[:0] = [str(HERE.parent), str(HERE.parents[1] / "signs")]
 os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-import eyes  # noqa: E402
+import car_view  # noqa: E402
 import game  # noqa: E402
 import toy  # noqa: E402
 
@@ -25,7 +25,7 @@ class PictureTest(unittest.TestCase):
     def look(plan, number=0, t=0.0, others=None):
         """A picture of this car's camera at the start. others: what it is told about the other cars (None = what the game says)"""
         g = game.Game(plan)
-        eye = eyes.Eye(plan, number)
+        eye = car_view.Eye(plan, number)
         return cv2.imdecode(np.frombuffer(eye.see(t, g.cars[number].pose(), g.seen_by(g.cars[number]) if others is None else others), np.uint8), 1).astype(int), eye, g
 
     def test_tc_vir_12_other_car(self):
@@ -62,7 +62,7 @@ class PictureTest(unittest.TestCase):
     @staticmethod
     def read(signs, plan, which, t):
         """What the reader of the sign program reads on the way to this sign"""
-        g, eye = game.Game(plan), eyes.Eye(plan, 0)
+        g, eye = game.Game(plan), car_view.Eye(plan, 0)
         reader, car, out = signs.Reader((*eye.camera.lens, eye.camera.mount[2])), g.cars[0], set()
         for cm in (22, 26, 30, 34):
             car.put(game.quiet_places(car.board, 2)[which] - round(cm / car.board.step))
@@ -90,6 +90,18 @@ class PictureTest(unittest.TestCase):
                 seen.append(game.light(t))
             t += 0.1
         self.assertEqual(seen[:6], ["light_red", "light_green", "light_yellow"] * 2)
+
+    def test_tc_vir_23_cards(self):
+        """TC-VIR-23: where the car starts it sees the first QR card, and the reader of QR Bridges reads it: its number and which card comes next. Nothing of a road is in the picture."""
+        import pilot
+        plan = game.Plan(what="qr")
+        (x, y, way), eye = plan.cards()[1], car_view.Eye(plan, 0)
+        img = cv2.imdecode(np.frombuffer(eye.see(0.0, (x + 22 * math.cos(way), y + 22 * math.sin(way), way, 0.0, 0.0, 0.0)), np.uint8), 1)
+        cards = pilot.Eyes().look(img)[0]
+        self.assertEqual([(q.number, q.next, q.way) for _, q in cards if q], [(1, 2, "LEFT")])
+        self.assertAlmostEqual(next(s.far for s, q in cards if q), 65 - 22 - toy.AHEAD, delta=4)
+        road = self.look(game.Plan(**BOARD))[0]
+        self.assertLess((img[330:] < 60).sum(), 0.2 * (road[230:] < 60).sum())
 
 
 if __name__ == "__main__":

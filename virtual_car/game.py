@@ -20,6 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "sim"), str(HERE.parent / "signs")]
+sys.path += [str(HERE.parent / "qr_bridges"), str(HERE.parent / "qr_bridges" / "tests")]
 import numpy as np  # noqa: E402
 import boards  # noqa: E402
 import sim  # noqa: E402
@@ -37,6 +38,7 @@ BEHIND_S = 0.5                                         # the laptop was busy for
 BESIDE = 4.5                                           # a sign stands so far outside the solid line (cm)
 SIZE = 3.0                                             # and is so wide (cm)
 LIGHT_S = dict(light_red=7.0, light_green=9.0, light_yellow=2.0)
+CARDS, FLOOR, FOUND = 90.0, 240.0, 45.0                # the four QR cards stand on a square of this size, in the middle of so much free floor. A car that comes so near to the next card has found it (cm)
 
 
 @dataclass
@@ -47,10 +49,21 @@ class Plan:
     reverse: bool = False
     race: bool = False                                 # False = ghosts
     night: bool = False
-    what: str = ""                                     # what stands beside the road: "" or "signs"
+    night_eyes: bool = True                            # and then every program gets the night eyes of dark/night.py (join.py)
+    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "qr" = QR cards on free floor and no road at all
     cars: int = 1
     seed: int = 1                                      # which car and camera: every number is a slightly different one
-    empty = False                                      # no road at all
+
+    @property
+    def empty(self):
+        """QR cards: there is no road at all"""
+        return self.what == "qr"
+
+    def cards(self):
+        """The QR cards, each one shows to the next and the last one to the first: [(card.Bridge, x, y, facing)], and where a car starts: x, y, heading"""
+        import world
+        out, (x, y, way) = world.ring(CARDS)
+        return [(q, a + FLOOR / 2, b + FLOOR / 2, facing) for q, a, b, facing in out], (x + FLOOR / 2, y + FLOOR / 2, way)
 
     @property
     def shines(self):
@@ -129,8 +142,8 @@ def beside(b, i):
 @dataclass
 class Run:
     """One drive of a car, from the moment it moves until it stands again"""
-    t: float                                           # when it began, and how far the car had driven, how often it had been off the road and had hit somebody by then
-    driven: float
+    t: float                                           # when it began, and how many laps the car had driven, how often it had been off the road and had hit somebody by then
+    before: float
     outs: int
     hits: int
     laps: float = 0.0
@@ -146,14 +159,15 @@ class Car(sim.Race):
 
     def __init__(self, plan, number):
         self.plan, self.number, self.todo, self.heard, self.shots = plan, number, deque(), -9.0, 0
-        self.run_, self.runs, self.hits, self.was_hit = None, [], 0, 0
+        self.run_, self.runs, self.hits, self.was_hit, self.found = None, [], 0, 0, 0
+        self.cards, self.first = plan.cards() if plan.empty else ((), None)
         super().__init__(plan.board(), None, plan.seed_of(number), **plan.more())
         self.referee = False
         self.habits["grip"] = float(np.random.default_rng([self.seed, 9]).uniform(*TYRES))
         self.home()
 
     def lay(self, board):
-        """Without a camera: that one has its own process (eyes.py)"""
+        """Without a camera: that one has its own process (car_view.py)"""
         self.board, self.camera = board, None
         self.walls = sim.WallErrors(board, np.random.default_rng([self.seed, 6]))
 
@@ -166,7 +180,16 @@ class Car(sim.Race):
 
     def home(self):
         """To the start: ghosts all to the same place, in a race one behind the other"""
-        self.put(self.board.before_bend(STRAIGHT) - (round(GRID * self.number / self.board.step) if self.plan.race else 0))
+        back = GRID * self.number if self.plan.race else 0.0
+        self.put(self.board.before_bend(STRAIGHT) - round(back / self.board.step))
+        if self.cards:
+            x, y, way = self.first
+            self.found = 0
+            self.car.update(x=x - back * math.cos(way), y=y - back * math.sin(way), th=way)
+
+    def done(self):
+        """Laps since the start. With QR cards: rounds from card to card"""
+        return self.found / len(self.cards) if self.cards else self.driven / self.board.lap
 
     def due(self):
         """When the camera takes a picture now: (second, so late it arrives, what it depends on). Its clock is the one of the real camera, see sim.Race.camera_step"""
@@ -191,12 +214,17 @@ class Car(sim.Race):
     def count(self):
         """A run begins when a standing car drives off. After 60 seconds its laps are written down"""
         r = self.run_
+        if self.cards:                                 # there is no road that it could leave
+            self.out = False
+            self.outs.clear()
+            _, x, y, _ = self.cards[self.found % len(self.cards)]
+            if abs(complex(*self.middle()) - complex(x, y)) < FOUND:
+                self.found += 1
         if r is None:
             if abs(self.car["v"]) > 1.0:
-                self.run_ = Run(self.t, self.driven, len(self.outs), self.hits)
+                self.run_ = Run(self.t, self.done(), len(self.outs), self.hits)
             return
-        lap, r.s = self.board.lap, self.t - r.t
-        r.laps = (self.driven - r.driven) / lap
+        r.s, r.laps = self.t - r.t, self.done() - r.before
         if r.laps >= len(r.times) + 1:
             r.times += (r.s - sum(r.times),)
         if r.laps60 is None and r.s >= RACE_S:
@@ -342,7 +370,7 @@ class Guests:
 
 def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
     """The process that moves all cars, hears the commands and sends the pictures.
-    pipe: orders of the window (("state",), ("home",), ("run",), ("quit",)), and the answers. eyes: a pipe to the camera of every car (eyes.watch).
+    pipe: orders of the window (("state",), ("home",), ("run",), ("quit",)), and the answers. eyes: a pipe to the camera of every car (car_view.watch).
     homes: the address of every car on this PC, None = this car is for another PC. guests: addresses of this PC that other PCs use"""
     awake(True)
     game, clock, radios, trouble, inbox = Game(plan), time.perf_counter, [], [], deque()

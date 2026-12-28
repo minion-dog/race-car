@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "sim"), str(HERE.parent / "signs"), str(HERE.parent / "qr_bridges"), str(HERE.parent / "dark" / "tests")]
+sys.path[:0] = [str(HERE), str(HERE.parent / "sim"), str(HERE.parent / "signs"), str(HERE.parent / "dark" / "tests")]
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import game  # noqa: E402
@@ -34,7 +34,14 @@ class Eye:
         self.painters = [toy.Painter(q, light=paper, veil=VEIL) for q in LOOKS]
         further, beside, turned = self.camera.mount
         self.upright = cards.Eye((*self.camera.lens, turned), toy.AHEAD + further, beside)
-        self.things, self.bright = plan.things(), paper / 215.0
+        self.things, self.bright, self.cards = plan.things(), paper / 215.0, []
+        if plan.empty:
+            import world                                # of qr_bridges/tests: its cards lean back a little, as folded paper does
+            world.FINE = 2                              # quicker: a picture every 40 ms
+            self.smear, self.at, self.flat = world.smear, (toy.AHEAD + further, beside), world.Eye((*self.camera.lens, turned))
+            self.cards = [p for q, x, y, facing in plan.cards()[0] for p in world.stand(q, x, y, facing)]
+            for p in self.cards:
+                p.levels = [cv2.convertScaleAbs(q, alpha=self.bright) for q in p.levels]
         self.dark = None
         if plan.night:
             from dark_room import DarkRoom
@@ -43,6 +50,8 @@ class Eye:
     def see(self, t, pose, others=()):
         """t: second of the game (a traffic light changes). pose: as sim.Race.pose(). others: (number, x, y of its middle, heading, speed) of every car it can see. Returns the JPEG"""
         img = self.board(pose, 1e5 if self.plan.empty else 0.0)
+        if self.cards:
+            self.put_cards(img, pose)
         for q in sorted(others, key=lambda q: -math.hypot(q[1] - pose[0], q[2] - pose[1])):
             self.add(img, pose, q)
         now = [q for q in (thing(t) for thing in self.things) if q is not None]
@@ -71,6 +80,23 @@ class Eye:
             ground = cv2.add(cv2.multiply(ground, c.pale[0], dtype=cv2.CV_32F), c.pale[1], dtype=cv2.CV_8U)
         ground = cv2.multiply(ground, c.light, dtype=cv2.CV_8U)
         return cv2.cvtColor(np.concatenate([c.room(way + walls, nod), ground]), cv2.COLOR_GRAY2BGR)
+
+    def put_cards(self, img, pose):
+        """The QR cards into the picture, as soft and smeared as everything else"""
+        x, y, way, speed, bend, _ = pose
+        c, s, (ahead, beside) = math.cos(way), math.sin(way), self.at
+        lens = x + ahead * c - beside * s, y + ahead * s + beside * c
+        before = img[..., 0]                            # until now the picture is grey
+        after = before.copy()
+        for p in sorted(self.cards, key=lambda p: -math.hypot(p.x - lens[0], p.y - lens[1])):
+            if (p.x - lens[0]) * c + (p.y - lens[1]) * s > 1.0:
+                self.flat.draw(after, p, lens, c, s)
+        x0, y0, wide, high = cv2.boundingRect((after != before).astype(np.uint8))
+        if wide:
+            part = slice(max(y0 - 9, 0), y0 + high + 9), slice(max(x0 - 9, 0), x0 + wide + 9)
+            new = cv2.dilate((after[part] != before[part]).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+            soft = cv2.GaussianBlur(self.smear(after[part], speed * bend * self.camera.shutter * self.camera.lens[0]), *self.camera.blur)
+            img[part][new] = soft[new][:, None]
 
     @staticmethod
     def nods(nod):

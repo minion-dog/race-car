@@ -80,6 +80,28 @@ class PageTest(unittest.TestCase):
         self.assertAlmostEqual(vc.place_of(cars, 0)[1], 5.0)
         self.assertEqual(vc.place_of([car(0.0, 0.0)], 0), (1, 0.0))
 
+    def test_tc_vir_21_told(self):
+        """TC-VIR-21: at night every program gets the night eyes, unless the night without them was chosen. In a race it knows that there are other cars."""
+        def of(**more):
+            return vc.told(game.Plan(**more), vc.Driver("Signs", None, dict(RACE_SMALL="1")), 0.5, (3, 4))
+        self.assertEqual(of(), dict(VIRTUAL_SIZE="0.50", VIRTUAL_PLACE="3,4", RACE_SMALL="1"))
+        self.assertEqual([of(night=True).get("VIRTUAL_NIGHT"), of(night=True, night_eyes=False).get("VIRTUAL_NIGHT")], ["1", None])
+        self.assertEqual([of(race=True).get("RACE_OTHERS"), of().get("RACE_OTHERS")], ["1", None])
+
+    def test_tc_vir_24_cards_need_their_driver(self):
+        """TC-VIR-24: with QR cards the first page puts QR Bridges into car 1 and nobody else, and with a road the usual drivers come back."""
+        menu = vc.Menu([vc.Driver("Race Car 27"), vc.Driver("Race Car 25"), vc.Driver(vc.BRIDGES), vc.GUEST])
+        got = []
+        for _ in range(3):
+            menu.change(3, 1)
+            menu.draw()
+            plan, who = menu.plan()
+            got.append((plan.what, [d.name for d in who]))
+        both = ["Race Car 27", "Race Car 25"]
+        self.assertEqual(got, [("signs", both), ("qr", ["QR Bridges"]), ("", both)])
+        menu.change(2, 1), menu.change(2, 1)
+        self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
+
 
 @unittest.skipUnless(os.environ.get("EX4_WINDOW"), "opens windows: EX4_WINDOW=1")
 class WholeTest(unittest.TestCase):

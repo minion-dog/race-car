@@ -123,6 +123,22 @@ class GameTest(unittest.TestCase):
         self.assertAlmostEqual(t - 0.5 + game.DRAW_S + sim.MEAN_LATE_S, own, delta=0.05)
         self.assertEqual(sum(g.step() != [] for _ in range(round(12 / sim.STEP))) // 12, 25)     # and its camera takes 25 pictures a second
 
+    def test_tc_vir_22_cards(self):
+        """TC-VIR-22: with QR cards there is no road that a car could leave. The next card counts when the car comes near it, any other card does not."""
+        plan = game.Plan(what="qr")
+        g = game.Game(plan)
+        c, (cards, _) = g.cars[0], plan.cards()
+        drive(g, 0.5, 0xA0)
+        seen = []
+        for k in (1, 0, 0, 2, 1, 2, 3, 0):
+            _, x, y, facing = cards[k]
+            c.car.update(x=x + 38 * math.cos(facing) - sim.MIDDLE * math.cos(facing + math.pi), y=y + 38 * math.sin(facing) - sim.MIDDLE * math.sin(facing + math.pi), th=facing + math.pi, v=10.0)
+            g.step()
+            seen.append(round(4 * c.tell()["laps"]))
+        self.assertEqual(seen, [0, 1, 1, 1, 2, 3, 4, 5])
+        self.assertEqual((c.tell()["outs"], c.tell()["out"]), (0, False))
+        self.assertIsNotNone(c.tell()["best"])
+
 
 if __name__ == "__main__":
     unittest.main()

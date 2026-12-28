@@ -4,7 +4,8 @@ First page: the board, GHOSTS or RACE, day or night, what stands beside the road
 Then the game: the board from above, everybody's laps, how often off the road, hits. One key starts all cars at the same moment.
 
 Without the first page, for whoever likes it:
-    python virtual_car.py shape=bean number=7 race night signs 27 19 manual guest"""
+    python virtual_car.py shape=bean number=7 race night signs 27 19 manual guest          dark = night without the night eyes
+    python virtual_car.py qr bridges"""
 import csv
 import ctypes
 import math
@@ -23,13 +24,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-import eyes  # noqa: E402
+import car_view  # noqa: E402
 import game  # noqa: E402
 
 TITLE = "Virtual Car, SIMULATION"
 W, H, SIDE, FOOT = 1280, 760, 400, 44                  # the window; the table on the right; the line with the keys
 PAPER, WHITE, INK, SOFT, EDGE, BLUE = (240, 238, 236), (255, 255, 255), (38, 32, 28), (120, 114, 108), (205, 200, 196), (150, 80, 20)
-COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)             # car 1 to 4, as eyes.LOOKS. The number on every car says the same
+COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)             # car 1 to 4, as car_view.LOOKS. The number on every car says the same
 KEYS_FROM, OLDEST = 47400, 9                           # as in join.py; the first Race Car that can be plugged in like this
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
@@ -46,6 +47,9 @@ class Driver:
 
 
 GUEST = Driver("Another PC")
+BRIDGES = "QR Bridges"
+LIGHTS = "Day", "Night, with night eyes", "Night, without them"
+THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("QR cards and no road", "qr")
 
 
 def drivers():
@@ -61,7 +65,8 @@ def drivers():
             found.setdefault(int(name[1]), file)
     out = [Driver("Race Car %d" % n, found[n]) for n in sorted(found, reverse=True)]
     for name, file, env in (("You, with the arrow keys", HERE.parent / "manual_car" / "manual_car.py", {}),
-                            ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1"))):
+                            ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
+                            (BRIDGES, HERE.parent / "qr_bridges" / "bridges.py", {})):
         if file.exists():
             out.append(Driver(name, file, env))
     return out + [GUEST]
@@ -86,6 +91,11 @@ def own_addresses():
     return out
 
 
+def told(plan, driver, size, place):
+    """What a program is told by its surroundings: where its window stands, that there are other cars, that it is dark"""
+    return dict(VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place, **(dict(RACE_OTHERS="1") if plan.race else {}), **(dict(VIRTUAL_NIGHT="1") if plan.night and plan.night_eyes else {}), **driver.env)
+
+
 class Table:
     """Everything that runs for one game: the cameras, the game, and the programs that drive"""
 
@@ -95,7 +105,7 @@ class Table:
         homes = [None if d is GUEST else "127.0.0.%d" % (i + 2) for i, d in enumerate(who)]
         its, self.pipe = mp.Pipe()
         ends = [mp.Pipe() for _ in who]
-        self.jobs = [mp.Process(target=eyes.watch, args=(plan, i, far), daemon=True) for i, (_, far) in enumerate(ends)]
+        self.jobs = [mp.Process(target=car_view.watch, args=(plan, i, far), daemon=True) for i, (_, far) in enumerate(ends)]
         self.jobs.append(mp.Process(target=game.serve, args=(plan, its, [near for near, _ in ends], homes, self.guests, ports), daemon=True))
         for q in self.jobs:
             q.start()
@@ -104,7 +114,7 @@ class Table:
         for i, (d, home) in enumerate(zip(who, homes)):
             if d.file is not None:
                 size, place = (places or window_places(len(who)))[i]
-                env = dict(os.environ, VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place, **(dict(RACE_OTHERS="1") if plan.race else {}), **d.env)
+                env = {**os.environ, **told(plan, d, size, place)}
                 self.logs.append(open(HERE / "logs" / ("car_%d.txt" % (i + 1)), "w", encoding="utf-8"))
                 self.running.append(subprocess.Popen([sys.executable, str(HERE / "join.py"), home, str(i + 1), str(d.file)], env=env, stdout=self.logs[-1], stderr=subprocess.STDOUT, creationflags=0x08000000))
             else:
@@ -222,7 +232,8 @@ class Sheet:
     def __init__(self, plan, w, h, x=0, y=0):
         """It fills the place of w times h pixels at x, y"""
         self.b, self.at = plan.board(), (x, y, w, h)
-        wide, high = (float(q) for q in self.b.size)
+        self.size = (game.FLOOR, game.FLOOR) if plan.empty else tuple(float(q) for q in self.b.size)
+        wide, high = self.size
         self.k = min((w - 40) / wide, (h - 40) / high)
         self.x0, self.y0 = x + (w - self.k * wide) / 2, y + (h + self.k * high) / 2
         self.plan = plan
@@ -236,9 +247,11 @@ class Sheet:
 
     def draw(self, out):
         b, k = self.b, self.k
-        (x0, y1), (x1, y0) = self.dot(0, 0), self.dot(*b.size)
+        (x0, y1), (x1, y0) = self.dot(0, 0), self.dot(*self.size)
         cv2.rectangle(out, (x0, y0), (x1, y1), WHITE, -1)
         cv2.rectangle(out, (x0, y0), (x1, y1), EDGE, 1)
+        if self.plan.empty:
+            return self.draw_cards(out)
         for P in (b.left, b.right):
             self.line(out, P, INK, max(round(k * 0.7), 1))
         for x, y, way, long in b.dash:
@@ -250,6 +263,14 @@ class Sheet:
                 u, v = self.dot(x, y)
                 cv2.circle(out, (u, v), 7, INK, 2, cv2.LINE_AA)
                 write(out, name, u, v - 28, 13, INK, True, middle=True)
+
+    def draw_cards(self, out):
+        """Free floor, and every QR card as a line with its number"""
+        for q, x, y, facing in self.plan.cards()[0]:
+            side = 10.5 * np.array([-math.sin(facing), math.cos(facing)])
+            self.line(out, np.array([(x, y) - side, (x, y) + side]), INK, 6, False)
+            u, v = self.dot(x, y)
+            write(out, "%d to %d" % (q.number, q.next), u + 34 * math.cos(facing), v - 11 - 18 * math.sin(facing), 15, INK, True, middle=True)
 
     def car(self, out, q, i, name, trail=(), row=0):
         """A car as a box with its number, and beside it who drives it. row: so many names stand there already"""
@@ -287,7 +308,7 @@ def show_game(plan, who, sheet, state, trails, note):
     sheet.draw(out)
     cars = state["cars"] if state else []
     write(out, "SIMULATION", 20, 12, 20, BLUE, True)
-    write(out, "   ".join(("RACE: they see each other and can crash" if plan.race else "GHOSTS: they drive through each other", *(["night"] if plan.night else []))), 160, 14, 17, SOFT)
+    write(out, "   ".join(("RACE: they see each other and can crash" if plan.race else "GHOSTS: they drive through each other", *(["night, " + ("with" if plan.night_eyes else "without") + " night eyes"] if plan.night else []))), 160, 14, 17, SOFT)
     for i, q in enumerate(cars):
         sheet.car(out, q, i, short(who[i].name), trails[i], sum(math.hypot(c["x"] - q["x"], c["y"] - q["y"]) * sheet.k < 60 for c in cars[:i]))
     x, y = W - SIDE + 8, 14
@@ -311,11 +332,11 @@ def show_game(plan, who, sheet, state, trails, note):
             if place > 1:
                 write(out, "+%.1f s" % behind, W - 28, y + 76, 15, INK, True, right=True)
         write(out, word, W - 28, y + 15, 15, INK if q["out"] else SOFT, q["out"], right=True)
-        w = write(out, "%.2f" % counted(q), x + 12, y + 46, 34, INK, True)
-        write(out, "laps in 60 s" if q["laps60"] is not None else "laps in %.0f s" % q["s"], x + 20 + w, y + 64, 16, SOFT)
+        w, unit = write(out, "%d" % round(4 * counted(q)) if plan.empty else "%.2f" % counted(q), x + 12, y + 46, 34, INK, True), "cards" if plan.empty else "laps"
+        write(out, unit + " in 60 s" if q["laps60"] is not None else "%s in %.0f s" % (unit, q["s"]), x + 20 + w, y + 64, 16, SOFT)
         cv2.rectangle(out, (x + 12, y + 100), (W - 28, y + 106), EDGE, -1)
         cv2.rectangle(out, (x + 12, y + 100), (x + 12 + int((W - 40 - x) * min(q["s"] / game.RACE_S, 1.0)), y + 106), BLUE, -1)
-        text = "best lap %s   off the road %d" % ("%.2f s" % q["best"] if q["best"] else "-", q["outs"])
+        text = "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-") + ("" if plan.empty else "   off the road %d" % q["outs"])
         write(out, text + ("   hits %d" % q["hits"] if plan.race else ""), x + 12, y + 114, 16, INK)
         y += 158
     if state and state["trouble"]:
@@ -338,18 +359,24 @@ class Menu:
     def __init__(self, can):
         self.can = [Driver("Nobody"), *can]
         best = 1 if len(can) > 1 else 0
-        self.rows = [["Board", [q for q, _ in BOARDS], 0], ["Cars", ["Ghosts", "Race"], 0], ["Light", ["Day", "Night"], 0], ["Beside the road", ["Nothing", "STOP sign and traffic light"], 0],
-                     *(["Car %d" % (i + 1), [q.name for q in self.can], (best, min(best + 1, len(can) - 1), 0, 0)[i]] for i in range(game.MOST))]
+        self.first = best, min(best + 1, len(can) - 1), 0, 0
+        self.rows = [["Board", [q for q, _ in BOARDS], 0], ["Cars", ["Ghosts", "Race"], 0], ["Light", list(LIGHTS), 0], ["Beside the road", [q for q, _ in THINGS], 0],
+                     *(["Car %d" % (i + 1), [q.name for q in self.can], self.first[i]] for i in range(game.MOST))]
         self.on, self.done, self.spots, self.sheet, self.shown = 0, None, [], None, None
 
     def plan(self):
         b, race, night, what = (q[2] for q in self.rows[:4])
         who = [self.can[q[2]] for q in self.rows[4:] if q[2] > 0]
-        return game.Plan(**BOARDS[b][1], race=race == 1, night=night == 1, what="signs" if what else "", cars=max(len(who), 1)), who
+        return game.Plan(**BOARDS[b][1], race=race == 1, night=night > 0, night_eyes=night != 2, what=THINGS[what][1], cars=max(len(who), 1)), who
 
     def change(self, row, by):
-        q = self.rows[row]
+        q, was = self.rows[row], self.rows[3][2]
         q[2] = (q[2] + by) % len(q[1])
+        if row == 3:                                   # Race Cars need a road, QR Bridges needs cards: the drivers change with it
+            bridges = next((i for i, d in enumerate(self.can) if d.name == BRIDGES), 0)
+            if THINGS[q[2]][1] == "qr" or THINGS[was][1] == "qr":
+                for car, usual in zip(self.rows[4:], self.first):
+                    car[2] = usual if THINGS[q[2]][1] != "qr" else bridges if car is self.rows[4] else 0
 
     def key(self, key):
         """Returns False when the program shall end"""
@@ -380,8 +407,8 @@ class Menu:
     def draw(self):
         out, self.spots = np.full((H, W, 3), PAPER, np.uint8), []
         plan, who = self.plan()
-        if self.shown != self.rows[0][2]:
-            self.sheet, self.shown = Sheet(plan, 700, 560, 20, 100), self.rows[0][2]
+        if self.shown != (self.rows[0][2], plan.empty):
+            self.sheet, self.shown = Sheet(plan, 700, 560, 20, 100), (self.rows[0][2], plan.empty)
         self.sheet.plan = plan
         self.sheet.draw(out)
         write(out, "Virtual Car", 24, 18, 34, INK, True)
@@ -402,6 +429,8 @@ class Menu:
         write(out, "START" if who else "choose a driver", 740 + (W - 764) // 2, y + 25, 24, WHITE, True, middle=True)
         self.spots.append(((740, y + 14, W - 24, y + 70), None, 0))
         hint = "Ghosts drive through each other: that compares programs." if not plan.race else "A race: they start one behind the other, see each other and can crash."
+        if plan.empty:
+            hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
         write(out, hint, 24, 672, 17, INK)
         if GUEST in who:
             write(out, "Another PC: it joins the hotspot of this PC, then its program starts as at the real car. See README.", 24, 698, 16, SOFT)
@@ -429,14 +458,14 @@ def choose(can):
 
 def write_down(plan, who, i, q):
     """One line for every measured run, in results.csv: so versions can be compared later"""
-    name = next((n for n, b in BOARDS if b.get("shape") == plan.shape and b.get("number", plan.number) == plan.number), "%s %d" % (plan.shape, plan.number))
+    name = "QR cards" if plan.empty else next((n for n, b in BOARDS if b.get("shape") == plan.shape and b.get("number", plan.number) == plan.number), "%s %d" % (plan.shape, plan.number))
     file = HERE / "results.csv"
     new = not file.exists()
     with open(file, "a", newline="", encoding="utf-8") as f:
         table = csv.writer(f)
         if new:
             table.writerow(FIELDS)
-        table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", plan.what or "nothing", i + 1, who[i].name,
+        table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", {q: n for n, q in THINGS}[plan.what], i + 1, who[i].name,
                         "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"]])
 
 
@@ -456,7 +485,7 @@ def play(plan, who, plan_of_keys=None):
                 if not state["ready"]:
                     note = "The cameras are starting..."
                 elif note.startswith("The cameras"):
-                    note = "Wait until every program shows its picture. Then W: all cars learn the road."
+                    note = "Wait until every program shows its picture. Then " + ("G: they look for the first card." if plan.empty else "W: all cars learn the road.")
                 elif all(noted):
                     order = sorted(range(len(who)), key=lambda i: -state["cars"][i]["laps60"])
                     note = "60 seconds: " + "    ".join("%d. %s %.2f laps" % (k + 1, short(who[i].name), state["cars"][i]["laps60"]) for k, i in enumerate(order))
@@ -486,18 +515,20 @@ def play(plan, who, plan_of_keys=None):
 
 
 def from_words(words, can):
-    """The plan of a start without the first page: ghosts or race, night, signs, shape=.., number=.., seed=.., numbers of versions, manual, obeys, guest"""
+    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, manual, obeys, bridges, guest"""
     plan, who = game.Plan(), []
     for q in words:
         if q in ("race", "ghosts", "day", "night"):
             plan.race, plan.night = q == "race" or plan.race and q != "ghosts", q == "night" or plan.night and q != "day"
-        elif q == "signs":
+        elif q == "dark":
+            plan.night, plan.night_eyes = True, False
+        elif q in ("signs", "qr"):
             plan.what = q
         elif "=" in q:
             name, value = q.split("=", 1)
             setattr(plan, name, value if name == "shape" else int(value))
         else:
-            name = dict(manual="You, with the arrow keys", obeys="Race Car that obeys signs", guest=GUEST.name).get(q, "Race Car " + q)
+            name = dict(manual="You, with the arrow keys", obeys="Race Car that obeys signs", bridges=BRIDGES, guest=GUEST.name).get(q, "Race Car " + q)
             who.append(next((d for d in can if d.name == name), None))
             if who[-1] is None:
                 sys.exit("There is no %s. There are: %s" % (name, ", ".join(d.name for d in can)))

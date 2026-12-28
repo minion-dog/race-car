@@ -38,7 +38,15 @@ class Live(rc.Camera):
     """The program is told that this is a simulation, but the camera is a live one, exactly as at the car"""
 
     def __init__(self, source, is_file):
+        self.night = None
+        if os.environ.get("VIRTUAL_NIGHT"):            # it is dark in the game: every picture goes through the night eyes first
+            sys.path.append(str(HERE.parent / "dark"))
+            from night import Night
+            self.night = Night()
         super().__init__(source, False)
+
+    def put(self, img):
+        super().put(self.night.lift(img) if self.night else img)
 
 
 rc.SOURCE, rc.CAR, rc.IS_FILE, rc.Camera = "rtsp://%s/live/ch00_1" % ADDRESS, (ADDRESS, 23458), True, Live
