@@ -1,0 +1,81 @@
+"""The race program with the extras that are switched on in the settings (settings.py). They come in RACE_EXTRAS, for example "cars,signs,names"; nothing in it = the usual race.
+
+    cars     looks for another car on the road, stays behind it or passes it (part of the race program)
+    signs    obeys traffic signs and the traffic light (signs/)
+    night    makes a dark camera picture readable (dark/night.py). By day nothing changes
+    names    outlines and names in the window (names/); needs the new look
+    look     the racing-game look of the window (part of the race program)
+
+Not one line of the race program is changed. The driver is put together from small classes, each one adds its own thing:
+the picture goes first to the signs, which need its colours, then to the night eyes, then to the race driver."""
+import multiprocessing as mp
+import os
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ALL = "cars", "signs", "night", "names", "look"
+ON = [q for q in ALL if q in os.environ.get("RACE_EXTRAS", "").split(",")]
+if "names" in ON and "look" not in ON:
+    ON.append("look")
+for key, extra in (("RACE_OTHERS", "cars"), ("RACE_LOOK", "look")):      # the race program reads these two when it is loaded
+    os.environ.pop(key, None)
+    if extra in ON:
+        os.environ[key] = "1"
+sys.path[:0] = [str(HERE.parent / q) for q in ("race_car", "signs", "names", "dark")]
+
+import race_car  # noqa: E402
+from race_driver import RaceDriver  # noqa: E402
+
+parts = []
+if "names" in ON:
+    import race_with_names  # noqa: E402  (it puts its driver and its window into the race program; the driver is put together anew below)
+    parts.append(race_with_names.Tells)
+if "signs" in ON:
+    from sign_driver import SignDriver  # noqa: E402
+    parts.append(SignDriver)
+if "night" in ON:
+    from night import Night  # noqa: E402
+
+    class NightEyes(RaceDriver):
+        """The same driver; a dark picture is made readable before it looks"""
+
+        def __init__(self, *args, **more):
+            self.night = Night()
+            super().__init__(*args, **more)
+
+        def see(self, img, t, n=None):
+            super().see(self.night.lift(img), t, n)
+
+        def wait(self, img, t, n=None):
+            return super().wait(self.night.lift(img), t, n)
+
+        @property
+        def info(self):
+            out = super().info
+            return dict(out or {}, night=1) if self.night.on else out
+
+    parts.append(NightEyes)
+if parts:
+    race_car.RaceDriver = type("ExtrasDriver", (*parts, ), {}) if len(parts) > 1 else parts[0]
+race_car.TITLE = race_car.TITLE.replace(" with names", "") + ("" if not ON else " with " + ", ".join(ON))
+try:
+    race_car.RACE_S = min(max(float(os.environ.get("RACE_SECONDS", race_car.RACE_S)), 10.0), 600.0)
+except ValueError:
+    pass
+if "signs" in ON:
+    race_car.WARM_S = max(race_car.WARM_S, 240.0)                    # it stands at signs in the warm-up lap, too
+if "look" in ON:
+    import look  # noqa: E402
+    look.RACE_S = race_car.RACE_S
+
+if __name__ == "__main__":
+    mp.freeze_support()
+    print("Extras: " + (", ".join(ON) or "none, the usual race"), flush=True)
+    try:
+        race_car.main()
+    except Exception:                                                # as in race_car.py: a mistake in the window must not leave the car driving
+        for p in mp.active_children():
+            p.terminate()
+        race_car.stop_car()
+        raise
