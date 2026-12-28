@@ -48,7 +48,8 @@ GEARS = [dict(name="slow", learn=(18.0, 22.0), race=(22.0, 30.0)),              
          dict(name="fast", learn=(20.0, 27.0), race=(33.0, 50.0)),
          dict(name="very fast", learn=(22.0, 32.0), race=(38.0, 60.0)),
          dict(name="all it can", learn=(22.0, 32.0), race=(47.0, 80.0)),         # with 44, 72 the real car drove 9 laps of 4.9 s one after the other, 5.1 s were planned: its throttle came down too late. Now it holds the plan, so the plan is as fast as the car was
-         dict(name="flat out", learn=(22.0, 32.0), race=(53.0, 90.0))]
+         dict(name="flat out", learn=(22.0, 32.0), race=(47.0, 90.0))]           # only the straights are faster than in gear 5. Until version 26 the bends were too, 53: that asks the tyres for 197 cm/s2.
+# 598 whole bends of 19 real drives: up to 200 cm/s2 the car turns as its wheels say, from 200 to 225 it is 6 % less, up to 260 15 % less. The real speed is often 10 cm/s over the plan: with 53 it slid out of its lane
 FIRST, TOP = 4, 5                           # automatic: the race begins in the first of these gears (one lower if the car had to back up in the warm-up, or if the road has a turn that is tighter than the car can). After a clean lap one higher, after trouble one lower. Gear 6 only by hand: it wins little and comes too near to the lines
 EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 1.4  # the same two numbers on an easy road: no turn that is tighter than the car can, and it never had to back up in the warm-up. Above TOP only after a lap that kept so much room to the lines (cm).
                                             # Real drives of 28 Dec on easy boards, gear 5: the planned lap time kept within 1 to 4 %, 2 to 3 cm of room in most laps

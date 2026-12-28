@@ -65,7 +65,8 @@ CALM_V, CALM_CM = 26.0, 14.0        # it is too fast to stop: then it wants at m
 WAYS = {"pink": (5, 6), "white1": (4,)}                    # in these gears a driver has worked out its way on the board
 FOR_GEAR_6, NOT_FOR_6, A_LOT = 1.5, 1.3, 5.0               # so much room to the solid lines the middle of the car had in its last lap, at the least (cm)
 TOO_LITTLE, JUST_ENOUGH = 0.7, 0.9  # and in gear 6: with so much room it goes back, with so much it stays (cm)
-WORTH_IT = 0.04                     # by so much of the lap time gear 6 must be faster than gear 5
+WORTH_IT = 0.01                     # by so much of the lap time gear 6 must be faster than gear 5, at the least
+TYRES = 170.0                       # so hard the plan may pull the car sideways in a bend (cm/s2). The real tyres begin to slide at 200, and the car is often faster than its plan
 ON_CM = 2.0                         # so far the car drives from one picture to the next (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
@@ -324,9 +325,15 @@ class SharpTurnTest(unittest.TestCase):
             driver.plans = ways                                                      # it has worked out its ways again
             self.assertEqual(5, gear_after(driver))
 
-    def test_tc_trn_21_gear_6_is_worth_it(self) -> None:
-        """TC-TRN-21: on the pink board the planned lap of gear 6 is at least 4 % faster than the one of gear 5. That is about half a lap in the race of 60 seconds. With the speeds until Race Car 21, 50 to 85 cm/s, it was less."""
+    def test_tc_trn_21_gear_6_spares_the_tyres(self) -> None:
+        """TC-TRN-21: on the pink board the plan of gear 6 never pulls the car sideways with more than 170 cm/s2, and its lap is still faster than the one of gear 5.
+
+        Until Race Car 26 it was up to 200, where the real tyres begin to slide: on 28 Dec the car came 7 cm beside the middle in a right bend. In simulation with such tyres it left the road in 16 of 144 races, now in 1.
+        """
         ways = ways_of("pink")[1]
+        for gear in (5, 6):
+            with self.subTest(gear=gear):
+                self.assertLess(float((ways[gear]["v"] ** 2 * np.abs(ways[gear]["way"].bend)).max()), TYRES)
         lap = {gear: float((race_driver.STEP / ways[gear]["v"]).sum()) for gear in (5, 6)}
         self.assertLess(lap[6], (1.0 - WORTH_IT) * lap[5])
 
