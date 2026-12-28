@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np
 
 import boards
+import close3d
 import drive_page
 import ui
 import world3d
@@ -57,8 +58,20 @@ def main():
         scene.draw(dict(x=x, y=y, th=th, steer=0.0, v=20.0, back=False), "behind", None, None, b.start)
         slow.append(time.perf_counter() - t)
     check("the second visit takes less than a second (longest: %.2f s)" % max(slow), max(slow) < 1.0)
-    files = [p for p in (Path(worlds.__file__).parent / "places").glob("*.npz")]
+    files = [p for p in (Path(worlds.__file__).parent / "places").glob("*.npz") if not p.name.startswith("close_")]
     check("every place has its file, none above 3 MB", all(p.stat().st_size < 3e6 for p in files) and len(files) == len({(w["place"], w.get("night", False)) for w in WORLDS if w.get("place")}))
+    half = (scene.hi - scene.lo) / 2
+    for w in WORLDS:
+        if not w.get("place"):
+            check("%s: the small things of the lab lie around" % w["name"], scene.around_in(w)[1] is None and scene.around_in(w)[0])
+            continue
+        c = scene.around_in(w)[1]
+        rows = close3d.pieces(w["place"], w.get("night", False))["ring"]
+        check("%s: own things in three rows (%s)" % (w["name"], np.bincount(rows).tolist()), c is not None and (np.bincount(rows, minlength=3) >= (9, 11, 9)).all())
+        for half_ in (half, (36, 50), (31, 82), (65, 156)):
+            now, again = (close3d.crowd(np.array(half_), w["place"], w.get("night", False), 5) for _ in range(2))
+            p = now["v"]["pos"][:, :2] / 32767.0 * now["unit"]
+            check("   paper %d x %d: %d things, none on it, the same every time" % (2 * half_[0], 2 * half_[1], len(now["lie"])), len(now["lie"]) >= 40 and not (np.abs(p) < half_).all(1).any() and np.array_equal(now["v"], again["v"]) and len(now["i"]) // 3 < 170000)
     for why, w in (("missing", dict(WORLDS[-1], name="NOWHERE", place="no_such_place")), ("damaged", dict(WORLDS[-1], name="BROKEN", place="t_damaged"))):
         junk = Path(worlds.__file__).parent / "places" / "t_damaged.npz"
         junk.write_bytes(b"this is not a place")
