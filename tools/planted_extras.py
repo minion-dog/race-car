@@ -218,6 +218,20 @@ EXTRAS = {
         ("Side by side is already overtaken", "../virtual_car/game.py", [("elif abs(ahead) > PASSED:", "elif abs(ahead) > 0:")], "TC-VIR-28"),
         ("The slow car drives as fast as the others", "../virtual_car/virtual_car.py", [('can[0].env, "1")', "can[0].env)")], "TC-VIR-29"),
         ("The referee lets a car pass at red", "../virtual_car/game.py", [("light(self.t) != \"light_red\" if name == \"light\"", "True if name == \"light\"")], "TC-VIR-25"),
+        # ---- a phone drives
+        ("Everybody gets the page of the phone, also without its code", "../phone/phone.py", [('right = secrets.compare_digest(code.encode("utf-8", "replace"), self.server.phone.code.encode())', "right = True")], "TC-VIR-30"),
+        ("A request may be as long as it likes", "../virtual_car/phone_car.py", [("if not 0 < size <= MOST:", "if False:")], "TC-VIR-31"),
+        ("A wheel that is turned further than it can is taken", "../virtual_car/phone_car.py", [("if not (abs(wheel) <= 1 and way in (-1, 0, 1) and 0 <= gear < len(mc.GEARS)):", "if False:")], "TC-VIR-31"),
+        ("The phone gets the same picture again and again", "../virtual_car/phone_car.py", [("self.img is not None and self.n != has", "self.img is not None")], "TC-VIR-32"),
+        ("The car drives on when the phone says nothing any more", "../virtual_car/phone_car.py", [("GONE_S, FREE_S = 0.6, 3.0", "GONE_S, FREE_S = 60.0, 3.0")], "TC-VIR-33"),
+        ("The wheel of the phone is all or nothing", "../virtual_car/phone_car.py", [("mc.LEFT: max(p.wheel, 0.0)", "mc.LEFT: p.wheel > 0")], "TC-VIR-33"),
+        ("A second phone takes the car away from the first", "../virtual_car/phone_car.py", [("if me != self.who and self.silent() < FREE_S:", "if False:")], "TC-VIR-34"),
+        ("The page warns when the car is on the road", "../virtual_car/phone_page/phone.js", [('$("warn").hidden = !car.out;', '$("warn").hidden = car.out;')], "TC-VIR-35"),
+        ("The thumbs count before DRIVE was pressed, and not afterwards", "../virtual_car/phone_page/phone.js", [("const q = driving ? hand :", "const q = !driving ? hand :")], "TC-VIR-35"),
+        ("The QR code always shows the first address of the PC", "../virtual_car/phone_car.py", [("self.can[self.at % len(self.can)]", "self.can[0]")], "TC-VIR-37"),
+        ("The QR code shows an address in the WiFi of the real car", "../virtual_car/phone_car.py", [(' and (q == "172.16.11.1" or not q.startswith("172.16.11."))', "")], "TC-VIR-37"),
+        ("The game ends because json does not know the numbers of numpy", "../virtual_car/virtual_car.py", [("place=int(place)", "place=place")], "TC-VIR-39"),
+        ("On the phone the laps go on after the 60 seconds", "../virtual_car/virtual_car.py", [("float(counted(q))", 'float(q["laps"])')], "TC-VIR-39"),
     ],
     "web": [
         # ---- a mistake that really happened: a comment in the middle of the line cut off its end, and the page did not start

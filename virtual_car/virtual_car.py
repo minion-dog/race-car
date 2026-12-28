@@ -1,13 +1,14 @@
 """Virtual Car: a simulated car on this PC that speaks exactly like the real one. Start: "Virtual Car.bat". SIMULATION: nothing here is a result of the real car.
 
-First page: the board, GHOSTS or RACE, day or night, what stands beside the road, and who drives: any Race Car from 9 on, you with the keyboard, or a program on another PC.
+First page: the board, GHOSTS or RACE, day or night, what stands beside the road, and who drives: any Race Car from 9 on, you with the keyboard, a phone, or a program on another PC.
 Then the game: the board from above, everybody's laps, how often off the road, hits. One key starts all cars at the same moment.
 
 Without the first page, for whoever likes it:
-    python virtual_car.py shape=bean number=7 race night signs 27 19 manual guest          dark = night without the night eyes
+    python virtual_car.py shape=bean number=7 race night signs 27 19 manual phone guest    dark = night without the night eyes
     python virtual_car.py qr bridges"""
 import csv
 import ctypes
+import json
 import math
 import multiprocessing as mp
 import os
@@ -26,12 +27,13 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import car_view  # noqa: E402
 import game  # noqa: E402
+from radio import own_addresses  # noqa: E402
 
 TITLE = "Virtual Car, SIMULATION"
 W, H, SIDE, FOOT = 1280, 760, 400, 44                  # the window; the table on the right; the line with the keys
 PAPER, WHITE, INK, SOFT, EDGE, BLUE = (240, 238, 236), (255, 255, 255), (38, 32, 28), (120, 114, 108), (205, 200, 196), (150, 80, 20)
 COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)             # car 1 to 4, as car_view.LOOKS. The number on every car says the same
-KEYS_FROM, OLDEST = 47400, 9                           # as in join.py; the first Race Car that can be plugged in like this
+KEYS_FROM, NEWS_FROM, OLDEST = 47400, 47500, 9         # as in join.py and phone_car.py; the first Race Car that can be plugged in like this
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
           ("Board #4, camel", dict(shape="pink")), ("Road #1", dict(shape="white1")), ("Long easy board", dict(shape="long")))
@@ -48,6 +50,7 @@ class Driver:
 
 
 GUEST = Driver("Another PC")
+PHONE = "A phone, by QR code"
 BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
 THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("QR cards and no road", "qr")
@@ -68,6 +71,7 @@ def drivers():
     slow = slow_car(out)
     out += [slow] if slow else []
     for name, file, env in (("You, with the arrow keys", HERE.parent / "manual_car" / "manual_car.py", {}),
+                            (PHONE, HERE / "phone_car.py", {}),
                             ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
                             (BRIDGES, HERE.parent / "qr_bridges" / "bridges.py", {})):
         if file.exists():
@@ -80,23 +84,19 @@ def slow_car(can):
     return Driver(SLOW, can[0].file, can[0].env, "1") if can else None
 
 
-def own_addresses():
-    """The addresses of this PC that other PCs may use. 172.16.11.1 is the one of the real car: programs look there by themselves, if this PC has it ("Let Other PCs In.bat")"""
-    try:
-        more = socket.gethostbyname_ex(socket.gethostname())[2]
-    except OSError:
-        more = []
-    out = []
-    for q in ("172.16.11.1", "192.168.137.1", *more):
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            s.bind((q, 0))
-            if q not in out and not q.startswith("127."):
-                out.append(q)
-        except OSError:
-            pass
-        s.close()
-    return out
+def for_phone(plan, cars, i):
+    """The numbers of the referee for the page of the phone that drives car i"""
+    q, done, (place, behind) = cars[i], cars[i]["laps60"] is not None, place_of(cars, i)
+    return dict(laps=round((4 if plan.empty else 1) * float(counted(q)), 2), unit="CARDS" if plan.empty else "LAPS", left=0 if done else round(max(game.RACE_S - float(q["s"]), 0), 1), done=done,
+                v=round(float(q["v"]), 1), out=bool(q["out"]), place=int(place), behind=round(float(behind), 1), cars=[[round(float(c[k]), 2) for k in ("x", "y", "th")] for c in cars])
+
+
+def map_for_phone(plan):
+    """The board for its round map, a point every 3 cm. Free floor has none"""
+    if plan.empty:
+        return ""
+    b = plan.board()
+    return json.dumps(dict(key=plan.shape, size=[float(q) for q in b.size], way=[float(b.way[0])], **{name: np.round(np.asarray(getattr(b, name))[::6], 1).tolist() for name in ("mid", "left", "right")}))
 
 
 def told(plan, driver, size, place):
@@ -119,10 +119,13 @@ class Table:
             q.start()
         self.mouth = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         (HERE / "logs").mkdir(exist_ok=True)
+        self.phones = [i for i, d in enumerate(who) if d.name == PHONE]
+        if self.phones:
+            (HERE / "logs" / "board.json").write_text(map_for_phone(plan), encoding="utf-8")
         for i, (d, home) in enumerate(zip(who, homes)):
             if d.file is not None:
                 size, place = (places or window_places(len(who)))[i]
-                env = {**os.environ, **told(plan, d, size, place)}
+                env = {**os.environ, **told(plan, d, size, place), "VIRTUAL_BOARD": str(HERE / "logs" / "board.json")}
                 self.logs.append(open(HERE / "logs" / ("car_%d.txt" % (i + 1)), "w", encoding="utf-8"))
                 self.running.append(subprocess.Popen([sys.executable, str(HERE / "join.py"), home, str(i + 1), str(d.file)], env=env, stdout=self.logs[-1], stderr=subprocess.STDOUT, creationflags=0x08000000))
             else:
@@ -133,6 +136,8 @@ class Table:
         try:
             if self.waiting and self.pipe.poll():
                 self.state, self.waiting = self.pipe.recv(), False
+                for i in self.phones:
+                    self.mouth.sendto(json.dumps(for_phone(self.plan, self.state["cars"], i)).encode(), ("127.0.0.1", NEWS_FROM + i + 1))
             if not self.waiting:
                 self.pipe.send(("state",))
                 self.waiting = True
@@ -296,7 +301,7 @@ class Sheet:
 
 
 def short(name):
-    return name.replace("Race Car that obeys signs", "Signs").replace("You, with the arrow keys", "You").replace(SLOW, "Slow").replace("Race Car ", "RC ")
+    return name.replace("Race Car that obeys signs", "Signs").replace("You, with the arrow keys", "You").replace(PHONE, "Phone").replace(SLOW, "Slow").replace("Race Car ", "RC ")
 
 
 def counted(q):
@@ -442,7 +447,9 @@ class Menu:
         if plan.empty:
             hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
         write(out, hint, 24, 672, 17, INK)
-        if GUEST in who:
+        if any(d.name == PHONE for d in who):
+            write(out, "A phone: its window shows a QR code. Scan it, phone and PC in the same WiFi, and drive with your thumbs.", 24, 698, 16, SOFT)
+        elif GUEST in who:
             write(out, "Another PC: it joins the hotspot of this PC, then its program starts as at the real car. See README.", 24, 698, 16, SOFT)
         write(out, "Arrow keys and Enter, or the mouse.   Q = quit", 24, H - 34, 15, SOFT)
         return out
@@ -525,7 +532,7 @@ def play(plan, who, plan_of_keys=None):
 
 
 def from_words(words, can):
-    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, obeys, bridges, guest"""
+    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, phone, obeys, bridges, guest"""
     plan, who = game.Plan(), []
     for q in words:
         if q in ("race", "ghosts", "day", "night"):
@@ -538,7 +545,7 @@ def from_words(words, can):
             name, value = q.split("=", 1)
             setattr(plan, name, value if name == "shape" else int(value))
         else:
-            name = dict(manual="You, with the arrow keys", obeys="Race Car that obeys signs", bridges=BRIDGES, slow=SLOW, guest=GUEST.name).get(q, "Race Car " + q)
+            name = dict(manual="You, with the arrow keys", phone=PHONE, obeys="Race Car that obeys signs", bridges=BRIDGES, slow=SLOW, guest=GUEST.name).get(q, "Race Car " + q)
             who.append(next((d for d in can if d.name == name), None))
             if who[-1] is None:
                 sys.exit("There is no %s. There are: %s" % (name, ", ".join(d.name for d in can)))

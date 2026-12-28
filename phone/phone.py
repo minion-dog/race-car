@@ -201,9 +201,9 @@ class Answer(BaseHTTPRequestHandler):
         right = secrets.compare_digest(code.encode("utf-8", "replace"), self.server.phone.code.encode())
         return what.partition("?")[::2] if right else (None, "")
 
-    def answer(self, status, body=b"", kind="text/plain; charset=utf-8"):
+    def answer(self, status, body=b"", kind="text/plain; charset=utf-8", more=()):
         self.send_response(status)
-        for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer")):
+        for name, value in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"), ("Referrer-Policy", "no-referrer"), *more):
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
