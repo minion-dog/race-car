@@ -15,6 +15,8 @@ from collections import deque
 import cv2
 import numpy as np
 
+import scan
+
 # this car: steering table (1/cm, + = left), time from command to effect; the lens and where it sits on the car
 WHEEL = np.array([-50, -10, 5, 15, 25, 32, 38, 43, 47, 53, 57, 62, 68, 75, 83, 91, 100, 112, 126, 149], float)      # 0..100 = steering byte 0x40..0xC0; the ends are the bytes 0x00 and 0xFF
 BEND = np.array([0.0690, 0.0688, 0.0575, 0.0410, 0.0300, 0.0200, 0.0125, 0.0015, -0.0010, -0.0012, -0.0050, -0.0235, -0.0315, -0.0410, -0.0520, -0.0655, -0.0770, -0.0850, -0.0875, -0.0910])     # so sharply it turns at 20 cm/s: fitted to how far
@@ -331,6 +333,9 @@ class Lane:
         a, b = np.mgrid[0:GX, 0:GY]
         u, v = (q.astype(int) for q in picture(NEAR + a * CELL, SIDE - b * CELL))
         self.cells = np.where((u >= 0) & (u < 640) & (v >= 0) & (v < 360), v * 640 + u, 0)        # pixel 0 is above the floor: never ink
+        low = LENS[3] + LENS[0] * math.tan(LENS[4]) + 11                              # above this row nobody looks for ink
+        self.eye = (AHEAD + NEAR + a * CELL)[::2, ::2], (SIDE - b * CELL)[::2, ::2], ((self.cells > 0) & (v > low))[::2, ::2]
+        self.new_map()                                                               # what is in the old one was put down with another lens
 
     def tilted(self, tilt, roll, scale=1.0, yaw=None):
         """The camera sits differently than was believed: so far up it looks, so far it is turned sideways (rad). When it looks up more: every dash lies further away. What is in the picture goes where it is seen now, what is behind the car is as much further as the way was longer"""
@@ -395,6 +400,13 @@ class Lane:
         self.before = None                                                          # the dashes of the chain that was lost last, in driving order, and until when it was good
         self.since, self.strikes = 0.0, 0                                           # cm driven since the place on the track is known; how often it was wrong soon after
         self.fits, self.found, self.slips = np.full(5, 0.5), False, 0               # how well the pictures fit 2 dashes further back ... 2 further on; place found by find(); corrections
+        self.G = None                                                               # the solid ink of this picture from above
+        self.new_map()
+
+    def new_map(self):
+        """The map of everything seen lately, from above: it begins empty"""
+        self.scan = scan.Scan()
+        self.scan.sits(*self.eye)
 
     def restart(self):
         """The next drive: the track it made itself stays known, but the car may stand anywhere now"""
@@ -414,6 +426,7 @@ class Lane:
         self.p, self.L, self.n, self.s = np.zeros((0, 2)), np.zeros((0, 2, 2)), np.zeros(0, int), np.zeros(0)
         self.hit, self.sure, self.miss, self.ring, self.looked, self.bad, self.at = np.zeros(0), np.zeros(0, int), np.zeros(0, int), None, 0, 0.0, 0.0
         self.trail = []
+        self.new_map()
         self.wide[:] = 0.0
         self.fore[:] = 0.0
         self.rim, self.now = [None, None], [None, None]
@@ -432,6 +445,7 @@ class Lane:
         return self.FX[v, u].astype(float), self.FY[v, u].astype(float)
 
     def see(self, t, dashes, lines, walls, chain=None, turn=None, way=None):
+        before = self.car.t
         self.car.move(t, turn, way)
         while self.trail and (self.trail[-1][0] - self.X[0]) * math.cos(self.X[2]) + (self.trail[-1][1] - self.X[1]) * math.sin(self.X[2]) > 0.0 and len(self.trail) > 1 and self.X[3] < 0:
             self.trail.pop()                                                         # rolled back: that piece does not count
@@ -440,6 +454,8 @@ class Lane:
         x, y = self.on_floor(D) if len(D) else (np.zeros(0), np.zeros(0))
         ok = np.hypot(x, y) < 48.0
         D, x, y = D[ok], x[ok], y[ok]
+        if self.ring is None:
+            self.look_down(walls, D, x, y, self.car.t != before)
         if len(self.p) < 3:
             self.begin(D, x, y, chain, t)
             return
@@ -1072,10 +1088,10 @@ class Lane:
         H[:, 0], H[:, 1], H[:, 2] = nx[k], ny[k], -nx[k] * (wy[k] - self.X[1]) + ny[k] * (wx[k] - self.X[0])
         self.car.correct(H, -d[k], np.diag((0.7 + 0.03 * r[k]) ** 2) + 0.2 ** 2)
 
-    def follow_lines(self, walls, x, y, r, mine, t):
-        """Each solid line is followed from where it lay in the picture before (or lies beside the known road) to where nobody saw a dash yet; the middle of the road is this line moved sideways by half a lane"""
-        self.trace, self.between = [None, None], np.zeros(len(x), int)               # between the lines? 1 = yes, -1 = no: a piece of a line, or another lane, 0 = not known
-        if walls is None or self.ring is not None:
+    def look_down(self, walls, D, x, y, new):
+        """The solid ink of this picture from above, and into the map with it. new = a picture later than the last one"""
+        self.G = None
+        if walls is None:
             return
         G = np.take(walls, self.cells)
         for a, b, n in ((0, 104, 9), (96, GX, 15)):                                  # wide patches are the floor beside the board, not lines
@@ -1083,6 +1099,15 @@ class Lane:
             if patch.any():
                 G[a:b][cv2.dilate(patch, np.ones((n + 6, n + 6), np.uint8)) > 0] = 0
         self.G, self.ground = G, G.tobytes()
+        if new:
+            k = D[:, 4] < 0.75
+            self.scan.add(self.car.gone, self.car.bent, G[::2, ::2], x[k] + AHEAD, y[k])
+
+    def follow_lines(self, walls, x, y, r, mine, t):
+        """Each solid line is followed from where it lay in the picture before (or lies beside the known road) to where nobody saw a dash yet; the middle of the road is this line moved sideways by half a lane"""
+        self.trace, self.between = [None, None], np.zeros(len(x), int)               # between the lines? 1 = yes, -1 = no: a piece of a line, or another lane, 0 = not known
+        if self.G is None or self.ring is not None:
+            return
         S, P = self.road(self.at - 12.0, self.at + 45.0)
         blind, bits, D, beside, found = not (mine[r < 20] >= 0).any(), list(zip(x.tolist(), y.tolist())), np.stack([x, y], 1), None, []
         for k, sign in ((0, 1.0), (1, -1.0)):

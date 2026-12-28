@@ -228,6 +228,9 @@ BUGS = [
     Bug("The first four dashes stay what they are, as until Race Car 17", "lane.py", [("while tail > 2 and self.sure[tail - 1] < 3:", "while tail > 4 and self.sure[tail - 1] < 3:")], "TC-LAN-3"),
     Bug("A solid line that ends near says that the road goes on straight, as until Race Car 17", "lane.py", [("ENDS = 20.0 ", "ENDS = 0.0 ")], "TC-LAN-4"),
     Bug("Without dashes of its road it takes any other row, as until Race Car 17", "lane.py", [("t - self.t_near < BLIND_S and self.quality > TRUST)", "False)")], "TC-LAN-5"),
+    Bug("The map from above does not turn with the car", "scan.py", [("self.th + bent, self.gone + abs(gone)", "self.th, self.gone + abs(gone)")], "TC-MAP-1"),
+    Bug("The map gives back a road that the car has left", "scan.py", [("if r[i] > ON_IT:", "if False:")], "TC-MAP-2"),
+    Bug("A road may cross a solid line", "scan.py", [(" + 4.0 * (d < 1.0)).sum())", ").sum())"), ("0.20 * np.maximum(half - 1.7 - d, 0.0) ** 2", "0.0")], "TC-MAP-3"),
 ]
 
 # =====================================================================
