@@ -8,7 +8,7 @@ One window with switches. The race uses only what is ON. An extra that is OFF is
 | OBEY SIGNS | STOP, NO ENTRY, SPEED 30 and 60, and the traffic light |
 | OUTLINES AND NAMES | shows cars, objects, signs and their names; switches the racing look on, too |
 | NIGHT EYES | makes a dark picture readable; in normal light nothing changes |
-| RACING LOOK | the window looks like a racing game |
+| RACING LOOK | the window looks like a racing game; under the round map it says CLOCKWISE or ANTICLOCKWISE once it knows a whole lap |
 
 Any of the five can run together. Driving with keys, driving with hands and the QR cards are programs of their own: choose them under WHO DRIVES, the switches do not count there.
 
