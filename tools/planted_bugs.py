@@ -71,7 +71,7 @@ BUGS = [
     Bug("The checksum forgets one byte", "race_car.py",
         [("p[9], p[10] = steer, gas\n        p[14] = p[9] ^ p[10] ^ p[11]", "p[9], p[10] = steer, gas\n        p[14] = p[9] ^ p[10]")], "TC-LNK-2"),
     Bug("Left and right are swapped", "race_driver.py", [("np.interp(-k, -T, WHEEL))), 0), 255)", "np.interp(k, -T, WHEEL))), 0), 255)")], "TC-DRV-5"),
-    Bug("The throttle stays on when no pictures come", "race_driver.py", [("if t - note[0] > OLD_S:", "if t - note[0] > 99.0:")], "TC-DRV-2"),
+    Bug("The throttle stays on when no pictures come", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "99.0:")], "TC-DRV-2"),
     Bug("A board is stored in the program", "race_driver.py",
         [("class Throttle:", f"BOARD = {[(k, k * k % 97) for k in range(100)]}\n\n\nclass Throttle:")], "TC-DRV-7"),
     Bug("The key N does not forget the road", "race_driver.py",
@@ -94,7 +94,7 @@ BUGS = [
         SLOPE, "TC-DRV-14"),
     Bug("The same mistake, found without a drive", "race_driver.py", SLOPE, "TC-DRV-17"),
     Bug("A turn that does not fit in one go: the car never backs up before the line", "race_driver.py", [("if self.n_lock >= LOCKED_N and", "if False and")], "TC-DRV-15"),
-    Bug("The pictures stay away in the race and the throttle stays on", "race_driver.py", [("if t - note[0] > OLD_S:", "if t - note[0] > 99.0:")], "TC-DRV-16"),
+    Bug("The pictures stay away in the race and the throttle stays on", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "99.0:")], "TC-DRV-16"),
     Bug("No other tilt of the camera is tried (drive 210445: the car stood for 12 seconds)", "race_driver.py", [("tilt = OTHERS[self.none % len(OTHERS)]", "tilt = LENS[4]")], "TC-TLT-5"),
     Bug("Somebody carried the car, and the tilt that the search had found stays", "race_driver.py", [("if self.searched and self.even_row(img, TILT):", "if False:")], "TC-TLT-6"),
     # ---- the window
@@ -211,6 +211,7 @@ BUGS = [
     Bug("In the first lap it drives rather wide in gentle bends, too", "race_driver.py", [("INNER = 0.8, 1.0, 0.9 ", "INNER = 0.8, 1.0, 0.0 ")], "TC-INS-10"),
     Bug("In the race it stops before the line only while it is sure of its place", "race_driver.py", [("LATE_CM = 20.0 ", "LATE_CM = 0.0 ")], "TC-INS-11"),
     Bug("It backs up for a line although it has lost its place", "race_driver.py", [(" and not self.place.lost) and t - self.t_back > SAVE_AGAIN", ") and t - self.t_back > SAVE_AGAIN")], "TC-INS-11"),
+    Bug("It rolls backwards for half a second without a picture, as until Race Car 16", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "OLD_S:")], "TC-INS-12"),
 ]
 
 # =====================================================================

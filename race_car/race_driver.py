@@ -60,6 +60,7 @@ HOLD_S, BLIND_CM = 0.22, 26.0               # no dash fits for this long = HOLD;
 STAY_SEES, STAY_KNOWN, STAY_CM = 4, 8.0, 8.0      # in the middle of a tight turn, with fewer dashes in the picture than this and less of it known ahead (cm), the wheels go all the way to that side, for so many cm at most
 STAY_TURN, STAY_BEND = 0.25, 0.05           # a tight turn: so much turned in the last 0.3 s (rad), and so sharply (1/cm)
 OLD_S = 0.45                                # no new picture for this long: throttle off
+OLD_BACK = 0.16                             # the same while it backs up: backwards nobody looks where it goes. In the real drives 99 of 100 pictures are not older than 0.12 (on battery 0.19)
 EASE_S, EASE_MOST = (0.15, 0.40), 0.5       # a hole in the WiFi (0.25 to 0.35 s): it steers on along the road from memory, and from so old a picture on it gets slower gently, to this share of the planned speed.
                                             # (Until version 10 the throttle went off after 0.30 s: that is braking, it nearly stood when the pictures came back)
 STOP_S, NEVER_S = 4.0, 2.5                  # NO LINE for this long: stop; sooner when it never saw a road
@@ -1476,7 +1477,7 @@ class RaceDriver:
             steer = self.steer = int(min(max(round(64 + 1.28 * wheel), 0), 255))
             gas = self.throttle.byte(10.0, note[1][3], self.lane.car, 0.0, t, note[1][3])
         self.word = word
-        if t - note[0] > OLD_S:
+        if t - note[0] > (OLD_BACK if word == "BACK" else OLD_S):
             gas = 0x80
         self.lane.command(t, steer, gas)                                             # place.py reads the same list
         return steer, gas, word

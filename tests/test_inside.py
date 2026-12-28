@@ -32,6 +32,7 @@ OUT_OF_THE_BEND = ("pink", 50, 0.0, -0.5), ("pink", 70, 3.0, 0.5), ("pink", 100,
 TOWARDS_THE_LINE = ("pink", 80, -4.0, 0.8, -1), ("pink", 180, -4.0, 0.8, -1), ("white1", 100, 4.0, -0.8, 1), ("white1", 120, 4.0, -0.8, 1)               # the same: it rolls backwards here, for a turn to this side (1 = left)
 AGAIN_S, GOES_ON_CM = 3.0, 50.0     # so long it drives when it may back up (s), and so far it must have come then (cm). Without a back-up it is 80 to 145
 LONG_AGO_CM = 25.0                  # so far behind it is the place where it was last sure of itself: too far to back up for a line (cm)
+USUAL_AGE_S, HOLE_S = 0.10, 0.20    # so old is a picture usually at most, and so old is it when the WiFi has a small hole (s)
 TOO_TIGHT_CM = 11.0                 # the first lap: radius of a turn to the left that this car cannot drive in one go (cm): its own is 16
 INTO_IT = (0.0, 45.0), (6.0, 45.0), (12.0, 45.0), (12.0, 24.0)       # so far behind the beginning of this turn the car is; it has seen the dashes of the next so many cm. 45 is the whole turn (cm)
 UNSURE = 0.3                        # then they leave the picture, and it is only so sure of its road (1 = sure)
@@ -142,6 +143,13 @@ class StopsBeforeTheLineTest(unittest.TestCase):
                 self.assertLess(first_time_round(radius, start, TO_THE_END_CM, 1.0)[0], -OUTER_ROOM_CM, "cm over the line")
 
 
+    def test_tc_ins_12_not_backwards_without_pictures(self) -> None:
+        """TC-INS-12: backwards no camera looks where the car goes. So while it backs up the throttle is off as soon as the last picture is 0.2 seconds old. With usual pictures it rolls on, and forwards it drives on through the same hole."""
+        self.assertLess(throttle(USUAL_AGE_S, backwards=True), helpers.STOP, "it does not roll back")
+        self.assertEqual(helpers.STOP, throttle(HOLE_S, backwards=True), "it rolls back and sees nothing")
+        self.assertGreater(throttle(HOLE_S, backwards=False), helpers.STOP, "forwards it stops for every small hole")
+
+
 class InnerLineTest(unittest.TestCase):
     """In the first lap the car plans its way along a road that it has only just seen."""
 
@@ -234,6 +242,13 @@ def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, besi
         left = float((middle - board.mid[k]) @ board.normal[k])
         most = max(most, left - float(board.half_left[k]), -left - float(board.half_right[k]))
     return most, gone
+
+
+def throttle(age: float, backwards: bool) -> int:
+    """Returns the throttle of the car in the race, so many seconds after its last picture."""
+    driver, board = races_on("white1")
+    drives_on(driver, board, 0, 0.0, 0.0, LOOK_S, may_back_up=False, rolls_back=int(backwards))            # one picture, at NOW
+    return driver.act(NOW + age)[1]
 
 
 def guarded(driver: race_driver.RaceDriver, quick: bool) -> tuple[list[float], int]:
