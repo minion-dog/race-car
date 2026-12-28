@@ -8,6 +8,7 @@ On the pink board it steered too softly into the second sharp turn, in every lap
 Run only this file:  python -m unittest discover -s tests -p test_turns.py -v
 """
 
+import copy
 import functools
 import math
 import unittest
@@ -60,6 +61,9 @@ HARDLY_CM = 0.5                     # read wrongly by only this, the road throug
 STOPS_V = 34.0, 45.0                # up to this speed it stops before a line and backs up: in an ordinary bend, and in the turn that is tighter than it can (cm/s)
 OVER_CM = 1.0                       # its middle will come so far over the outer line (cm)
 CALM_V, CALM_CM = 26.0, 14.0        # it is too fast to stop: then it wants at most so many cm/s for so many cm
+WAYS = {"pink": (5, 6), "white1": (4,)}                    # in these gears a driver has worked out its way on the board
+FOR_GEAR_6, NOT_FOR_6, A_LOT = 1.5, 1.3, 5.0               # so much room to the solid lines the middle of the car had in its last lap, at the least (cm)
+ON_CM = 2.0                         # so far the car drives from one picture to the next (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
@@ -112,6 +116,44 @@ class HangingTest(unittest.TestCase):
                 self.assertLess(drive["free"], FREE_S, drive["story"])
                 self.assertIsNone(drive["end"], drive["story"])
 
+
+@functools.lru_cache(maxsize=None)
+def ways_of(name: str) -> tuple[race_driver.RaceDriver, dict[int, dict], dict]:
+    """Returns a driver that knows this board, its planned way for each gear of WAYS, and what it has learned about the lines until then."""
+    driver, _ = knows(name)
+    for gear in WAYS[name]:
+        for _ in driver.best_way(gear, dict(race_driver.GEARS[gear - 1], **driver.other)):
+            pass
+    return driver, driver.plans, copy.deepcopy(driver.care)
+
+
+def a_lap_later(name: str, gear: int, room: float) -> race_driver.RaceDriver:
+    """Returns a driver that has just raced one whole lap in this gear without trouble, with this much room to the solid lines at the least (cm)."""
+    driver, plans, care = ways_of(name)
+    driver.plans, driver.care = {g: dict(way) for g, way in plans.items()}, copy.deepcopy(care)
+    driver.gear, driver.g, driver.track = gear, dict(race_driver.GEARS[gear - 1], **driver.other), driver.plans[gear]
+    driver.bad, driver.clean, driver.down, driver.redo, driver.more_job, driver.t_touch = {}, 0, False, False, None, 0.0
+    driver.leg = dict(road=driver.track, way=driver.lane.way - driver.lane.ring - 1.0, least=room, t=None)
+    return driver
+
+
+def picture_at(driver: race_driver.RaceDriver, along: float, aside: float = 0.0) -> None:
+    """The next picture: the car is so far along its road (cm), on the middle of it or so far to the left (cm), and thinks about its gear."""
+    road = driver.track
+    x, y, th = (float(road[q][round(along / POINT_CM)]) for q in ("x", "y", "th"))
+    driver.lane.at, driver.lane.X[:4] = along, (x - aside * math.sin(th), y + aside * math.cos(th), th, SPEED)
+    driver.note = NOW, tuple(driver.lane.X), road, 0.0, "RACE", 0.0, 1.0
+    driver.shift(NOW)
+
+
+def gear_after(driver: race_driver.RaceDriver) -> int:
+    """The car drives on for a whole lap, or until it takes another gear. Returns its gear then."""
+    gear = driver.gear
+    for along in np.arange(0.0, len(driver.track["x"]) * POINT_CM - ON_CM, ON_CM):
+        picture_at(driver, float(along))
+        if driver.gear != gear:
+            break
+    return driver.gear
 
 class SharpTurnTest(unittest.TestCase):
     """The road is tighter than the car can (R2, R4, R6)."""
@@ -250,6 +292,20 @@ class SharpTurnTest(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(not higher, bool(plan["hard"].any()), "this board does not show it")
                 self.assertEqual(higher, driver.more_job is not None and driver.more_job[0] == 5)
+
+    def test_tc_trn_19_gear_6_on_an_easy_road(self) -> None:
+        """TC-TRN-19: the car has raced a whole lap in gear 5 on the pink board, where every turn fits. When it always had 1.5 cm of room to the solid lines it takes gear 6, with 1.3 cm it does not. On white board 1, where one turn is tighter than the car can, it stays in gear 4, with as much room as it likes.
+
+        Until Race Car 21 gear 6 was only there by hand.
+        """
+        for room, gear in ((FOR_GEAR_6, 6), (NOT_FOR_6, 5)):
+            with self.subTest("pink", room=room):
+                self.assertEqual(gear, gear_after(a_lap_later("pink", 5, room)))
+        with self.subTest("white1"):
+            driver = a_lap_later("white1", 4, A_LOT)
+            self.assertTrue(driver.track["hard"].any(), "this board does not show it")
+            self.assertEqual(4, gear_after(driver))
+            self.assertIsNone(driver.more_job, "it works out the way for a higher gear")
 
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.

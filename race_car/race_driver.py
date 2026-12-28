@@ -50,6 +50,8 @@ GEARS = [dict(name="slow", learn=(18.0, 22.0), race=(22.0, 30.0)),              
          dict(name="all it can", learn=(22.0, 32.0), race=(47.0, 80.0)),         # with 44, 72 the real car drove 9 laps of 4.9 s one after the other, 5.1 s were planned: its throttle came down too late. Now it holds the plan, so the plan is as fast as the car was
          dict(name="flat out", learn=(22.0, 32.0), race=(50.0, 85.0))]
 FIRST, TOP = 4, 5                           # automatic: the race begins in the first of these gears (one lower if the car had to back up in the warm-up, or if the road has a turn that is tighter than the car can). After a clean lap one higher, after trouble one lower. Gear 6 only by hand: it wins little and comes too near to the lines
+EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 1.4  # the same two numbers on an easy road: no turn that is tighter than the car can, and it never had to back up in the warm-up. Above TOP only after a lap that kept so much room to the lines (cm).
+                                            # Real drives of 28 Dec on easy boards, gear 5: the planned lap time kept within 1 to 4 %, 2 to 3 cm of room in most laps
 AGAIN_LAPS, NEVER, DOWN_GAP_S = 2, 2, 3.0   # a gear that made trouble is tried again after so many clean laps; trouble so often in the same gear: never again. One trouble is one gear: not two of them within so many seconds
 CLEAN, TOO_NEAR, TOUCH_S = 0.8, 0.3, 0.7    # a lap was clean if the middle of the car always had so much room to the solid lines (cm); less than this is a touch (it knows its place to about 1 cm); the same touch lasts so long
 CARE_CM, CARE_ROOM, CARE_SLOW, CARE_MOST = (36.0, 14.0), 1.0, 0.08, (2.5, 0.3)   # over a line: only this stretch (cm before and after the place) gets so much more room to that line (cm) and so much less speed (share); at most so much
@@ -1261,8 +1263,10 @@ class RaceDriver:
 
     def learn_track(self):
         """The lap is closed: the best way for this gear"""
+        if self.auto and self.gear == FIRST:                                         # nothing went wrong in the warm-up: on an easy road the race begins in this gear
+            self.set_gear(max(FIRST, EASY_FIRST))
         yield from self.best_way(self.gear, self.g)
-        if self.auto and self.gear == FIRST and self.plans[self.gear]["hard"].any():  # a turn that is tighter than the car can: there the higher gear left the road more often from the first lap on
+        if self.auto and self.gear == max(FIRST, EASY_FIRST) and self.plans[self.gear]["hard"].any():  # a turn that is tighter than the car can: there the higher gear left the road more often from the first lap on
             self.set_gear(FIRST - 1)
             yield from self.best_way(self.gear, self.g)
         self.track = self.plans[self.gear]
@@ -1356,7 +1360,7 @@ class RaceDriver:
         clean = self.leg is not None and lane.way - leg["way"] > lane.ring           # a whole lap without trouble
         up = self.gear if self.redo and not self.down else self.gear + (-1 if self.down else 1)
         bad = self.bad.get(up, 0)
-        if not self.down and up != self.gear and (up > (min(self.top, HARD_TOP) if road["hard"].any() else self.top) or bad >= NEVER or bad and self.clean + clean < AGAIN_LAPS):
+        if not self.down and up != self.gear and (up > (min(self.top, HARD_TOP) if road["hard"].any() else max(self.top, EASY_TOP) if self.auto else self.top) or bad >= NEVER or bad and self.clean + clean < AGAIN_LAPS):
             if clean:
                 self.clean, self.leg = self.clean + 1, None
             return
@@ -1365,10 +1369,11 @@ class RaceDriver:
                 self.more_job = up, self.best_way(up, dict(GEARS[up - 1], **self.other))
             if next(self.more_job[1], self) is self:
                 self.more_job = None
-        elif self.down or self.easy(road, i, clean) and (self.redo or clean and leg["least"] > CLEAN):
+        elif self.down or self.easy(road, i, clean) and (self.redo or clean and leg["least"] > (EASY_ROOM if up > self.top else CLEAN)):
             self.gear, self.g, self.track, self.leg, self.down, self.redo = up, dict(GEARS[up - 1], **self.other), self.plans[up], None, False, False
-        elif clean and leg["least"] <= CLEAN:                                        # near to a line, but not over it: this gear is the right one for now
-            self.clean, self.leg = self.clean + 1, None
+        elif clean:                                                                  # near to a line, but not over it: this gear is the right one for now
+            if leg["least"] <= (EASY_ROOM if up > self.top else CLEAN):
+                self.clean, self.leg = self.clean + 1, None
 
     def learn_side(self, road, i, side):
         """How far beside its way was the car here (cm, left +)? What comes back at the same place in every lap (a bend a bit stronger or weaker than the table says, a pull to one side) is steered against beforehand in the next lap"""

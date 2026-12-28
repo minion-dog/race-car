@@ -251,6 +251,7 @@ BUGS = [
     Bug("The window does not say that it passes another car", "race_car.py", [('if info.get("car") and word in', 'if False and word in')], "TC-PLY-8"),
     Bug("However fast it is, it stops before the line and backs up, as until Race Car 20", "race_driver.py", [('if v > SLIDES[bool(road["hard"][j])]:', "if False:")], "TC-TRN-17"),
     Bug("It goes into every gear on a road with a turn that is too tight, as until Race Car 20", "race_driver.py", [("HARD_TOP = 4 ", "HARD_TOP = 6 ")], "TC-TRN-18"),
+    Bug("It takes gear 6 with as little room as gear 5", "race_driver.py", [("EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 1.4 ", "EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 0.8 ")], "TC-TRN-19"),
 ]
 
 # =====================================================================
