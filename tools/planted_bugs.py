@@ -132,7 +132,7 @@ BUGS = [
     Bug("The path gets more room everywhere, not only around the tight turn", "race_driver.py",
         [("        if tight.any(): ", "        if True: "), ("TIGHT_ROOM * tight, np.minimum(q, NEAR + 0.5)", "TIGHT_ROOM, np.minimum(q, NEAR + 0.5)")], "TC-TRN-8"),
     Bug("In the U-turn only the middle of the car has to stay inside, as until Race Car 11", "race_driver.py", [("OVER, LAST = -1.5, 4.0", "OVER, LAST = 0.0, 4.0")], "TC-TRN-9"),
-    Bug("In the U-turn it always backs up, also when everything fits", "race_driver.py", [("if far > OVER and at is not None and at < abs(v) * BRAKE_S + LAST:", "if True:")], "TC-TRN-9"),
+    Bug("In the U-turn it always backs up, also when everything fits", "race_driver.py", [("if far > over and at is not None and at < abs(v) * BRAKE_S + last:", "if True:")], "TC-TRN-9"),
     Bug("Nobody sees that a piece of the road is missing", "road.py", [("    return longest", "    return 0.0, 0.0")], "TC-HOL-1"),
     Bug("Every gap between two dashes is a hole: no road is ever good enough", "race_driver.py", [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "if")], "TC-HOL-2"),
     Bug("A road with a piece that nobody has seen is believed, as until Race Car 11", "race_driver.py", [("if hole > max(HOLE_CM, HOLE_GAPS * q[\"road\"][\"gap\"]) and", "if False and")], "TC-HOL-3"),
@@ -202,6 +202,8 @@ BUGS = [
     Bug("When the car steers away from the inner line, it takes that for a turn that is too tight", "race_driver.py", [("turn = 1 if self.k_way > 0 else -1", "turn = 1 if self.k_now > 0 else -1"), ("abs(self.k_way) > 0.8 * self.tightest()[turn < 0]", "abs(self.k_now) > 0.8 * self.tightest()[turn < 0]")], "TC-INS-4"),
     Bug("The quick look sees room to the lines where there is none", "race_driver.py", [("GUARD_LOOK = 10.0, 0.7", "GUARD_LOOK = 0.0, -1.0")], "TC-INS-5"),
     Bug("Without the quick look: the long calculation at every place", "race_driver.py", [("or self.far_inside(road, s * scale / STEP, x, y, th):", "or False:")], "TC-INS-5"),
+    Bug("In a bend that fits it stops only when its middle is over the line, as until Race Car 16", "race_driver.py", [("SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35", "SAVE, SAVE_LAST, SAVE_AGAIN = 99.0, 6.0, 0.35")], "TC-INS-6"),
+    Bug("It rolls backwards over the line behind it", "race_driver.py", [("(here < 0.0 or here > now + 0.05)", "here < 0.0")], "TC-INS-7"),
 ]
 
 # =====================================================================

@@ -28,6 +28,10 @@ BESIDE_CM, TURNED = -3.0, -0.25     # the race goes on 3 cm to the right of the 
 PLACES = 35, 220, 225, 305, 310, 315                # there on white board 1 (cm along the road)
 POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
 NEAR_THE_INNER = (135, 2.5, 0.45), (140, 3.0, 0.3), (140, 3.5, 0.15)               # in the U-turn: cm along the road, cm to the left of its middle, turned to the left (rad)
+OUT_OF_THE_BEND = ("pink", 50, 0.0, -0.5), ("pink", 70, 3.0, 0.5), ("pink", 100, -3.0, -0.5), ("long", 200, -3.0, -0.5), ("long", 210, -3.0, -0.5)       # the same with the board: here all the steering is not enough
+TOWARDS_THE_LINE = ("pink", 80, -4.0, 0.8, -1), ("pink", 180, -4.0, 0.8, -1), ("white1", 100, 4.0, -0.8, 1), ("white1", 120, 4.0, -0.8, 1)               # the same: it rolls backwards here, for a turn to this side (1 = left)
+AGAIN_S, GOES_ON_CM = 3.0, 50.0     # so long it drives when it may back up (s), and so far it must have come then (cm). Without a back-up it is 80 to 145
+ROLLS_BACK_V = -8.0                 # (cm/s)
 FASTEST = 40.0                      # and not faster than this (cm/s)
 BESIDE_ITS_WAY = [(begin, off, turned) for begin in range(0, 320, 10) for off in (-3.5, -2.5, -1.5, 1.5, 2.5, 3.5) for turned in (-0.3, 0.0, 0.3)]     # cm along the road, cm to the left of the planned way, rad
 LEAST_STEERED = 20                  # at so many of these places at least it has to steer more than planned, else the test shows nothing
@@ -52,21 +56,17 @@ class GuardTest(unittest.TestCase):
 
     def test_tc_ins_1_comes_back_without_crossing(self) -> None:
         """TC-INS-1: the car is on the wrong side of the road and looks to the line there. On its way back to the planned way its middle stays inside the line, at six places of white board 1."""
-        driver, board = knows("white1")
-        for _ in driver.best_way(4, driver.g):
-            pass
+        driver, board = races_on("white1")
         for begin in PLACES:
             with self.subTest(f"{begin} cm along the road"):
-                self.assertLess(over_a_line(driver, board, begin, BESIDE_CM, TURNED), 0.0, "cm over the line")
+                self.assertLess(drives_on(driver, board, begin, BESIDE_CM, TURNED, DRIVE_S, may_back_up=False)[0], 0.0, "cm over the line")
 
     def test_tc_ins_4_does_not_back_up_for_it(self) -> None:
         """TC-INS-4: in the U-turn to the left the car is near the inner line and looks to it, so it steers to the right as far as it can. That is not a turn to the right that is too tight for it: it does not back up, and its middle stays inside the line all the same."""
-        driver, board = knows("white1")
-        for _ in driver.best_way(4, driver.g):
-            pass
+        driver, board = races_on("white1")
         for begin, beside, turned in NEAR_THE_INNER:
             with self.subTest(f"{begin} cm along the road, {beside} cm beside its middle"):
-                self.assertLess(over_a_line(driver, board, begin, beside, turned, may_back_up=True), 0.0, "cm over the line")
+                self.assertLess(drives_on(driver, board, begin, beside, turned, DRIVE_S)[0], 0.0, "cm over the line")
                 self.assertEqual(0, driver.backs, "it backed up")
 
     def test_tc_ins_5_a_quick_look_is_enough(self) -> None:
@@ -74,13 +74,32 @@ class GuardTest(unittest.TestCase):
 
         A command every 0.02 s: the long calculation took 4 ms of it, in 73 of 100 commands (three real races calculated again).
         """
-        driver = knows("white1")[0]
-        for _ in driver.best_way(4, driver.g):
-            pass
+        driver = races_on("white1")[0]
         (steers, long), (exact, all_long) = guarded(driver, quick=True), guarded(driver, quick=False)
         self.assertLess(2 * long, all_long, "long calculations")
         self.assertGreater(sum(k != 0.0 for k in exact), LEAST_STEERED, "it never has to steer more, so this shows nothing")
         self.assertEqual(exact, steers, "the quick look missed a line")
+
+
+class StopsBeforeTheLineTest(unittest.TestCase):
+    """In the race all the steering is not always enough. Then the car stops before the line, backs up and takes the bend again."""
+
+    def test_tc_ins_6_takes_the_bend_again(self) -> None:
+        """TC-INS-6: in a bend that fits the car looks 29 degrees too far out. With the wheels at the stop its middle would still come over the line. It stops before it, backs up and takes the bend again: its middle stays inside, and after 3 seconds it is at least 50 cm further on.
+
+        Until Race Car 16 it did that only in turns that are tighter than the car can. Here it came 1 to 3 cm over the line.
+        """
+        for name, begin, beside, turned in OUT_OF_THE_BEND:
+            with self.subTest(f"{name}, {begin} cm along the road"):
+                over, gone = drives_on(*races_on(name), begin, beside, turned, AGAIN_S)
+                self.assertLess(over, 0.0, "cm over the line")
+                self.assertGreater(gone, GOES_ON_CM, "cm further on")
+
+    def test_tc_ins_7_not_backwards_over_the_other_line(self) -> None:
+        """TC-INS-7: the car rolls backwards, and the line behind it is near. Forwards the bend does not fit yet with much room, but the car goes forward again before its middle comes over the line behind it."""
+        for name, begin, beside, turned, turn in TOWARDS_THE_LINE:
+            with self.subTest(f"{name}, {begin} cm along the road"):
+                self.assertLess(drives_on(*races_on(name), begin, beside, turned, DRIVE_S, rolls_back=turn)[0], 0.0, "cm over the line")
 
 
 class RailsTest(unittest.TestCase):
@@ -112,23 +131,38 @@ class RailsTest(unittest.TestCase):
 # =====================================================================
 
 
-def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, may_back_up: bool = False) -> float:
-    """The real driver and the car of the simulator go on in the race for DRIVE_S. They begin so many cm along the road, `beside` cm to the left of its middle, turned to the left by `turned` (rad). The driver knows where
-    it is, it needs no pictures. may_back_up: else only its steering is tested. Returns how far its middle comes over a line (cm), less than 0 = it stays inside."""
+def races_on(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
+    """Returns a driver that knows this board and has planned its race, and the board."""
+    driver, board = knows(name)
+    for _ in driver.best_way(4, driver.g):
+        pass
+    return driver, board
+
+
+def drives_on(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, seconds: float, may_back_up: bool = True, rolls_back: int = 0) -> tuple[float, float]:
+    """The real driver and the car of the simulator go on in the race. They begin so many cm along the road, `beside` cm to the left of its middle, turned to the left by `turned` (rad). The driver knows where it is, it
+    needs no pictures. may_back_up = False: only its steering is tested. rolls_back: it has just begun to roll backwards, for a turn to this side (1 = left, -1 = right).
+
+    Returns how far the middle of the car comes over a line (cm, less than 0 = it stays inside), and how far along the road it has come (cm).
+    """
     plan = driver.plans[4]
     x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
-    v, t, most = min(float(plan["v"][int(begin * plan["scale"] / race_driver.STEP)]), FASTEST), NOW, -math.inf
-    car = car_model.new(x - beside * math.sin(way), y + beside * math.cos(way), way + turned, v=v)
+    v, t, most, gone = min(float(plan["v"][int(begin * plan["scale"] / race_driver.STEP)]), FASTEST), NOW, -math.inf, 0.0
+    car = car_model.new(x - beside * math.sin(way), y + beside * math.cos(way), way + turned, v=ROLLS_BACK_V if rolls_back else v)
     driver.running, driver.steer, driver.k_now, driver.k_way, driver.back, driver.backs = True, helpers.STOP, 0.0, 0.0, None, 0       # nothing is left of the last place
     driver.t_back, driver.t_move, driver.place, driver.lane.quality, driver.rolls = -math.inf, None, SimpleNamespace(lost=False), 1.0, 1.0
     driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
+    if rolls_back:
+        driver.back = dict(t=NOW - 0.2, turn=rolls_back, at=(car["x"], car["y"]), stuck=False, tight=True)
+        driver.lane.command(0.0, 0xFF if rolls_back > 0 else 0x00, race_driver.BACK_GAS)
     driver.lane.at = float(begin)
-    while t < NOW + DRIVE_S:
+    while t < NOW + seconds:
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
-        driver.lane.at = driver.on(plan, *place[:3])[0] % plan["ring"]
-        driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, v, "RACE", v, None)
+        step = (driver.on(plan, *place[:3])[0] - driver.lane.at + plan["ring"] / 2) % plan["ring"] - plan["ring"] / 2
+        driver.lane.at, gone = (driver.lane.at + step) % plan["ring"], gone + step
+        driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, 0.0, "RACE", 0.0, 1.0)           # as fast as planned for the place where it is
         if may_back_up:
             driver.rescue(t)
         steer, gas, _ = driver.act(t)
@@ -139,7 +173,7 @@ def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int, be
         k = int(np.hypot(*(board.mid - middle).T).argmin())
         left = float((middle - board.mid[k]) @ board.normal[k])
         most = max(most, left - float(board.half_left[k]), -left - float(board.half_right[k]))
-    return most
+    return most, gone
 
 
 def guarded(driver: race_driver.RaceDriver, quick: bool) -> tuple[list[float], int]:

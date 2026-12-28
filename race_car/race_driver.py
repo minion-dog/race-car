@@ -126,6 +126,7 @@ WIDER = 0.98                                # full left the real car turned with
 LOCKED_N, CROSSES, LAST_CM = 4, 0.5, 2.0    # wheels at the stop in so many pictures; its middle would be so far beyond the line (cm); so many cm before the line it has to stand
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
+SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
 RAIL_S, RAIL_CM, RAIL_LAG = 0.25, (2.5, 7.0), 0.10     # first lap, the solid lines beside the car: seen so lately (s); after so many cm more as the road wants it the car must still be able to turn away, and once it turns away: after so many; the wheels need so long (s)
@@ -687,12 +688,13 @@ class RaceDriver:
                 self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True, tight=True)
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0
                 return
-        if b is None and note[4] in ("RACE", "READY") and road["tight"].any() and self.k_now is not None and self.lane.quality > 0.8 and t - self.t_back > AGAIN_S:
-            s, side, a = self.on(road, x, y, th)
-            if road["tight"][int(s * road["scale"] / STEP) % len(road["v"])]:     # a turn that is tighter than the car can: does it still fit from here?
-                turn = 1 if self.k_way > 0 else -1                                   # not k_now: guard() steers away from the inner line too, that is no turn
-                far, at = self.swing(road, x, y, th, turn, 40.0, OVER) if abs(self.k_way) > 0.8 * self.tightest()[turn < 0] else (-9.0, None)
-                if far > OVER and at is not None and at < abs(v) * BRAKE_S + LAST:
+        if b is None and note[4] in ("RACE", "READY") and self.k_now is not None and self.lane.quality > 0.8 and t - self.t_back > SAVE_AGAIN:
+            turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
+            if abs(self.k_way) > 0.8 * self.tightest()[turn < 0]:
+                s, side, a = self.on(road, x, y, th)
+                over, last = (OVER, LAST) if road["tight"][int(s * road["scale"] / STEP) % len(road["v"])] else (SAVE, SAVE_LAST)      # a turn that is tighter than the car can, or any other bend: does it still fit from here?
+                far, at = self.swing(road, x, y, th, turn, 40.0, over)
+                if far > over and at is not None and at < abs(v) * BRAKE_S + last:
                     self.back = dict(t=t, turn=turn, at=None, stuck=False, tight=True)
                     self.backs, self.n_off = self.backs + 1, 0
                     return
@@ -721,16 +723,18 @@ class RaceDriver:
         elif b["at"] is not None:
             roll = v * BRAKE_S                                                       # so far it still rolls when the throttle turns round
             gone = math.hypot(x - b["at"][0], y - b["at"][1]) - roll
-            here, behind = (self.beyond(road, x + d * math.cos(th), y + d * math.sin(th), th, STEP)[0][0] for d in (roll, roll - 1.5))      # where it will stand when it goes forward now, and a little further back
+            now, here, behind = (self.beyond(road, x + d * math.cos(th), y + d * math.sin(th), th, STEP)[0][0] for d in (0.0, roll, roll - 1.5))      # where it is, where it will stand when it goes forward now, and a little further back
             way, _ = self.beyond(road, x + roll * math.cos(th), y + roll * math.sin(th), th, RETURN)
             if b["stuck"] and t - b["t"] > SHAKE_S and gone + roll < 1.0:
                 self.back = self.go_on(t)
                 return
             fine = b["stuck"] or way.min() < -0.5 and way.max() < here + 1.0
             if "tight" in b and (road["ring"] or self.road is not None):
-                fine = self.swing(road, x + roll * math.cos(th), y + roll * math.sin(th), th, b["turn"], 40.0 if road["ring"] else self.road[2] - (self.lane.at - road["at"]))[0] < -FITS
+                stand = road, x + roll * math.cos(th), y + roll * math.sin(th), th, b["turn"]
+                far = self.swing(*stand, 40.0 if road["ring"] else self.road[2] - (self.lane.at - road["at"]))[0]
+                fine = far < -FITS or bool(road["ring"]) and far < self.swing(*stand, STEP)[0] + 0.1      # it fits with room. Or forwards it only gets away from the line: further back would be worse
             beside = "mine" in b and self.out is not None and self.out[0] > 0        # the pictures still show a line between it and the road, whatever it believes
-            if gone > BACK_CM[1] or not beside and (gone > (BACK_CM[1] / 2 if b["stuck"] else BACK_CM[0]) and fine or gone > 1.0 and here < 0.0 and behind > max(here, -0.8)):       # and it must not leave the road backwards
+            if gone > BACK_CM[1] or not beside and (gone > (BACK_CM[1] / 2 if b["stuck"] else BACK_CM[0]) and fine or gone > 1.0 and (here < 0.0 or here > now + 0.05) and behind > max(here, -0.8)):       # and it must not leave the road backwards
                 self.back = self.go_on(t)
 
     def go_on(self, t):
