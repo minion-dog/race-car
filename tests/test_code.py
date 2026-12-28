@@ -90,6 +90,18 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("WHOLE RUN", test_report.report(nothing, 3, 1.0))
         self.assertEqual([DRIVE], test_report.drives_of(LooksAtADrive("looks_at_one")))
 
+    def test_tc_cod_7_report_of_another_program(self) -> None:
+        """TC-COD-7: a report can be made of the tests of another program of this project (signs, qr_bridges, dark, hand_steering, manual_car, phone). They lie in its own folder, and the report says whose tests they are."""
+        for arguments, part, folder, wanted in (([], "", "tests", []), (["TC-TRN"], "", "tests", ["TC-TRN"]), (["tests", "TC-TRN"], "", "tests", ["TC-TRN"]), (["signs/"], "signs", "signs/tests", []),
+                                                (["signs", "TC-SGN-1"], "signs", "signs/tests", ["TC-SGN-1"]), (["manual_car"], "manual_car", "manual_car", [])):
+            with self.subTest(arguments):
+                self.assertEqual((part, ROOT / folder, wanted), test_report.where_and_which(arguments))
+        for part in ("signs", "qr_bridges", "dark", "hand_steering", "manual_car", "phone"):
+            self.assertTrue(list(test_report.where_and_which([part])[1].glob("test_*.py")), f"no tests of {part}")
+        nothing = SimpleNamespace(lines=[], failures=[], errors=[])
+        self.assertIn("ONLY THE TESTS OF `signs/`", test_report.report(nothing, 36, 1.0, part="signs"))
+        self.assertNotIn("ONLY THE TESTS", test_report.report(nothing, 180, 1.0))
+
 
 # =====================================================================
 # HELPERS

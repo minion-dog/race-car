@@ -91,13 +91,18 @@ python tools/refresh_program.py <folder of the new version> test
 
 <div dir="rtl">
 
-הבדיקות של הדף לטלפון ושל הנהיגה ביד:
+הבדיקות של הדף לטלפון, של הנהיגה ביד ושל ארבע התוספות. השורה האחרונה היא דוח שנשמר, של תוכנה אחת מהן בכל פעם:
 
 </div>
 
 ```
 python -m unittest discover -s phone -v
 python -m unittest discover -s manual_car -v
+python -m unittest discover -s signs/tests -v
+python -m unittest discover -s qr_bridges/tests -v
+python -m unittest discover -s dark/tests -v
+python -m unittest discover -s hand_steering -v
+python tools/test_report.py signs
 ```
 
 <div dir="rtl">
@@ -315,11 +320,14 @@ $env:EX4_WINDOW = 1; python -m unittest discover -s tests -p test_whole_program.
 | `TC-COD-4` | אין פרטים אישיים | הקוד | באף קובץ טקסט בפרויקט, גם לא בדוחות ישנים, אין תיקייה אישית או כתובת מייל |
 | `TC-COD-5` | גרסה אחת בכל מקום | הקוד | `TITLE`, השורה הראשונה של `race_car.py`, השם של קובץ ההפעלה והכותרת שלו: אותה גרסה. ובתיקייה יש בדיוק הקבצים שהתוכנה צריכה |
 | `TC-COD-6` | דוח של חלק מהבדיקות | הקוד | `test_report.py TC-TRN` מריץ רק את הבדיקות האלה ורק את הנסיעות שלהן, ובדוח כתוב `NOT A WHOLE RUN`. `TC-TRN-1` לא אומר גם `TC-TRN-10` |
+| `TC-COD-7` | דוח של תוכנה אחרת בפרויקט | הקוד | `test_report.py signs` מריץ רק את הבדיקות שבתיקייה `signs`, ובדוח כתוב של מי הן. אותו דבר: `qr_bridges`, `dark`, `hand_steering`, `manual_car` ו-`phone` |
 | `TC-WIN-1` | כל החלון על המסך | R7 | חלון שנפתח בחוץ, מסך אחד או שניים: אחרי `on_screen()` כולו על המסך |
 | `TC-WIN-2` | לא מזיזים סתם | R7 | חלון שכבר כולו על המסך נשאר במקום |
 | `TC-WIN-3` | זה באמת קורה | R7 | `main()` קורא ל-`on_screen()` אחרי שהחלון נפתח |
 
 בבדיקות האלה לא נפתח חלון אמיתי.
+
+`TC-COD-7` נוספה אחרי ההרצות המלאות של 28.12.2026, ולכן היא לא בדוחות שלהן.
 
 **החלון בזמן מרוץ, `TC-PLY`:** `main()` האמיתי רץ, אבל המקשים, השעון והתמונות מגיעים מהבדיקה. לא נפתח חלון, ושום דבר לא נשלח.
 
