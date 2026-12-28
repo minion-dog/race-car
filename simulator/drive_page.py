@@ -14,8 +14,8 @@ import numpy as np
 
 import boards
 import detection
+import direction
 import world3d
-import hud
 import ui
 import wheels
 from worlds import WORLDS
@@ -38,7 +38,7 @@ def instruments():
     """The instruments, always the same ones. The list of maps lets them be made in the background, then no page has to wait"""
     with ONE:
         if not made:
-            made.append(hud.Hud())
+            made.append(direction.WayHud())
             world3d.Scene(boards.all_maps()[0].board())             # the simple sky and the simple car are made with the first board
     return made[0]
 

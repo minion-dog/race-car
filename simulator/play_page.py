@@ -11,7 +11,7 @@ import numpy as np
 
 import library
 import ui
-from hud import Hud
+from direction import WayHud
 
 W, H, STRIP = 1280, 720, 48                      # the window, and the strip with the buttons at the bottom
 BAR_L, BAR_R, BAR_Y = 452, 1076, H - STRIP // 2     # the time bar
@@ -37,7 +37,7 @@ def minutes(s):
 def instruments():
     """The instruments take half a second to be drawn for the first time: they are kept"""
     if "hud" not in _kept:
-        _kept["hud"] = Hud()
+        _kept["hud"] = WayHud()
     return _kept["hud"]
 
 
