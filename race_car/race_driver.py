@@ -114,6 +114,7 @@ BACK_V, BACK_HOLD, BACK_MOST = 18.0, 0x6C, 8.0         # faster backwards than t
 HANGS_S, HANGS = 0.45, (0x58, 0xA8)         # the throttle is on for so long and the car does not move: the wheels are turned no further than this. Six times the real car stood on the thick outer line of a U-turn with the wheels at the stop.
                                             # Four times they came back to half: it rolled on 0.1 to 0.3 s later with the same weak throttle. Two times they stayed at the stop: much more throttle did nothing, forwards and backwards, for 4 to 6 s
 HOLE_CM, HOLE_GAPS, HOLE_LAPS, HOLE_MORE = 10.0, 3.0, 2.6, 5.0      # a closed road with a longer piece than this of which nothing was seen, no dash and no line, in cm and in gaps between dashes, is not believed yet (for so many laps at most): so many cm behind that piece it looks again. In 38 real warm-up laps the good ones had at most 9 cm (two exceptions: 13 cm, but only 2 gaps, and the hard blue board with 9 to 12 cm), the one that went wrong had 30 cm and 6 gaps
+MOVES_S = 0.1                               # so lately it moved, else it stands (its throttle is on): then there is nothing to stop. Stopped again and again it would never get the 0.45 s after which the wheels come back
 SHAKE_S = 0.6                               # pulled back because it hangs, and backwards it does not move either: so long, then forwards again
 AGAIN_S, STUCK_S, STUCK_V = 1.0, 1.2, 6.0                 # not again right after it; the throttle is on for so long and the car does not move: it hangs on something
 BACK_ERR = 0.5                              # while it rolls back the way is less sure (cm a picture)
@@ -694,7 +695,7 @@ class RaceDriver:
         x, y, th, v = self.ahead(note, t)
         self.n_lock = self.n_lock + 1 if b is None and road is not None and note[4] == "LEARN" and self.steer in (0x00, 0xFF) else 0
         self.cm_firm = self.cm if self.lane.quality > FIRM else self.cm_firm
-        if self.n_lock >= LOCKED_N and self.tries < TRIES and self.cm - self.cm_firm < SURE_CM and self.rolls > FLOOR and t - self.t_back > SAVE_AGAIN:
+        if self.n_lock >= LOCKED_N and self.tries < TRIES and self.cm - self.cm_firm < SURE_CM and self.rolls > FLOOR and t - self.t_back > SAVE_AGAIN and t - self.t_move < MOVES_S:
             turn, known = 1 if self.steer == 0x00 else -1, self.road[2] - (self.lane.at - road["at"])
             far, at = self.swing(road, x, y, th, turn, known, CROSSES)
             if far > CROSSES and at is not None and at < abs(v) * BRAKE_S + LAST_CM:
@@ -702,7 +703,7 @@ class RaceDriver:
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0
                 return
         self.cm_sure = self.cm if self.lane.quality > 0.8 else self.cm_sure
-        if b is None and (note[4] in ("RACE", "READY") or note[4] == "FIND" and road is self.track) and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN:
+        if b is None and (note[4] in ("RACE", "READY") or note[4] == "FIND" and road is self.track) and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN and t - self.t_move < MOVES_S:
             turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
             if abs(self.k_way) > 0.8 * self.tightest()[turn < 0] * min(grip(max(v, 0.0)), 1.0):      # nearly as tightly as it can at this speed
                 s, side, a = self.on(road, x, y, th)

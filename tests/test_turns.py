@@ -194,6 +194,20 @@ class SharpTurnTest(unittest.TestCase):
                     with self.subTest(name, piece=int(piece)):
                         self.assertEqual(stops, backs_up(driver, [(x, y, way)]))
 
+    def test_tc_trn_16_standing_is_nothing_to_stop(self) -> None:
+        """TC-TRN-16: in this turn the car stands, with throttle: it has not moved for 0.2 s. There is nothing to stop any more, so it does not back up once again. A car that moved a moment ago does.
+
+        Race Car 17 and 18 stopped a car that hung on the thick outer line again and again, so it never came to the half second of throttle after which the wheels come back. 2 of 12 cars that something held on that line never came free (simulation).
+        """
+        driver, _ = in_front_of_the_u_turn()
+        plan = driver.plans[4]
+        place = tuple(float(plan[q][int((np.flatnonzero(plan["hard"])[0] + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+        driver.lane.command(999.0, LEFT, WEAK)
+        with mock.patch.object(driver, "swing", lambda *_: (-WILL_BE_CM, NEAR_CM)):
+            for stands, stops in ((0.05, True), (0.2, False)):
+                with self.subTest(f"it has not moved for {stands} s"):
+                    self.assertEqual(stops, backs_up(driver, [place], v=0.0, stands=stands))
+
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
 
@@ -362,13 +376,13 @@ def runs_wide(board: sim.Board, place: tuple[float, float, float], side: int, v:
     return most
 
 
-def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]], side: int = 1, v: float = SPEED) -> bool:
-    """In the race the car drives along these places with this speed and its wheels at the stop (side 1 = left). Returns if it begins to back up on the way."""
+def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]], side: int = 1, v: float = SPEED, stands: float = 0.0) -> bool:
+    """In the race the car drives along these places with this speed and its wheels at the stop (side 1 = left). stands: so long it has not moved (s). Returns if it begins to back up on the way."""
     middle = driver.lane.fine[0]
     for x, y, way in places:
         driver.lane.at = float(np.abs(middle - complex(x, y)).argmin()) * driver.lane.ring / len(middle)       # it knows where on the road it is
         driver.note = 1000.0, (x, y, way, v, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
-        driver.back, driver.t_back, driver.t_move, driver.t_stop = None, -9.0, 1000.0, None
+        driver.back, driver.t_back, driver.t_move, driver.t_stop = None, -9.0, 1000.0 - stands, None
         driver.k_now = driver.k_way = side * driver.tightest()[side < 0]
         driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, v)
         driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, v): now)
