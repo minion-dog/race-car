@@ -38,6 +38,7 @@ BEHIND_S = 0.5                                         # the laptop was busy for
 BESIDE = 4.5                                           # a sign stands so far outside the solid line (cm)
 SIZE = 3.0                                             # and is so wide (cm)
 LIGHT_S = dict(light_red=7.0, light_green=9.0, light_yellow=2.0)
+STOOD_S, BEFORE = 1.0, 45.0                             # a STOP sign is obeyed by who stood for so long, at most so far before it (cm)
 CARDS, FLOOR, FOUND = 90.0, 240.0, 45.0                # the four QR cards stand on a square of this size, in the middle of so much free floor. A car that comes so near to the next card has found it (cm)
 
 
@@ -80,13 +81,17 @@ class Plan:
     def more(self):
         return {}
 
+    def signs(self):
+        """[(name, the point of the middle line beside which it stands)]"""
+        return list(zip(("stop", "light"), quiet_places(self.board(), 2))) if self.what == "signs" else []
+
     def things(self):
         """What stands beside the road: functions of the time that give a cards.Plate, or None when there is nothing at this moment"""
         if self.what != "signs":
             return []
         import cards
         b, out = self.board(), []
-        for name, i in zip(("stop", "light"), quiet_places(b, 2)):
+        for name, i in self.signs():
             x, y, facing = beside(b, i)
             if name == "light":
                 lamps = {q: cards.sign(q, x, y, facing, SIZE * 1.4, back="phone") for q in LIGHT_S}
@@ -151,6 +156,8 @@ class Run:
     laps60: float | None = None                        # after 60 seconds
     outs60: int = 0
     hits60: int = 0
+    obeyed: int = 0                                    # signs, in the 60 seconds
+    missed: int = 0
     times: tuple = ()                                  # seconds for every whole lap
 
 
@@ -161,6 +168,8 @@ class Car(sim.Race):
         self.plan, self.number, self.todo, self.heard, self.shots = plan, number, deque(), -9.0, 0
         self.run_, self.runs, self.hits, self.was_hit, self.found = None, [], 0, 0, 0
         self.cards, self.first = plan.cards() if plan.empty else ((), None)
+        self.signs = {name: [i, -1, -1e9] for name, i in plan.signs()}                       # where it stands, how far the nose was from it a moment ago (points), and the way driven when it was passed last
+        self.stood = -1e9                              # the way driven when it stood last
         super().__init__(plan.board(), None, plan.seed_of(number), **plan.more())
         self.referee = False
         self.habits["grip"] = float(np.random.default_rng([self.seed, 9]).uniform(*TYRES))
@@ -177,6 +186,9 @@ class Car(sim.Race):
             self.car[q] -= DRAW_S
         self.command, self.run_ = (0x80, 0x80, ""), None
         self.todo.clear()
+        self.stood = -1e9
+        for q in self.signs.values():
+            q[1:] = -1, -1e9
 
     def home(self):
         """To the start: ghosts all to the same place, in a race one behind the other"""
@@ -225,6 +237,17 @@ class Car(sim.Race):
                 self.run_ = Run(self.t, self.done(), len(self.outs), self.hits)
             return
         r.s, r.laps = self.t - r.t, self.done() - r.before
+        if self.still >= STOOD_S:
+            self.stood = self.driven
+        for name, (i, was, last) in self.signs.items():
+            n = self.board.n
+            to = (self.place + round(toy.LONG / 2 / self.board.step) - i + n // 2) % n - n // 2
+            self.signs[name][1] = to
+            if was < 0 <= to < was + 30 and self.driven - last > self.board.lap / 2:        # its nose passes the sign
+                self.signs[name][2] = self.driven
+                good = light(self.t) != "light_red" if name == "light" else self.driven - self.stood < BEFORE
+                if r.laps60 is None:
+                    r.obeyed, r.missed = r.obeyed + good, r.missed + (not good)
         if r.laps >= len(r.times) + 1:
             r.times += (r.s - sum(r.times),)
         if r.laps60 is None and r.s >= RACE_S:
@@ -242,11 +265,11 @@ class Car(sim.Race):
         r = self.run_ or (self.runs[-1] if self.runs else None)
         x, y = self.middle()
         out = dict(x=x, y=y, th=self.car["th"], v=self.car["v"], side=self.side, out=bool(self.out), driven=self.driven, moving=self.run_ is not None, heard=self.t - self.heard, laps=0.0, s=0.0,
-                   laps60=None, best=None, last=None, outs=0, hits=0, was_hit=self.was_hit)
+                   laps60=None, best=None, last=None, outs=0, hits=0, was_hit=self.was_hit, obeyed=0, missed=0)
         if r is not None:
             done = r.laps60 is not None
             out.update(laps=r.laps, s=r.s, laps60=r.laps60, best=min(r.times) if r.times else None, last=r.times[-1] if r.times else None,
-                       outs=r.outs60 if done else len(self.outs) - r.outs, hits=r.hits60 if done else self.hits - r.hits)
+                       outs=r.outs60 if done else len(self.outs) - r.outs, hits=r.hits60 if done else self.hits - r.hits, obeyed=r.obeyed, missed=r.missed)
         return out
 
 

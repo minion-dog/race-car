@@ -35,7 +35,7 @@ KEYS_FROM, OLDEST = 47400, 9                           # as in join.py; the firs
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
           ("Board #4, camel", dict(shape="pink")), ("Road #1", dict(shape="white1")), ("Long easy board", dict(shape="long")))
-FIELDS = "date", "board", "mode", "light", "beside the road", "car", "program", "laps in 60 s", "best lap", "off the road", "hits"
+FIELDS = "date", "board", "mode", "light", "beside the road", "car", "program", "laps in 60 s", "best lap", "off the road", "hits", "signs obeyed", "signs missed"
 
 
 @dataclass
@@ -258,11 +258,11 @@ class Sheet:
             d = long / 2 * np.array([math.cos(way), math.sin(way)])
             self.line(out, np.array([(x, y) - d, (x, y) + d]), INK, max(round(k * 0.8), 1), False)
         if self.plan.what == "signs":
-            for name, i in zip(("STOP", "LIGHT"), game.quiet_places(b, 2)):
+            for name, i in self.plan.signs():
                 x, y, _ = game.beside(b, i)
                 u, v = self.dot(x, y)
                 cv2.circle(out, (u, v), 7, INK, 2, cv2.LINE_AA)
-                write(out, name, u, v - 28, 13, INK, True, middle=True)
+                write(out, name.upper(), u, v - 28, 13, INK, True, middle=True)
 
     def draw_cards(self, out):
         """Free floor, and every QR card as a line with its number"""
@@ -337,7 +337,8 @@ def show_game(plan, who, sheet, state, trails, note):
         cv2.rectangle(out, (x + 12, y + 100), (W - 28, y + 106), EDGE, -1)
         cv2.rectangle(out, (x + 12, y + 100), (x + 12 + int((W - 40 - x) * min(q["s"] / game.RACE_S, 1.0)), y + 106), BLUE, -1)
         text = "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-") + ("" if plan.empty else "   off the road %d" % q["outs"])
-        write(out, text + ("   hits %d" % q["hits"] if plan.race else ""), x + 12, y + 114, 16, INK)
+        text += ("   hits %d" % q["hits"] if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
+        write(out, text, x + 12, y + 114, 16 if len(text) < 48 else 14, INK)
         y += 158
     if state and state["trouble"]:
         write(out, "An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 20, H - FOOT - 60, 16, INK, True)
@@ -466,7 +467,7 @@ def write_down(plan, who, i, q):
         if new:
             table.writerow(FIELDS)
         table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", {q: n for n, q in THINGS}[plan.what], i + 1, who[i].name,
-                        "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"]])
+                        "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"], q["obeyed"], q["missed"]])
 
 
 def play(plan, who, plan_of_keys=None):

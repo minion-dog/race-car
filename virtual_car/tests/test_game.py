@@ -139,6 +139,29 @@ class GameTest(unittest.TestCase):
         self.assertEqual((c.tell()["outs"], c.tell()["out"]), (0, False))
         self.assertIsNotNone(c.tell()["best"])
 
+    def test_tc_vir_25_signs(self):
+        """TC-VIR-25: the referee sees whether a car stood at the STOP sign and whether it passed the light at red. A sign counts once a lap, and only in the 60 seconds."""
+        def pass_by(g, name, stand, red):
+            """Carried past a sign at 40 cm/s. stand: it stands before it for so many seconds"""
+            c = g.cars[0]
+            i = dict(g.plan.signs())[name]
+            step = 40 * sim.STEP / c.board.step
+            at, end = i - 50 / c.board.step, i + 12 / c.board.step
+            while at < end:
+                g.t = c.t = max(c.t, 0.0) if name == "stop" else 3.0 if red else 10.0
+                stands = stand > 0 and i - at < 25 / c.board.step
+                stand -= sim.STEP if stands else 0
+                at += 0 if stands else step
+                k = int(at) % c.board.n
+                c.car.update(x=c.board.mid[k, 0] - sim.MIDDLE * math.cos(c.board.way[k]), y=c.board.mid[k, 1] - sim.MIDDLE * math.sin(c.board.way[k]), th=c.board.way[k], v=0.0 if stands else 40.0)
+                g.step()
+            return c.tell()["obeyed"], c.tell()["missed"]
+        for name, stand, red, right in (("stop", 1.5, False, (1, 0)), ("stop", 0.0, False, (0, 1)), ("stop", 0.4, False, (0, 1)), ("light", 0.0, False, (1, 0)), ("light", 0.0, True, (0, 1))):
+            with self.subTest(name=name, stand=stand, red=red):
+                g = game.Game(game.Plan(**BOARD, what="signs"))
+                g.cars[0].put(dict(g.plan.signs())[name] - round(50 / g.cars[0].board.step))
+                self.assertEqual(pass_by(g, name, stand, red), right)
+
 
 if __name__ == "__main__":
     unittest.main()
