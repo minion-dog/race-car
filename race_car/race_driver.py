@@ -63,7 +63,7 @@ OLD_S = 0.45                                # no new picture for this long: thro
 OLD_BACK = 0.16                             # the same while it backs up: backwards nobody looks where it goes. In the real drives 99 of 100 pictures are not older than 0.12 (on battery 0.19)
 EASE_S, EASE_MOST = (0.15, 0.40), 0.5       # a hole in the WiFi (0.25 to 0.35 s): it steers on along the road from memory, and from so old a picture on it gets slower gently, to this share of the planned speed.
                                             # (Until version 10 the throttle went off after 0.30 s: that is braking, it nearly stood when the pictures came back)
-STOP_S, NEVER_S = 4.0, 2.5                  # NO LINE for this long: stop; sooner when it never saw a road
+STOP_S, NEVER_S, CREEP_S = 4.0, 2.5, 9.0     # NO LINE for this long: stop; sooner when it never saw a road; later when it never saw one but solid lines show the way: it was put down in or right before a tight turn
 DOUBT, DOUBT_SLOW = (0.3, 0.75), 0.65         # how sure it is of its place (0 to 1). 5 good real races: 0.93 and more in 99 of 100 pictures; 3 with a lost place: under 0.7 in 4 to 6 of 100. Then slower gently, down to this share, until it knows again
 CHECK_CM = 15.0                             # so far it drives slowly after it found its place on the known road, until the pictures have proved it
 GONE_S = 0.7                                # no road for so long in the warm-up lap: forget it and begin again
@@ -331,6 +331,7 @@ class RaceDriver:
         self.note, self.t_way, self.t_first, self.t_none, self.goal, self.word = None, -9.0, None, None, 0.0, "STOP"
         self.bent, self.blind, self.k_now, self.k_way, self.t_go = 0.0, 0.0, None, None, None      # k_now: the bend that is steered now; k_way: the one that the way wanted, before guard() and the others had a say
         self.railed, self.rail_n = None, [(-9.0, 0), (-9.0, 0)]                      # it turns away from this solid line now: 0 = left, 1 = right; the last picture in which it wanted to, how many one after the other
+        self.k_free = 0.0                                                            # the bend with which it looks for a road between solid lines
         self.known_cm, self.keep = 99.0, None                                        # so much of the road ahead is known; it keeps the wheels on this side: side, since which cm, the bend
         self.n_see, self.road, self.job, self.steer, self.sides = 0, None, None, 0x80, None
         self.place, self.t_lost, self.walls, self.t_seen, self.t_gone = None, None, None, None, None
@@ -1472,7 +1473,7 @@ class RaceDriver:
                 gas = self.throttle.byte(self.goal, v, self.lane.car, float(np.interp((steer - 64) / 1.28, WHEEL, BEND)), t, X[3], soon)
         elif word == "WRONG WAY":                                                    # it stands until somebody turns it
             self.steer, self.t_move = 0x80, None
-        elif self.t_first is not None and t - self.t_first > 0.6 and (self.t_none is None or t - self.t_none < (STOP_S if self.n_see else NEVER_S)):      # no dashes: slowly on between the solid lines, then they show
+        elif self.t_first is not None and t - self.t_first > 0.6 and (self.t_none is None or t - self.t_none < (STOP_S if self.n_see else CREEP_S if self.sides is not None else NEVER_S)):      # no dashes: slowly on between the solid lines, then they show
             wheel = float(np.interp(-self.free_way(), -self.turning(note[1][3]), WHEEL))
             steer = self.steer = int(min(max(round(64 + 1.28 * wheel), 0), 255))
             gas = self.throttle.byte(10.0, note[1][3], self.lane.car, 0.0, t, note[1][3])
@@ -1610,7 +1611,7 @@ class RaceDriver:
         return side * max(k * side, self.tightest()[side < 0]) if self.cm - cm < STAY_CM else k
 
     def free_way(self):
-        """No dashes known: the bend that stays away from the solid lines for the longest"""
+        """No dashes known: the bend that stays away from the solid lines for the longest, as tightly as the car can. A line right ahead says nothing about the side: then it goes on as it has begun"""
         if self.sides is None:
             return 0.0
         x, y = self.sides[0] + AHEAD, self.sides[1]
@@ -1618,12 +1619,14 @@ class RaceDriver:
         x, y, d, best = x[ok], y[ok], np.arange(4.0, 30.0, 2.0), (0.0, 0.0)
         if len(x) < 5:
             return 0.0
-        for k in np.linspace(-0.0701, 0.0549, 26):                                   # never exactly 0
+        left, right = self.tightest()
+        for k in np.linspace(-right, left, 30) + 1e-4:                               # never exactly 0
             px, py = np.sin(k * d) / k, (1 - np.cos(k * d)) / k
             gap = np.hypot(px[:, None] - x[None], py[:, None] - y[None]).min(1)
-            good = float((np.minimum(gap, 5.0) * np.cumprod(gap > 2.2)).sum()) - 20.0 * abs(k)
+            good = float((np.minimum(gap, 5.0) * np.cumprod(gap > 2.2)).sum()) - 20.0 * abs(k) - 80.0 * abs(k - self.k_free)
             if good > best[0]:
                 best = good, float(k)
+        self.k_free = best[1]
         return best[1]
 
     def circle(self, t):

@@ -13,7 +13,7 @@ import helpers
 import race_driver
 import lane
 from helpers import MOST_BACK, MOST_GAS, OLD_S, PROGRAM, STOP
-from moments import GAP_CM, remembers
+from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, half_circle, remembers
 from real_look import INK_BESIDE
 from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
 from simulations import (FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_lap, first_look, held_before_bends, planned_speeds,
@@ -45,6 +45,12 @@ EVERY_RUN = {**LAB, **NEW, **KNOCKED, "pen runs on": PEN_RUNS_ON}
 GIVE_UP_S = 6.0                     # nothing seen for this long: the car must have stopped for good (R7)
 CREEP_LEAST_CM = 15.0               # a car that has seen its road has driven at least so far two seconds later
 CREEP_CM = 40.0                     # and it must not have gone further than this without ever seeing a road
+CREEPS_S, NO_LINE_S = 9.0, 2.5       # G, and it sees no row of dashes: so long it creeps on along solid lines, and so long without a line in the picture (s)
+U_TURN_CM, ENTRANCE_CM = 12.0, -6.0                                # radius of a U-turn, and the car stands so far behind its beginning (minus = before it) (cm)
+SHARP_CM, IN_IT_CM = 9.0, 2.0       # the same with a turn that is tighter than the car can to the left (cm)
+SIGHT_CM = 36.0                     # so far the camera sees a solid line here (cm)
+ACROSS_CM, BEGUN = 16.0, 0.04       # a line right ahead, across the whole road (cm), and the bend with which the car has begun to creep (1/cm)
+NOW = 1000.0                        # the clock of the made-up moments (s)
 LET_GO = 0x88                       # with this much throttle or less the motor does nothing, and the car brakes hard
 TURN_V = 20.0                       # a usual speed for a U-turn (cm/s)
 BACK_AFTER_S = 6.0                  # so long after a hit from the side the car must be back on the road and race again
@@ -107,6 +113,29 @@ class SafetyTest(unittest.TestCase):
         self.assertIn("NO LINE", drive["words"])
         self.assertEqual({STOP}, {gas for t, gas in drive["throttle"] if t > GIVE_UP_S})
         self.assertLess(drive["speed"], 0.5)
+
+
+class PutDownAtATurnTest(unittest.TestCase):
+    """The car was put down right before a tight turn: after G its camera sees the solid lines, but no row of dashes. Made-up moments, the lines are given (R2, R7)."""
+
+    def test_tc_drv_24_creeps_on_along_the_lines(self) -> None:
+        """TC-DRV-24: the car sees the two solid lines of a U-turn and no road. It creeps on between them for up to 9 seconds, until the dashes come into the picture. When it does not even see a line, it stops after 2.5 seconds.
+
+        Until Race Car 17 it always stopped after 2.5 seconds, and then it stood there for ever: 3 of 80 simulated starts, and once the real car (Race Car 10, 27 Dec, pink board).
+        """
+        self.assertAlmostEqual(CREEPS_S, creeps_for(lines_of_a_turn(U_TURN_CM, 1, ENTRANCE_CM)), delta=0.1)
+        self.assertAlmostEqual(NO_LINE_S, creeps_for(None), delta=0.1)
+
+    def test_tc_drv_25_as_tightly_as_it_can(self) -> None:
+        """TC-DRV-25: between the lines of a sharp U-turn the creeping car turns its wheels as far as they go, to the left and to the right. When a line lies right ahead, nothing says where the road goes: then it keeps the side with which it has begun."""
+        for side, name in ((1, "to the left"), (-1, "to the right")):
+            with self.subTest(name):
+                driver = race_driver.RaceDriver()
+                driver.sides = lines_of_a_turn(SHARP_CM, side, IN_IT_CM)
+                self.assertGreater(side * driver.free_way(), 0.98 * driver.tightest()[side < 0])
+                driver.k_free, across = side * BEGUN, np.arange(-9.0, 9.5, 0.5)
+                driver.sides = np.stack([np.full(len(across), ACROSS_CM), across])
+                self.assertGreater(side * driver.free_way(), 0.0, "it turned to the other side")
 
 
 class CarefulTest(unittest.TestCase):
@@ -359,6 +388,27 @@ def wants(bend: float, backs: int = 0, again: bool = False) -> float:
     own.where()
     driver.follow(t, t)
     return driver.note[3]
+
+
+def lines_of_a_turn(radius: float, side: int, start: float) -> np.ndarray:
+    """Returns the two solid lines of half a circle as the camera sees them from a car that stands `start` cm behind the beginning of the turn: cm ahead of the camera, cm to the left. side: 1 = a turn to the left, -1 = to the right."""
+    x, y, way = half_circle(radius, side)
+    here, lines = int((BEFORE_CM + start) / STEP_CM), []
+    for half in (HALF_CM, -HALF_CM):
+        line = ((x - half * np.sin(way) - x[here]) + 1j * (y + half * np.cos(way) - y[here])) * np.exp(-1j * way[here]) - lane.AHEAD
+        lines.append(line[(line.real > 3) & (np.abs(line) < SIGHT_CM) & (np.abs(line.imag) < 1.1 * line.real + 2)][::10])
+    points = np.concatenate(lines)
+    return np.stack([points.real, points.imag])
+
+
+def creeps_for(lines: np.ndarray | None) -> float:
+    """After G no picture shows a row of dashes, only these solid lines, or not even them. Returns how many seconds the throttle was on."""
+    driver, last = race_driver.RaceDriver(), 0.0
+    driver.running, driver.t_first, driver.sides = True, NOW - 1.0, lines
+    for t in np.arange(0.0, 12.0, 0.04):
+        driver.note = NOW + t, driver.lane.X.copy(), None, None, "NO LINE"
+        last = t if driver.act(NOW + t)[1] > STOP else last
+    return last
 
 
 def longest_table(text: str) -> int:

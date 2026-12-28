@@ -213,6 +213,9 @@ BUGS = [
     Bug("It backs up for a line although it has lost its place", "race_driver.py", [(" and not self.place.lost) and t - self.t_back > SAVE_AGAIN", ") and t - self.t_back > SAVE_AGAIN")], "TC-INS-11"),
     Bug("It rolls backwards for half a second without a picture, as until Race Car 16", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "OLD_S:")], "TC-INS-12"),
     Bug("The place is looked for all around, but turned by 17 degrees at most", "place.py", [("0.01, (9.0, 7.0, 0.6)", "0.01, (9.0, 7.0, 0.3)")], "TC-MEM-11"),
+    # ---- what is new in Race Car 18
+    Bug("Put down right before a tight turn the car stands for ever, as until Race Car 17", "race_driver.py", [("(STOP_S if self.n_see else CREEP_S if self.sides is not None else NEVER_S)", "(STOP_S if self.n_see else NEVER_S)")], "TC-DRV-24"),
+    Bug("Creeping along the lines it changes its side from picture to picture", "race_driver.py", [(" - 80.0 * abs(k - self.k_free)", "")], "TC-DRV-25"),
 ]
 
 # =====================================================================
