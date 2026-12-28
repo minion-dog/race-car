@@ -49,6 +49,7 @@ BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the
 BEFORE_A_BEND = ("to the left", 1, 152, 0.0), ("to the right", -1, 196, 0.3)             # pink board: the side, cm along the road, and the car looks so far to the left of its way (rad)
 FAST_V = 60.0                       # and it comes so fast (cm/s)
 POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
+WILL_BE_CM, NEAR_CM = 2.0, 3.0      # its middle will come to so many cm before the outer line, and 3 cm further on it is there
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
 IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
 TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle bend (cm)
@@ -156,10 +157,7 @@ class SharpTurnTest(unittest.TestCase):
 
         Until Race Car 11 only the middle counted: on 27 Dec the car crossed the outer line there in every lap (drive 031826).
         """
-        driver, board = knows("white1")
-        driver.stops[0] = [9.0, driver.limits()[0] / race_driver.SPARED]           # it has measured its circle to the left: just as the table says
-        for _ in driver.best_way(4, driver.g):
-            pass
+        driver, board = in_front_of_the_u_turn()
         ways = {least: into_the_u_turn(driver, board, least) for least in (BARELY, (99.0, SAFE))}
         self.assertTrue(backs_up(driver, ways[BARELY]), "its wheels come over the line and it drives on")
         self.assertFalse(backs_up(driver, ways[99.0, SAFE]), "it backs up although everything fits")
@@ -180,6 +178,21 @@ class SharpTurnTest(unittest.TestCase):
                 with self.subTest(name, speed=v):
                     self.assertEqual(too_wide, runs_wide(board, place, side, v) > 0.0, "the car of the simulator")
                     self.assertEqual(too_wide, backs_up(driver, [place], side, v))
+
+    def test_tc_trn_14_stops_a_bit_sooner_there(self) -> None:
+        """TC-TRN-14: in the race, the car works out that its middle will come to 2 cm before the outer line. In the turn that is tighter than the car can, it backs up then: it has to back up there in any case, and what it believes about its place can be wrong by 2 cm. On the road around that turn it goes on, there 1.5 cm are enough.
+
+        SIMULATION, white board 1, 33 races, together with TC-TRN-13: the car left the road 2 times instead of 28, with nearly the same number of laps (7.16 and 7.11).
+        """
+        driver, _ = in_front_of_the_u_turn()
+        plan = driver.plans[4]
+        hard, near = np.flatnonzero(plan["hard"]), np.flatnonzero(plan["tight"] & ~plan["hard"])
+        with mock.patch.object(driver, "swing", lambda *_: (-WILL_BE_CM, NEAR_CM)):
+            for name, pieces, stops in (("in the turn", hard, True), ("around it", near, False)):
+                for piece in pieces[::3]:
+                    x, y, way = (float(plan[q][int((piece + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+                    with self.subTest(name, piece=int(piece)):
+                        self.assertEqual(stops, backs_up(driver, [(x, y, way)]))
 
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
@@ -293,6 +306,15 @@ def planned(name: str, room: float | None = None) -> tuple[np.ndarray, np.ndarra
     near = np.array([np.hypot(*(board.mid - q).T).argmin() for q in middle])
     side = ((middle - board.mid[near]) * board.normal[near]).sum(1)
     return np.array(plan["tight"]), np.minimum(board.half_left[near] - side, board.half_right[near] + side), np.array([way.X, way.Y, plan["v"]])
+
+
+def in_front_of_the_u_turn() -> tuple[race_driver.RaceDriver, sim.Board]:
+    """Returns a driver that has learned white board 1 and planned its race there, and the board."""
+    driver, board = knows("white1")
+    driver.stops[0] = [9.0, driver.limits()[0] / race_driver.SPARED]               # it has measured its circle to the left: just as the table says
+    for _ in driver.best_way(4, driver.g):
+        pass
+    return driver, board
 
 
 def into_the_u_turn(driver: race_driver.RaceDriver, board: sim.Board, least: tuple[float, float]) -> list[tuple[float, float, float]]:

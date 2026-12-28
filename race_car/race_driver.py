@@ -135,7 +135,7 @@ LATE_CM = 20.0                              # the dashes leave the picture in a 
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 # but what it believes about its place and the line can be 2 to 3 cm wrong next to such a turn (the lens beside the middle of the car, an inner line that never was in a picture, the edge of the ink). Hand-drawn white board, simulation of 28 Dec:
 # the way pressed itself against the line before the turn (down to 2.2 cm) to make the turn wider, and in the turn it stopped when it was 1.5 cm from the outer line: there it was over the line already. So on a road with such a turn
-TIGHT_LEAST = 3.5         # the way of the middle of the car never comes nearer to a line than this (cm)
+TIGHT_LEAST, TIGHT_OVER = 3.5, -2.5         # the way of the middle of the car never comes nearer to a line than this (cm); and in the turn itself, where it has to stop and back up in any case, it stops so far before the outer line (cm, minus = before it) instead of OVER
 GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
 RAIL_S, RAIL_CM, RAIL_LAG = 0.25, (2.5, 7.0), 0.10     # first lap, the solid lines beside the car: seen so lately (s); after so many cm more as the road wants it the car must still be able to turn away, and once it turns away: after so many; the wheels need so long (s)
 RAIL_SHARE, RAIL_ROOM, RAIL_OVER = 0.8, 0.4, 1.0       # with so much of its tightest bend; so far inside the line the middle of the car has to stay (cm); further over it than this: another rule
@@ -706,7 +706,8 @@ class RaceDriver:
             turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
             if abs(self.k_way) > 0.8 * self.tightest()[turn < 0] * min(grip(max(v, 0.0)), 1.0):      # nearly as tightly as it can at this speed
                 s, side, a = self.on(road, x, y, th)
-                over, last = (OVER, LAST) if road["tight"][int(s * road["scale"] / STEP) % len(road["v"])] else (SAVE, SAVE_LAST)      # a turn that is tighter than the car can, or any other bend: does it still fit from here?
+                j = int(s * road["scale"] / STEP) % len(road["v"])
+                over, last = (TIGHT_OVER if road["hard"][j] else OVER, LAST) if road["tight"][j] else (SAVE, SAVE_LAST)      # a turn that is tighter than the car can (hard), the road around it (tight), or any other bend: does it still fit from here?
                 far, at = self.swing(road, x, y, th, turn, 40.0, over, max(v, 0.0))
                 if far > over and at is not None and at < abs(v) * BRAKE_S + last:
                     self.back = dict(t=t, turn=turn, at=None, stuck=False, tight=True)
