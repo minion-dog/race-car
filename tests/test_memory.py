@@ -14,7 +14,7 @@ import lane
 import line
 import place
 import sim
-from moments import known_ring
+from moments import HALF_CM, known_ring
 from moved import Way
 from runs import KNOCKED, LAB, NEW, PEN_RUNS_ON
 from simulations import background, drive_twice, lift_car, lose_place, other_board, start_again
@@ -37,7 +37,7 @@ TURNS = "pink", "white1"            # boards with tight turns
 ASIDE_CM, TURNED = 5.0, 0.4         # after a tight turn without a dash in the picture it believes to be so far beside its true place (cm), and to look so much away from its true direction (rad)
 FOUND_S = 2.0                       # so soon it must know its place again (s)
 RACE_V, FRAME_S = 40.0, 1 / 29      # it drives on meanwhile (cm/s); a picture every so many seconds
-HALF_CM, PIXEL = 6.0, 1.0           # from the dashes to the solid lines (cm); so exactly a mark is seen in the picture (pixels)
+PIXEL = 1.0                         # so exactly a mark is seen in the picture (pixels)
 
 # =====================================================================
 # PUBLIC

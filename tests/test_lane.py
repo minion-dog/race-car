@@ -9,12 +9,12 @@ import numpy as np
 
 import helpers  # noqa: F401  # sets the paths
 import lane
+from moments import GAP_CM, HALF_CM, remembers
 
 # =====================================================================
 # CONSTANTS
 # =====================================================================
 
-GAP_CM, HALF_CM = 4.5, 6.0          # from the middle of one dash to the next, and from the dashes to the solid lines (cm)
 NOW = 1000.0                        # the clock of the car (s)
 TIGHT_CM, GENTLE_CM = (12.0, 20.0), 40.0                            # radius of two tight turns and of a gentle bend (cm)
 PAST_CM, MOST_BEND = 12.0, 0.04     # so far past the last dash is looked at; there the road is a guess, and it must not bend more than this (1/cm)
@@ -79,10 +79,9 @@ class SolidLineTest(unittest.TestCase):
 
 def seen(dashes: np.ndarray, at: float) -> lane.Lane:
     """Returns the memory of a car in its first lap that has surely seen these dashes, one after the other. at = its place on the road, cm from the first dash."""
-    own, n = lane.Lane(), len(dashes)
-    own.p, own.s = np.array(dashes, float), np.r_[0.0, np.cumsum(np.hypot(*np.diff(dashes, axis=0).T))]
-    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
-    own.gap, own.half, own.quality, own.at, own.car.t = GAP_CM, [HALF_CM, HALF_CM], 1.0, at, NOW
+    own = lane.Lane()
+    remembers(own, dashes, np.r_[0.0, np.cumsum(np.hypot(*np.diff(dashes, axis=0).T))], at)
+    own.car.t = NOW
     return own
 
 

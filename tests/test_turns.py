@@ -22,7 +22,7 @@ import car_model
 import lane
 import race_driver
 import sim
-from moments import knows
+from moments import AFTER_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle, knows, remembers
 from simulations import WHEELS_CM, background, hang_in_a_turn
 
 # =====================================================================
@@ -37,13 +37,10 @@ RATE = 25                           # places of the car a second
 EXACT = 0.02                        # so exactly the circle must be measured (share)
 FAR_CM = 60.0                       # so far the car drives in a circle: more than half of a round
 LEFT_OVER = 0.25                    # and then less than this share of its first mistake may be left: of the 8 % of 27 Dec that is 2 %
-STEP_CM = 0.1                       # the made-up roads have a point every so many cm
 FREE_S = 1.0                        # so soon the car must drive again after it hung on something: earlier than it would back up
 HANGS = {name: background(hang_in_a_turn, 1, name) for name in ("white1", "pink")}               # the two boards of the lab with U-turns
 SHARP = 8.0, 8.5, 9.0               # turns that are sharper than the car can: radius of the middle of the road (cm)
 NOT_WIDER, NO_ROAD = 1.03, 7.4      # the believed radius may be 3 % too large at the most, and never smaller than this: no board has such a road (cm)
-GAP_CM, HALF_CM = 4.5, 6.0          # from the middle of one dash to the next, and from the dashes to the solid lines (cm)
-BEFORE_CM, AFTER_CM = 45.0, 25.0    # straight road before and behind the turn (cm)
 MORE_CM = 0.25                      # so much more room to the lines the path must have around a too tight turn: half of what the program asks for
 EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
@@ -118,8 +115,7 @@ class SharpTurnTest(unittest.TestCase):
             with self.subTest(f"radius {radius} cm"):
                 x, y, _ = half_circle(radius)
                 at = np.arange(2.0, len(x) * STEP_CM, GAP_CM)
-                points = np.stack([np.interp(at / STEP_CM, np.arange(len(x)), q) for q in (x, y)], 1)
-                bend = lane.curve(at, points, np.full(len(at), 0.2), at[0], at[-1], 0.5, 1.15 * GAP_CM)[3]
+                bend = lane.curve(at, dashes_of(x, y, at), np.full(len(at), 0.2), at[0], at[-1], 0.5, 1.15 * GAP_CM)[3]
                 self.assertLess(1 / np.abs(bend).max(), NOT_WIDER * radius)
                 self.assertGreater(1 / np.abs(bend).max(), NO_ROAD)
 
@@ -196,23 +192,14 @@ def driven(steer: int = LEFT, gas: int = WEAK, v: float = SPEED, far: float = FA
     return driver
 
 
-def half_circle(radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Returns the middle of a road that is straight, turns to the right by half a circle and is straight again: x, y (cm) and the direction, a point every STEP_CM."""
-    bend = np.r_[np.zeros(int(BEFORE_CM / STEP_CM)), np.full(int(math.pi * radius / STEP_CM), -1 / radius), np.zeros(int(AFTER_CM / STEP_CM))]
-    way = np.cumsum(bend) * STEP_CM
-    return np.cumsum(np.cos(way)) * STEP_CM, np.cumsum(np.sin(way)) * STEP_CM, way
-
-
 def swings_out(radius: float) -> float:
     """The real driver in the warm-up lap and the car of the simulator on such a road. The driver knows where the dashes and the car are, it needs no pictures. Returns how far the middle of the car comes
     to the outer side of the dashes at the most (cm)."""
     x, y, way = half_circle(radius)
     at = np.arange(1.0, len(x) * STEP_CM, GAP_CM)
-    n, driver = len(at), race_driver.RaceDriver()
+    driver = race_driver.RaceDriver()
     own, driver.running, driver.n_see, driver.road = driver.lane, True, 0, None
-    own.p, own.s = np.stack([np.interp(at / STEP_CM, np.arange(len(x)), q) for q in (x, y)], 1), at.copy()
-    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
-    own.gap, own.half, own.quality, own.at = GAP_CM, [HALF_CM, HALF_CM], 1.0, 10.0
+    remembers(own, dashes_of(x, y, at), at, 10.0)
     car, t, out, near = car_model.new(own.at, 0.0, 0.0, v=SPEED), 1000.0, 0.0, 0
     while near < len(x) - AFTER_CM / STEP_CM and t < 1010.0:
         own.X[:5], own.car.t = [car[q] for q in ("x", "y", "th", "v", "k")], t
@@ -235,14 +222,12 @@ def in_a_turn(radius: float, seen: int, side: int, aside: float) -> race_driver.
     """Returns the driver in its warm-up lap, in the middle of a turn: radius in cm, side 1 = to the left, -1 = to the right. It needs no pictures: it has seen six dashes behind it, and one 4.5 cm ahead that lies
     `aside` cm too far on the outer side. In the picture there are `seen` dashes."""
     driver, at = race_driver.RaceDriver(), np.arange(-5, 2) * GAP_CM
-    n, own, way = len(at), driver.lane, at / radius
+    own, way = driver.lane, at / radius
     x, y = radius * np.sin(way), radius * (1 - np.cos(way))
     x[-1], y[-1] = x[-1] + aside * math.sin(way[-1]), y[-1] - aside * math.cos(way[-1])
     driver.running, driver.k_now, driver.cm, driver.marks = True, side / radius, 100.0, [None] * seen
     driver.turns.extend((NOW - k / RATE, side * SPEED / RATE / radius, SPEED) for k in range(20, -1, -1))
-    own.p, own.s = np.stack([x, side * y], 1), at + 30.0
-    own.L, own.n, own.hit, own.sure, own.miss = np.tile(np.eye(2) * 6.0, (n, 1, 1)), np.full(n, 9), np.ones(n), np.full(n, 9), np.zeros(n, int)
-    own.gap, own.half, own.quality, own.at = GAP_CM, [HALF_CM, HALF_CM], 1.0, 30.0
+    remembers(own, np.stack([x, side * y], 1), at + 30.0, 30.0)
     own.X[:5], own.car.t = [0.0, 0.0, 0.0, SPEED, side / radius], NOW
     own.where()
     driver.follow(NOW, NOW)
