@@ -306,14 +306,17 @@ class FirstLapTest(unittest.TestCase):
                 self.assertLess(now["seconds"], SOONER * older["seconds"], f"{now['story']}\n{older['story']}")
 
     def test_tc_drv_23_careful_again(self) -> None:
-        """TC-DRV-23: a car that had to back up drives the rest of its first lap with the slower speeds of its gear, on straights and in bends. So does one that learns its road once more in the middle of a race."""
+        """TC-DRV-23: a car that was off the road in its first lap, or hung on something, drives the rest of that lap with the slower speeds of its gear, on straights and in bends. So does one that learns its road once more in the middle of a race.
+
+        Until Race Car 17 every back-up did that, also a stop before the line. That one does not count any more: TC-DRV-26.
+        """
         slow, fast = race_driver.GEARS[race_driver.FIRST - 1]["learn"]
         for name, bend, usual in (("straight", 1e-6, fast), ("bend", CURVED, slow)):
             with self.subTest(name):
                 self.assertGreater(wants(bend), 1.2 * usual, "the first lap is not faster than before")
-                self.assertLessEqual(wants(bend, backs=1), fast)
-                self.assertLess(wants(bend, backs=1), wants(bend))
-                self.assertEqual(wants(bend, backs=1), wants(bend, again=True))
+                self.assertLessEqual(wants(bend, slips=1), fast)
+                self.assertLess(wants(bend, slips=1), wants(bend))
+                self.assertEqual(wants(bend, slips=1), wants(bend, again=True))
 
 
     def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
