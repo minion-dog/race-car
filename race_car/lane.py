@@ -67,9 +67,12 @@ WELL = 0.8                                                                      
 NEIGHBOUR = 11.0                                                                    # dashes nearer to each other than this need no solid line to show the road between them (cm)
 TIGHTEST = 7.5                                                                      # radius of the tightest bend the middle of a road has (cm)
 WIDEST = 14.5                                                                       # in a corner a solid line may run so far beside the dashes (cm)
+ON_CM, APART, BETTER, LAID = 4.0, 7.0, 5.0, 2.5                                     # the believed road against the one of a moment ago, from so many cm ahead of the rear axle on: another one if it lies so far beside it (cm); the old one must fit so much better to the map of scan.py; a dash that lies further beside it (cm) is none of it
 ENDS = 20.0                                                                         # a solid line that goes on is seen at least so far ahead of the camera (cm)
 BLIND_S = 1.5                                                                       # without a dash for no longer than this it still knows on which side of the solid line its road lies (s)
+LAID_S = 0.5                                                                        # so long the places that come from memory count when no solid line shows them again (s)
 TRUST = 0.3                                                                         # when fewer of the dashes near the car lie where they should, the road is not worth remembering
+GOOD = 0.5                                                                          # and it is kept for later only when more than so many of them do
 FAN = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)
 ZIG = np.array(FAN)                                                                    # cells across a line, the nearest first
 
@@ -397,6 +400,7 @@ class Lane:
         self.maybe = []                                                             # dashes that are not in the chain: place, seen in how many pictures, when
         self.guess = None                                                           # first idea where on the known track the car is: (cm of its own chain, cm of the track)
         self.trail = []                                                             # the way driven, picture by picture (map)
+        self.t_laid = -9.0                                                           # when the road was last laid on by memory (s)
         self.before = None                                                          # the dashes of the chain that was lost last, in driving order, and until when it was good
         self.since, self.strikes = 0.0, 0                                           # cm driven since the place on the track is known; how often it was wrong soon after
         self.fits, self.found, self.slips = np.full(5, 0.5), False, 0               # how well the pictures fit 2 dashes further back ... 2 further on; place found by find(); corrections
@@ -1103,6 +1107,54 @@ class Lane:
             k = D[:, 4] < 0.75
             self.scan.add(self.car.gone, self.car.bent, G[::2, ::2], x[k] + AHEAD, y[k])
 
+    def mend(self, x, y, known):
+        """The road that is believed now (a place every 0.5 cm, the first one 8 cm behind the car). Does it suddenly go somewhere else than a moment ago, does it not fit to the map of everything seen lately, and does the old
+        one fit? Then dashes were lost for a moment, or a seam in the floor was followed: the chain goes on along the old road. True: the road ahead is another one now"""
+        if self.ring is not None or self.G is None or len(self.p) < 3 or self.quality < TRUST:
+            return False
+        i, step = int(2 * (8.0 + ON_CM)), int(2 * scan.STEP)
+        a, b = self.to_car((x[i::step], y[i::step]))
+        n = min(int((max(known, 0.0) + 2.0 - ON_CM) / scan.STEP) + 1, 16, len(a))    # as far as something was seen of it, at most 34 cm
+        old = self.scan.recall(ON_CM)
+        if old is not None and len(a) > 5:
+            u, v = old
+            k = min(max(n, 6), len(u), len(a))
+            if np.hypot(a[:k] - u[:k], b[:k] - v[:k]).max() > APART:
+                half = [h for h in self.half if h] or [h for h in self.now if h] or [HALF]
+                half = sum(half) / len(half)
+                self.scan.ready(half)
+                worse, (cost, marks) = self.scan.judge(a[:k], b[:k], half, self.gap)[0], self.scan.judge(u[:k], v[:k], half, self.gap)
+                if worse > 0.0 > cost and worse - cost > BETTER:                     # both or none of them fit: the map does not know better
+                    self.lay_on(u, v, marks)
+                    return True
+        if n > 5 and self.quality > GOOD:
+            self.scan.keep(a[:n], b[:n])
+        return False
+
+    def lay_on(self, x, y, marks):
+        """The road goes on along these places. Dashes of the chain that lie beside it are out, those that it goes through come in"""
+        u, v = self.to_car(self.p.T)
+        off = np.hypot(u[:, None] - x, v[:, None] - y).min(1)
+        wrong = np.nonzero((u > x[0]) & (self.s > self.at) & (off > LAID))[0]
+        for q in range(len(self.p) - 1, int(wrong[0]) - 1 if len(wrong) else len(self.p), -1):
+            if len(self.p) > 3:
+                self.cut(q)
+        c, (u, v) = scan.STEP * np.arange(len(x)), self.to_car(self.p[-1])
+        i = int(np.hypot(u - x, v - y).argmin())
+        s = c + (self.s[-1] - c[i] if u > x[0] else self.at + ON_CM)                 # cm along the road for each of these places
+        for q, a, b in marks:
+            z = float(np.interp(q, c, s))
+            if z > self.s[-1] + 0.6 * self.gap:
+                w = np.array(self.car.world(a - AHEAD, b))
+                far, side, look, _ = spread(np.array([a - AHEAD]), np.array([b]))
+                self.add(len(self.p), w, self.info(far, side, look)[0], z)
+        wx, wy = self.car.world(x - AHEAD, y)
+        b = np.arange(int(math.ceil(s[0])), int(s[-1]) + 1)
+        r = np.interp(b, s, np.hypot(x - AHEAD, y))
+        self.fore[b % FORE_N] = np.stack([np.interp(b, s, wx), np.interp(b, s, wy), 1.0 / ((0.3 + 0.0012 * r * r) ** 2 + 0.3), np.full(len(b), self.car.t - FORE_S + LAID_S), b], 1)
+        self.fore[np.arange(b[-1] + 1, b[-1] + 60) % FORE_N, 2] = 0.0                # what was believed further on belongs to the wrong road
+        self.t_laid = self.car.t
+
     def follow_lines(self, walls, x, y, r, mine, t):
         """Each solid line is followed from where it lay in the picture before (or lies beside the known road) to where nobody saw a dash yet; the middle of the road is this line moved sideways by half a lane"""
         self.trace, self.between = [None, None], np.zeros(len(x), int)               # between the lines? 1 = yes, -1 = no: a piece of a line, or another lane, 0 = not known
@@ -1513,7 +1565,9 @@ class Lane:
         w = np.trace(np.linalg.inv(self.L[k] + np.eye(2) * 1e-3), axis1=1, axis2=2) + 0.05          # unsure places count less
         h = max(smooth, 1.15 * self.gap)
         if self.ring is None and len(self.s):                                        # the solid lines: in a hole between the dashes and past the last one they carry the road on
-            e = self.road(self.s[-1] - 1.0, at + ahead + 10)[0]
+            e, z = self.road(self.s[-1] - 1.0, at + ahead + 10)
+            if len(e) > 1 and self.car.t - self.t_laid < LAID_S and math.hypot(*(z[1] - self.p[-1])) > e[1] - self.s[-1] + 3.0:       # just laid on by memory, and the first place behind the last dash lies further away than the road to it is long: it does not go on from there, it is the end of a line beside it
+                e = e[:0]
             q, f, v = self.known(at - back - 10, e[-1] if len(e) else self.s[-1])
             real = self.n[k] > 0
             if real.sum() > 1:                                                       # between two dashes that are not far apart: a smooth curve from one to the other

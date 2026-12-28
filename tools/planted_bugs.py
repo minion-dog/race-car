@@ -231,6 +231,7 @@ BUGS = [
     Bug("The map from above does not turn with the car", "scan.py", [("self.th + bent, self.gone + abs(gone)", "self.th, self.gone + abs(gone)")], "TC-MAP-1"),
     Bug("The map gives back a road that the car has left", "scan.py", [("if r[i] > ON_IT:", "if False:")], "TC-MAP-2"),
     Bug("A road may cross a solid line", "scan.py", [(" + 4.0 * (d < 1.0)).sum())", ").sum())"), ("0.20 * np.maximum(half - 1.7 - d, 0.0) ** 2", "0.0")], "TC-MAP-3"),
+    Bug("The first lap believes the last picture, whatever it has seen before, as until Race Car 17", "race_driver.py", [("if found is not None and lane.mend(*found[0][:2], found[1]):", "if False:")], "TC-LAN-6"),
 ]
 
 # =====================================================================

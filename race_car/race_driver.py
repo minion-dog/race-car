@@ -1145,6 +1145,8 @@ class RaceDriver:
             self.say(t, near, road, goal, known - (lane.at - road["at"]), self.learns(), soon)
             return
         found = lane.path(8.0, FAR + 8.0)
+        if found is not None and lane.mend(*found[0][:2], found[1]):                 # it suddenly goes somewhere else, and that does not fit to what was seen: the old road
+            found = lane.path(8.0, FAR + 8.0)
         if found is None:
             self.note = (t, lane.X.copy(), None, None, "NO LINE")
             return

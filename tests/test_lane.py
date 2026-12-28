@@ -8,8 +8,9 @@ import unittest
 import cv2
 import numpy as np
 
-import helpers  # noqa: F401  # sets the paths
+import helpers  # noqa: F401  # sets the paths for the next three
 import lane
+import race_driver
 from moments import GAP_CM, HALF_CM, remembers
 
 # =====================================================================
@@ -34,6 +35,9 @@ LINE_ENDS_CM = 17.0                 # so far ahead of the rear axle the right li
 TURNED = 0.5                        # 18 cm further on the road has turned by 0.9. At least so much of it must be left in what the car believes (rad)
 BLIND_FOR_S = 0.3                   # for so long there was no dash of its road in the picture (s)
 OTHER_ROW = (12.0, 16.5, 21.0), 3.0 # another row of dashes: so far ahead of the rear axle, and so far behind the right line (cm)
+DRIVES = 25                         # the car drives 1 cm from picture to picture, for so many pictures
+ASTRAY = 8.0, 0.9                   # then everything that it believes more than so far ahead turns away to the left by this angle (cm, rad)
+LOOKS_CM = 24                       # so far ahead of the rear axle the test looks (cm). There the wrong road lies 12 cm beside the right one, and the solid line is 6 cm beside it
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
 # =====================================================================
@@ -138,6 +142,24 @@ class SolidLineTest(unittest.TestCase):
         self.assertGreater(own.p[:, 1].min(), -HALF_CM, f"cm to the left of its road: {own.p.round(1).tolist()}")
 
 
+class MemoryTest(unittest.TestCase):
+    """The map from above of the last half metre, scan.py, against what the car believes at this moment (R2, R5)."""
+
+    def test_tc_lan_6_the_old_road_goes_on(self) -> None:
+        """TC-LAN-6: the car has driven on a straight road and seen it well. Then its dashes are lost for a moment, and what it believes leads over the left line. The road of a moment ago fits to the map of the last half metre, and the new one does not: the old road goes on. A car without that map believes the wrong road.
+
+        The idea is the student's, 27 Dec: what the car has already understood of a turn it must not forget because of one bad picture.
+        """
+        for name, forgets in (("with the map", False), ("without it", True)):
+            with self.subTest(name):
+                driver, t = goes_straight_on()
+                self.assertLess(abs(beside(driver, t)), NEAR_CM, "it did not even believe the right road before")
+                leads_astray(driver.lane)
+                if forgets:
+                    driver.lane.new_map()
+                self.assertEqual(forgets, beside(driver, t) > HALF_CM)
+
+
 # =====================================================================
 # HELPERS
 # =====================================================================
@@ -149,6 +171,38 @@ def seen(dashes: np.ndarray, at: float) -> lane.Lane:
     remembers(own, dashes, np.r_[0.0, np.cumsum(np.hypot(*np.diff(dashes, axis=0).T))], at)
     own.car.t = NOW
     return own
+
+
+def goes_straight_on() -> tuple[race_driver.RaceDriver, float]:
+    """The car drives on a straight road in its first lap, and every picture shows the dashes and both lines. Returns the driver and the time (s)."""
+    driver = race_driver.RaceDriver()
+    own, driver.running = driver.lane, True
+    at = np.arange(-6, 20) * GAP_CM
+    remembers(own, np.stack([at[:8], np.zeros(8)], 1), at[:8] - at[0], -at[0])
+    own.car.t, own.X[3], ink = NOW, 1 / FRAME_S, two_lines()
+    for k in range(1, DRIVES + 1):
+        t, near = NOW + k * FRAME_S, at[(at - k > 7.0) & (at - k < 40.0)] - k
+        own.see(t, in_the_picture(np.stack([near, np.zeros(len(near))], 1)), (), ink, None, 0.0, 1.0)
+        driver.road = None
+        driver.follow(t, t)
+    return driver, t
+
+
+def leads_astray(own: lane.Lane) -> None:
+    """What the car believes of the road ahead turns away to the left, and the solid lines have not shown anything."""
+    (x, _), (ahead, angle) = own.X[:2], ASTRAY
+    far = own.p[:, 0] > x + ahead
+    along = own.p[far, 0] - x - ahead
+    own.p[far] = np.stack([x + ahead + along * np.cos(angle), along * np.sin(angle)], 1)
+    own.fore[:] = 0.0
+
+
+def beside(driver: race_driver.RaceDriver, t: float) -> float:
+    """Returns how far to the left of the right road the road lies that the driver follows now, LOOKS_CM ahead of its rear axle (cm)."""
+    driver.road = None
+    driver.follow(t, t)
+    road = driver.road[0]
+    return float(np.interp(driver.lane.X[0] + LOOKS_CM, road["x"], road["y"]))
 
 
 def in_the_picture(dashes: np.ndarray) -> np.ndarray:
