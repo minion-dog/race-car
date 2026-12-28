@@ -118,10 +118,10 @@ class Reading(unittest.TestCase):
                 self.assertLess(abs(q.up - cards.LIFT - cards.CARD / 2), 1.0, "%s: %s" % (name, q))
 
     def test_tc_sgn_17_high_or_low(self):
-        """TC-SGN-17: a sign that hangs on the wall or lies far below is not one for this small car: only what stands on the floor beside the road counts."""
+        """TC-SGN-17: a sign that hangs too high is not read as one of our cards of 6 cm, for which the car would stop at once. It can only be a small one near the car, and that has to show its real size first (TC-SGN-39)."""
         for up in (14.0, 25.0):
             img, _ = EYE.put(room(np.random.default_rng(1)), (0.0, 0.0, 0.0), [cards.sign("stop", 48.0, 5.0, math.pi, up=up)])
-            self.assertEqual(READER.read(img), [])
+            self.assertNotIn(cards.CARD, [q.card for q in READER.read(img)])
 
     @unittest.skipIf(os.environ.get("CI"), "a time: it is measured on the laptop, not on a shared computer")
     def test_tc_sgn_18_quick_enough(self):

@@ -16,9 +16,10 @@ import numpy as np
 AHEAD = 3.0                                            # the lens is so far ahead of the rear axle (cm)
 SIDE = 400                                             # pixels of one side of a drawing
 CARD, LIFT = 6.0, 0.8                                  # a sign is so wide and so high, and its lower edge is so far above the floor (cm)
-NAMES = "stop", "no_entry", "limit_30", "limit_60", "end", "light_red", "light_yellow", "light_green"
-WORDS = dict(stop="STOP", no_entry="NO ENTRY", limit_30="SPEED 30", limit_60="SPEED 60", end="END OF SPEED LIMIT", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
+NAMES = "stop", "no_entry", "limit_30", "limit_60", "end", "people", "bump", "light_red", "light_yellow", "light_green"
+WORDS = dict(stop="STOP", no_entry="NO ENTRY", limit_30="SPEED 30", limit_60="SPEED 60", end="END OF SPEED LIMIT", people="PEOPLE CROSS HERE", bump="BUMP AHEAD", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
 MEANS = dict(stop="stand 2 seconds, then go on", no_entry="stand until the sign is gone", limit_30="not faster than 30 cm/s", limit_60="not faster than 60 cm/s", end="as fast as you can again",
+             people="slow; if somebody stands beside this sign: wait until they have crossed", bump="slow until 30 cm behind the sign",
              light_red="stand (top lamp)", light_yellow="stand (middle lamp)", light_green="go (bottom lamp)")
 RED, BLUE, WHITE, BLACK, DARK = "#d21419", "#0046c8", "#f5f5f5", "#141414", "#2d2d2d"
 LAMPS = dict(light_red="#ff3228", light_yellow="#ffe13c", light_green="#50ff6e")
@@ -49,6 +50,11 @@ def write(text, x, y, wide, high, gap, thick, color):
     return out
 
 
+def triangle(k):
+    """A warning triangle with its tip at the top, k = how big (1 = as wide as the drawing), always around the same middle"""
+    return [(0.5, 0.62 - 0.56 * k), (0.5 + 0.485 * k, 0.62 + 0.28 * k), (0.5 - 0.485 * k, 0.62 + 0.28 * k)]
+
+
 def octagon(r):
     return [(0.5 + r * math.cos(math.pi * (k + 0.5) / 4), 0.5 + r * math.sin(math.pi * (k + 0.5) / 4)) for k in range(8)]
 
@@ -62,12 +68,22 @@ def parts(name):
     middle = 0.5, 0.5
     if name == "stop":                                 # the letters are as high as on the real sign, a third of it: small letters look like the white bar of "no entry" from afar
         return [("area", WHITE, octagon(0.535)), ("area", RED, octagon(0.51)), *write("STOP", 0.5, 0.5, 0.12, 0.29, 0.066, 0.058, WHITE)]
+    if name == "stop_hand":                            # the STOP sign of Israel: a white hand instead of the word
+        fingers = [("line", WHITE, 0.062, [(0.392 + 0.072 * k, top + 0.03), (0.392 + 0.072 * k, 0.6)]) for k, top in enumerate((0.27, 0.22, 0.23, 0.30))]
+        return [("area", WHITE, octagon(0.535)), ("area", RED, octagon(0.51)), ("area", WHITE, block(0.365, 0.5, 0.64, 0.76)), *fingers, ("line", WHITE, 0.065, [(0.61, 0.7), (0.71, 0.52)])]
     if name == "no_entry":
         return [("disc", WHITE, middle, 0.495), ("disc", RED, middle, 0.475), ("area", WHITE, block(0.18, 0.415, 0.82, 0.585))]
     if name in ("limit_30", "limit_60"):
         return [("disc", WHITE, middle, 0.495), ("disc", RED, middle, 0.475), ("disc", WHITE, middle, 0.335), *write(name[-2:], 0.5, 0.5, 0.18, 0.33, 0.11, 0.068, BLACK)]
     if name == "end":
         return [("disc", WHITE, middle, 0.495), ("disc", BLUE, middle, 0.475), ("disc", WHITE, middle, 0.335), ("line", BLUE, 0.13, [(0.26, 0.74), (0.74, 0.26)])]
+    if name in ("people", "bump"):                     # the warning triangles: somebody on a crossing, and a hump on the road
+        out = [("area", WHITE, triangle(1.0)), ("area", RED, triangle(0.965)), ("area", WHITE, triangle(0.60))]
+        if name == "bump":
+            return out + [("area", BLACK, arc(0.5, 0.755, 0.15, 0.135, 180, 360)), ("line", BLACK, 0.035, [(0.29, 0.757), (0.71, 0.757)])]
+        legs = [("line", BLACK, 0.042, [(0.505, 0.60), (x, 0.725)]) for x in (0.435, 0.57)]
+        arms = [("line", BLACK, 0.03, [(0.50, 0.50), (x, y)]) for x, y in ((0.43, 0.575), (0.57, 0.565))]
+        return out + [("disc", BLACK, (0.51, 0.435), 0.034), ("line", BLACK, 0.062, [(0.505, 0.50), (0.505, 0.60)]), *legs, *arms, *[("area", BLACK, block(x, 0.745, x + 0.055, 0.785)) for x in (0.29, 0.38, 0.47, 0.56, 0.65)]]
     if name in LAMPS:                                  # black box in a blue frame, three lamps, one shines
         a, b, c, d = FRAME
         out = [("area", WHITE, block(a - 0.02, b - 0.02, c + 0.02, d + 0.02)), ("area", BLUE, block(*FRAME)), ("area", BLACK, block(a + 0.115, b + 0.09, c - 0.115, d - 0.09))]
