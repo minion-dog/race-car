@@ -1,4 +1,4 @@
-"""The car stays inside the solid lines (TC-INS): R1. race_driver.py: guard(), crossing(), rails(). Moments made up without pictures, and SIMULATION: nothing here is a result of the real car.
+"""The car stays inside the solid lines (TC-INS): R4. race_driver.py: guard(), crossing(), rescue(), rails(). Moments made up without pictures, and SIMULATION: nothing here is a result of the real car.
 
 On 27 Dec Race Car 15 drove the best races so far. Once it came 1.4 cm over a line all the same: the race began in the middle of a sharp S-turn, 7 cm beside the planned way, and the car came back to that
 way without a look at the line.
@@ -141,7 +141,6 @@ class StopsBeforeTheLineTest(unittest.TestCase):
         for radius, start in LATE_IN_IT:
             with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
                 self.assertLess(first_time_round(radius, start, TO_THE_END_CM, 1.0)[0], -OUTER_ROOM_CM, "cm over the line")
-
 
     def test_tc_ins_12_not_backwards_without_pictures(self) -> None:
         """TC-INS-12: backwards no camera looks where the car goes. So while it backs up the throttle is off as soon as the last picture is 0.2 seconds old. With usual pictures it rolls on, and forwards it drives on through the same hole."""
