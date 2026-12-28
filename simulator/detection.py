@@ -1,12 +1,14 @@
 """What the program sees and wants, painted on the floor of the big camera picture (1280 x 720): the path it plans as a coloured carpet with arrows,
-the two edges of the road, and a frame round every dash it has found.
+the two edges of the road as see-through walls of red and white blocks, and a frame round every dash it has found.
 
     look = Look()
     look.draw(img, seen)        img is changed; seen = Engine.seen(): marks, edges, plan (x, y, speed), closed, pose, lens. What is missing or odd is left out
 
 Nothing here knows the true board. The road lies in the picture where the program believes it is: seen["pose"] is the car at the moment of this very picture,
 seen["lens"] how the camera sits as the program has measured it (without it: LENS of the simulator).
-Speed is said twice, because colours alone say nothing to some people: on every 7 cm of road one arrow = fast (green), two = medium (yellow), three close together = slow (red)"""
+The colour of the path is the speed that is planned there, from red over orange and yellow to green. It is said twice, because colours alone say nothing to some people:
+on every 7 cm of road one arrow = fast, two = medium, three close together = slow.
+The walls are bright at the road and fade away upwards; the one the car comes close to gets brighter and a bit higher. Their blocks are arrows that point the way"""
 import math
 from functools import lru_cache
 
@@ -21,13 +23,19 @@ FROM, FAR = -1.0, 95.0                                              # the paint 
 STEP, WIDER = 0.40, 0.055                                          # cm between the points of the carpet near the car, and so much more for every cm further away: near ones are big in the picture
 SPOTS = (np.exp(WIDER * np.arange(120)) - 1) * STEP / WIDER         # 0, 0.41, 0.85 ... cm: the points of a line as it is drawn
 HALF, RIM = 1.65, 0.28                                              # half its width = half the car; its brighter rim (cm)
-SLOW, FAST, TOPS = 0.55, 0.77, (36.0, 60.0)                         # share of the top speed of this lap: below the first one slow, above the second one fast; the top speed counts within these (cm/s)
-COLORS = np.array([(28, 20, 226), (0, 196, 255), (70, 196, 44)], np.float32)      # slow, medium, fast (BGR)
+SLOW, FAST, TOPS = 0.50, 0.95, (36.0, 60.0)                         # share of the top speed of this lap: at the first one it is all red, at the second one all green; the top speed counts within these (cm/s)
+COLORS = np.array([(32, 28, 232), (0, 106, 255), (0, 196, 255), (24, 214, 150), (84, 190, 20)], np.float32)      # from slow to fast (BGR)
 ARROWS, CELL = (3, 2, 1), 7.0                                       # slow, medium, fast: so many arrows on every piece of road of so many cm
 NEXT, LONG, WING = 1.75, 0.95, 1.15                                 # from arrow to arrow in a group, thickness of an arrow along the road, half its width (cm)
-SHADES = 6                                                          # so many steps from slow to medium, and from medium to fast
-TABLE = np.stack([np.interp(np.arange(2 * SHADES + 1) / SHADES, (0, 1, 2), q) for q in COLORS.T], 1)
+SHADES = 8                                                          # so many steps from slow to medium, and from medium to fast
+TABLE = np.stack([np.interp(np.arange(2 * SHADES + 1) / SHADES, (0, 0.5, 1, 1.5, 2), q) for q in COLORS.T], 1)
 TABLE, RIMS = TABLE.tolist(), (TABLE + 0.22 * (255 - TABLE)).tolist()      # the colours of the middle and of the rim
+HIGH, HIGHER, BLOCK = 2.7, 0.18, 3.0                                # the walls: so high (cm), so much more when the car is close (share), length of a block along the road
+BANDS = np.array([0, .06, .14, .24, .36, .50, .64, .80, 1.0])      # they are painted in so many steps of their height, every one a bit fainter than the one below it
+AT, CALM, CLOSE = (0, .10, .30, .60, 1), (.95, .74, .50, .20, 0), (1, .97, .84, .46, 0)      # share of the height; how much the wall covers there: the car is far from it, close to it
+SHINE, SHINES = (.55, .14, 0, 0, 0), (.80, .36, .08, 0, 0)          # and how much white light is on it
+BLOCKS = np.array([(255, 255, 255), (28, 16, 228)], np.float32)     # white and red (BGR)
+GAP, POINT = (0.4, 2.2), 1.25                                       # cm between car and edge: here the wall is brightest, from here on it is calm; so far (cm) the arrow of a block sticks out
 LINE = 0.24                                                         # the edges of the road: so wide (cm)
 BUTTONS = 662                                                       # below this row are the buttons
 COVERED = (134, 610, 96), (1128, 596, 112)                          # steering wheel and speedometer (middle, radius): frames under them would only disturb
@@ -133,8 +141,7 @@ def even(P):
 
 def pace(v, top):
     """Speeds (cm/s) as numbers from 0 = slow over 1 = medium to 2 = fast"""
-    lo, hi = SLOW * top, FAST * top
-    return np.interp(np.nan_to_num(v), (lo - 0.05 * top, lo + 0.05 * top, hi - 0.05 * top, hi + 0.05 * top), (0, 1, 1, 2))
+    return np.interp(np.nan_to_num(v), (SLOW * top, FAST * top), (0, 2))
 
 
 def kind(x):
@@ -188,6 +195,10 @@ class Look:
         self.a, self.b = (np.zeros((self.h, self.w), np.float32) for _ in range(2))
         self.up = np.repeat((np.clip(np.arange(self.h) / FADE, 0, 1) ** 1.2 / 255).astype(np.float32)[:, None], self.w, 1)
         self.of, self.empty, self.marks, self.way, self.old = None, True, [], 0.0, None
+        self.near, self.rows = {}, (0, 0)                              # how close the car is to each edge, 0 to 1; the walls fill these rows
+        self.small = np.zeros((self.h // 2, self.w // 2, 4), np.uint8)      # the walls are painted at half the size: a quarter of the work, and it makes their steps smooth
+        self.walls, self.much, self.rest = np.zeros((self.h, self.w, 3), np.uint8), *(np.zeros((self.h, self.w), np.float32) for _ in range(2))
+        self.rise = np.repeat((np.clip(np.arange(self.h // 2) / 4, 0, 1) / 255).astype(np.float32)[:, None], self.w // 2, 1)
 
     def draw(self, img, seen):
         """The paint over the picture"""
@@ -199,11 +210,15 @@ class Look:
         if not self.empty:
             part = img[TOP:]
             cv2.blendLinear(self.color, part, self.a, self.b, dst=part)
+        a, b = self.rows
+        if b > a:
+            part = img[TOP + a:TOP + b]
+            cv2.blendLinear(self.walls[a:b], part, self.much[a:b], self.rest[a:b], dst=part)
         return img
 
     def paint(self, seen):
         """Works out the paint of a new picture"""
-        self.empty = True
+        self.empty, self.rows = True, (0, 0)
         q = numbers(seen.get("lens"), 7)
         self.lens = q if q and 50 < q[0] < 5000 and 0.05 < q[1] < 1.5 and 0.5 < q[6] < 50 and abs(q[4]) < 0.5 else sim.LENS
         self.marks = self.found(seen.get("marks"), self.lens)
@@ -225,7 +240,12 @@ class Look:
         self.way += min(math.hypot(pose[0] - self.old[0], pose[1] - self.old[1]), 10.0) if self.old else 0.0
         self.old, closed, edges = pose, seen.get("closed") is True, seen.get("edges")
         self.carpet(points(seen.get("plan"), 3), pose, closed)
-        self.edges([points(E) for E in edges] if isinstance(edges, (list, tuple)) else [], pose, closed)
+        edges = [points(E) for E in edges] if isinstance(edges, (list, tuple)) else []
+        lines = [None if E is None else self.line(E, pose, closed) for E in edges]
+        self.edges(lines)
+        runs = [q for n, E in enumerate(edges[:4]) for q in self.wall(n, E, lines[n], closed)]
+        if runs:
+            self.build(runs)
 
     # ---- shapes on the floor
     def corners(self, a, b):
@@ -284,22 +304,29 @@ class Look:
         self.fill(list(Q + low), INK, 185)
         self.fill(list(Q), WHITE, 250)
 
-    def edges(self, lines, pose, closed):
+    def line(self, E, pose, closed):
+        """One edge of the road from the car on: (how near it comes to the camera, [(its points, cm of the whole edge at the first of them)] a new piece after every hole), or None"""
+        got = ahead(before(E, pose), closed)
+        if got is None:
+            return None
+        P, first = got
+        d = np.hypot(P[1:, 0] - P[:-1, 0], P[1:, 1] - P[:-1, 1])
+        s, cut, out = np.concatenate([[0.0], np.cumsum(d)]), np.nonzero(d > 8.0)[0] + 1, []      # holes: there it knows nothing
+        for a, b in zip([0, *cut], [*cut, len(P)]):
+            q = P[a:b].copy()
+            for _ in range(2):
+                if len(q) > 4:
+                    q[1:-1] = 0.25 * q[:-2] + 0.5 * q[1:-1] + 0.25 * q[2:]
+            q = even(q) if len(q) > 1 else None
+            if q is not None:
+                out.append((q, first + float(s[a])))
+        return float(np.hypot(P[:, 0], P[:, 1]).min()), out, float(P[0, 0])
+
+    def edges(self, lines):
         """Thin white lines where the program believes the edges of the road are, with a dark seam: seen on white paper too"""
         dark, white = [], []
-        for E in lines:
-            got = None if E is None else ahead(before(E, pose), closed)
-            if got is None:
-                continue
-            P = got[0]
-            holes = np.abs(P[1:] - P[:-1]).max(1) > 8.0             # there it knows nothing
-            for P in np.split(P, np.nonzero(holes)[0] + 1) if holes.any() else (P,):
-                for _ in range(2):
-                    if len(P) > 4:
-                        P[1:-1] = 0.25 * P[:-2] + 0.5 * P[1:-1] + 0.25 * P[2:]
-                P = even(P) if len(P) > 1 else None
-                if P is None:
-                    continue
+        for got in lines:
+            for P, _ in got[1] if got else ():
                 i, j = front(P)
                 if j - i > 1:
                     for (L, R), to in zip(self.sides(P[i:j], LINE, LINE / 2), (dark, white)):
@@ -307,6 +334,70 @@ class Look:
         for shapes, color, alpha in ((dark, INK, 90), (white, WHITE, 240)):
             for q in shapes:                                        # one by one: where two cross, both stay
                 self.fill([q], color, alpha)
+
+    # ---- the walls on the edges
+    def wall(self, n, E, got, closed):
+        """A see-through wall of red and white blocks on one edge of the road: its pieces, the farthest first"""
+        if got is None:
+            self.near.pop(n, None)
+            return []
+        gap = got[0] - HALF
+        want = min(max((GAP[1] - gap) / (GAP[1] - GAP[0]), 0.0), 1.0)
+        near = self.near[n] = self.near.get(n, want) + 0.3 * (want - self.near.get(n, want))      # it brightens within some pictures, it does not flicker
+        lap = float(np.hypot(E[1:, 0] - E[:-1, 0], E[1:, 1] - E[:-1, 1]).sum() + math.hypot(E[0, 0] - E[-1, 0], E[0, 1] - E[-1, 1])) if closed else 0.0
+        block = lap / (2 * max(round(lap / BLOCK / 2), 1)) if closed else BLOCK      # a lap has an even number of blocks: red and white in turn all the way round
+        more = 0.0 if closed or not got[1] else self.way + got[2] - got[1][0][1]      # an open road is counted from where the car began
+        runs = [q for P, first in got[1] if block > 0.5 for q in self.blocks(P, first + more, block, min(HIGH * (1 + HIGHER * near), 0.85 * self.lens[6]))]
+        return [(Q, red, near) for Q, red in runs[::-1][-3:]]        # more than three pieces of one wall are never of use
+
+    def blocks(self, P, first, block, high):
+        """The blocks that stand on a line: [(places in the picture: steps of the height x points along the road x 2, is the first one red)], a new piece wherever the wall turns back in the picture"""
+        i, j = front(P)
+        if j - i < 2:
+            return []
+        s, P = SPOTS[i:j], P[i:j]
+        k, m = math.floor((first + s[0]) / block) - 1, math.ceil((first + s[-1]) / block) + 1
+        x = (k + np.arange(3 * (m - k) + 1) / 3) * block - first
+        u = BANDS[:, None]
+        at = np.clip(x + POINT * (1 - np.abs(2 * u - 1)), s[0], s[-1])
+        v, w = project(np.interp(at, s, P[:, 0]), np.interp(at, s, P[:, 1]), (*self.lens[:6], self.lens[6] - u * high, *self.lens[7:]))      # higher up on the wall = as if the camera were so much lower
+        Q = np.floor(np.clip(np.stack([16 * v + 0.25, 16 * w - 8 * TOP + 0.25], 2), -64000, 64000)).astype(np.int32)      # in 1/16 of the pixels of a sheet of half the size
+        way = Q[0, 3::3, 0] - Q[0, :-3:3, 0]
+        there = np.nonzero(way)[0]
+        if not len(there):
+            return []
+        turns = [0, *(there[1:][np.diff(np.sign(way[there])) != 0]).tolist(), len(way)]
+        return [(Q[:, 3 * a:3 * b + 1], (k + a) % 2 != 0) for a, b in zip(turns[:-1], turns[1:]) if b > a]
+
+    def build(self, runs):
+        """Paints the walls: every step of their height, the highest and faintest first"""
+        high, wide, low, up = self.h // 2, self.w // 2, self.h // 2, 0
+        self.small[:] = (255, 255, 255, 0)
+        for Q, red, near in runs:
+            X = np.stack([Q[:, :-3:3], Q[:, 1:-2:3], Q[:, 2:-1:3], Q[:, 3::3]], 2)      # steps of the height x blocks x four points along the road
+            least, most = X.min((0, 2)), X.max((0, 2))
+            see = np.nonzero((most[:, 0] >= 0) & (least[:, 0] < 16 * wide) & (most[:, 1] >= 0) & (least[:, 1] < 16 * high))[0]
+            if not len(see):
+                continue
+            low, up = min(low, int(least[see, 1].min()) // 16 - 1), max(up, int(most[see, 1].max()) // 16 + 2)
+            X, odd = X[:, see], (see + red) % 2 == 1
+            cover, shine = ([(1 - near) * p + near * q for p, q in zip(*w)] for w in ((CALM, CLOSE), (SHINE, SHINES)))
+            for j in range(len(BANDS) - 1, 0, -1):
+                u = (BANDS[j] + BANDS[j - 1]) / 2
+                light, alpha = float(np.interp(u, AT, shine)), 255 * float(np.interp(u, AT, cover))
+                S = np.concatenate([X[j], X[j - 1][:, ::-1]], 1)
+                for color, mine in zip(BLOCKS + light * (255 - BLOCKS), (S[~odd], S[odd])):
+                    if len(mine):
+                        cv2.fillPoly(self.small, list(mine), (*color.tolist(), alpha), cv2.LINE_8, 4)
+        low, up = max(low, 0), min(up, high)
+        if up - low < 2:
+            return
+        part, size = self.small[low:up], (self.w, 2 * (up - low))
+        much = cv2.multiply(cv2.extractChannel(part, 3), self.rise[low:up], dtype=cv2.CV_32F)
+        self.rows = a, b = 2 * low, 2 * up
+        cv2.resize(cv2.cvtColor(part, cv2.COLOR_BGRA2BGR), size, dst=self.walls[a:b], interpolation=cv2.INTER_LINEAR)
+        cv2.resize(much, size, dst=self.much[a:b], interpolation=cv2.INTER_LINEAR)
+        cv2.addWeighted(self.much[a:b], -1.0, self.much[a:b], 0.0, 1.0, dst=self.rest[a:b])
 
     # ---- the dashes it has found
     def found(self, marks, lens):
