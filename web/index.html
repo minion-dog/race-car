@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Race Car: beat the bot</title>
+<meta name="description" content="A simulation of our self-driving toy car: drive one minute against the programs that drive it by themselves.">
+<meta name="theme-color" content="#101c29">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="scene" aria-label="The car on the board, in 3D"></canvas>
+<div id="shade"></div>
+<div id="tags" aria-hidden="true"></div>
+
+<div id="hud" hidden>
+  <div id="counts">
+    <div class="plate"><b id="laps">0.00</b> LAPS</div>
+    <div class="plate"><b id="time">60.0</b> S LEFT</div>
+  </div>
+  <div id="bar">
+    <div class="track"><i id="done"></i><svg class="flag" viewBox="0 0 12 12" aria-hidden="true"><path fill="#fff" d="M0 0h12v12H0z"/><path d="M0 0h3v3H0zM6 0h3v3H6zM3 3h3v3H3zM9 3h3v3H9zM0 6h3v3H0zM6 6h3v3H6zM3 9h3v3H3zM9 9h3v3H9z"/></svg></div>
+    <div id="marks"></div>
+    <div class="plate small">SIMULATION</div>
+  </div>
+  <canvas id="map" aria-label="Map of the board"></canvas>
+  <div id="buttons">
+    <button id="view" type="button">VIEW: <span>BEHIND</span></button>
+    <button id="next" type="button" hidden>NEXT CAR</button>
+    <button id="exit" type="button">EXIT</button>
+  </div>
+  <div id="hint" class="plate"></div>
+  <div id="warn" role="alert" hidden>
+    <svg viewBox="0 0 64 58" aria-hidden="true"><path d="M32 3 61 54H3z" fill="#d3202b" stroke="#fff" stroke-width="4" stroke-linejoin="round"/><path d="M29 20h6l-1.4 18h-3.2z" fill="#fff"/><circle cx="32" cy="45" r="3.4" fill="#fff"/></svg>
+    <strong>WARNING</strong><span>OFF THE ROAD</span>
+    <button id="back" type="button">BACK ON THE ROAD <kbd>R</kbd></button>
+  </div>
+  <div id="steer" class="pad" aria-label="Steering: slide left and right"></div>
+  <div id="gas" class="pad" aria-label="Throttle: hold, slide up for faster, down for slower and back"></div>
+  <svg id="wheel" viewBox="-100 -100 200 200" aria-hidden="true">
+    <g id="turned">
+      <path d="M-62 62A88 88 0 1 1 62 62L40 74H-40Z" fill="none" stroke="#0b2f5e" stroke-width="25" stroke-linejoin="round"/>
+      <path d="M-62 62A88 88 0 1 1 62 62L40 74H-40Z" fill="none" stroke="#1f7de0" stroke-width="18" stroke-linejoin="round"/>
+      <path d="M-81 -34A88 88 0 0 1 -57 -67M81 -34A88 88 0 0 0 57 -67" fill="none" stroke="#0f4f9e" stroke-width="18"/>
+      <path d="M-13 -87A88 88 0 0 1 13 -87" fill="none" stroke="#ffcf33" stroke-width="18"/>
+      <path d="M-78 -8 -26 -16V14L-74 30ZM78 -8 26 -16V14L74 30ZM-14 24H14L22 68H-22Z" fill="#17283b" stroke="#0a1622" stroke-width="3" stroke-linejoin="round"/>
+      <circle r="31" fill="#122a45" stroke="#1f7de0" stroke-width="5"/>
+      <path d="M6 -19-13 4H-2L-6 19 13 -4H2Z" fill="#ffcf33"/>
+    </g>
+  </svg>
+  <div id="lever" aria-hidden="true"></div>
+  <svg id="gauge" viewBox="-100 -100 200 200" aria-hidden="true">
+    <circle r="72" fill="#0d1926" fill-opacity=".82" stroke="#9fe04a" stroke-width="2.5"/>
+    <g id="ticks"></g>
+    <text id="gear" y="-30" class="amber">GEAR 3 of 6</text>
+    <text id="speed" y="22">0.0</text>
+    <text y="46" class="unit">km/h</text>
+  </svg>
+</div>
+
+<main id="start">
+  <p class="plate small">SIMULATION</p>
+  <h1>Beat the bot</h1>
+  <p id="lead">Our toy car drives by itself. Here you get the same car, for one minute. Most laps win.</p>
+  <h2>Board</h2>
+  <div id="boards" role="radiogroup" aria-label="Board"></div>
+  <h2>Rivals</h2>
+  <div id="rivals"></div>
+  <h2>Light</h2>
+  <div id="light" class="two" role="radiogroup" aria-label="Light"><button type="button" role="radio" data-night="0">DAY</button><button type="button" role="radio" data-night="1">NIGHT</button></div>
+  <div id="go"><button id="drive" type="button" class="first">DRIVE</button><button id="watch" type="button">WATCH THE BOTS</button></div>
+  <p id="foot">The bots are simulated races of our program; on a real board it sees only through its camera. <a href="https://github.com/minion-dog/race-car">The code</a> <button id="install" type="button" hidden>INSTALL AS AN APP</button></p>
+</main>
+<figure id="qr" hidden><img src="qr.svg" alt="QR code of this page" width="132" height="132"><figcaption>Point your phone here</figcaption></figure>
+
+<section id="end" aria-live="polite" hidden>
+  <p class="plate small">SIMULATION</p>
+  <h1 id="verdict"></h1>
+  <table><thead><tr><th></th><th>Car</th><th>Laps</th><th>Best lap</th><th>Off the road</th></tr></thead><tbody id="table"></tbody></table>
+  <p id="record"></p>
+  <div id="again"><button id="once" type="button" class="first">AGAIN</button><button id="other" type="button">OTHER BOARD</button></div>
+</section>
+
+<script src="car.js"></script>
+<script src="boards.js"></script>
+<script src="ghosts.js"></script>
+<script src="scene.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,25 @@
+# Puts the web version (the folder web/) on GitHub Pages. Only when somebody presses "Run workflow" on the page Actions: a push alone never publishes anything.
+# Once before the first time: Settings, Pages, Source = GitHub Actions.
+name: pages
+on: workflow_dispatch
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.out.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir site && cp web/*.html web/*.css web/*.js web/*.png web/*.svg web/*.webmanifest site/       # without the tests
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: out
+        uses: actions/deploy-pages@v4
