@@ -254,6 +254,7 @@ BUGS = [
     Bug("It takes gear 6 with as little room as gear 5", "race_driver.py", [("EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 1.4 ", "EASY_FIRST, EASY_TOP, EASY_ROOM = 4, 6, 0.8 ")], "TC-TRN-19"),
     Bug("It stays in gear 6 after a lap that came too near to a line", "race_driver.py", [('leg["least"] <= CLEAN and not self.down:', 'leg["least"] <= -9.0 and not self.down:')], "TC-TRN-20"),
     Bug("It stays in gear 6 although it came over a line", "race_driver.py", [("if self.auto and self.gear > self.top and not self.down:", "if self.auto and self.gear > 9 and not self.down:")], "TC-TRN-20"),
+    Bug("Gear 6 is as slow as until Race Car 21", "race_driver.py", [('dict(name="flat out", learn=(22.0, 32.0), race=(53.0, 90.0))', 'dict(name="flat out", learn=(22.0, 32.0), race=(50.0, 85.0))')], "TC-TRN-21"),
 ]
 
 # =====================================================================
