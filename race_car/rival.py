@@ -18,7 +18,7 @@ import numpy as np
 
 from foresee import Foresee
 from line import AHEAD, BLOCK, FIT, MIDDLE, WIDER, turn_back
-from way import STEP
+from way import STEP, Way
 
 NOSE, TAIL, WIDE = 5.4, 1.6, 1.65                             # our car: from its rear axle to its nose, to its tail; half of its width (cm)
 LONG = 7.0                                                    # another car is so long; what is seen is taken for one, at least as wide as ours
@@ -30,6 +30,7 @@ START_V, START_ERR, JERKS, SWAYS = 20.0, 30.0, 300.0, 4.0     # what is believed
 SURE, GATE, MISSES = 2.5, 5.0, 3                              # it counts from so much "sure" on, all pictures together; the same thing is at most so far from where it should be (cm, + 3 times what is not known); so often it was somewhere else: begin anew
 AT_ONCE = 14.0                                                # so near before our nose (cm) two pictures are enough
 STANDS, STANDS_N = 6.0, 6                                     # slower than this after so many pictures: it stands
+PROVED_N, PROVED_V = 12, 2.0                                  # it drives, and does not stand: so many looks, and its speed is so many times more than what it may be wrong by
 CREEPS = 9.0, 12.0                                            # slower than the first and on average never faster than the second (cm/s): it stands too. No car drives so slowly, and far away everything looks a little nearer than it is: what stands seems to creep away from us
 CALMS_S = 0.7                                                 # what stands: its speed goes back to 0 about so fast, unless the looks say something else. Without that their errors add up, and now and then it seems to drive
 RESTS_S = 0.5, 0.2                                            # what has stood for so long (s) and then seems to drive still stands, until that has lasted so long: mostly it was our own place that moved. Before, passes were given up because of that
@@ -42,7 +43,7 @@ WEAVES_S, WEAVES = 3.0, (0.5, 1.5)                             # a car that weav
 GONE_S, GONE_CM, BESIDE_S = 0.5, 14.0, 3.0                    # not seen for so long though it should be in the picture: it is gone. So far behind our tail it is forgotten. Beside us nobody sees it: so long it is remembered
 SHORT, SHORT_S = 15, 2.0                                      # seen less often than this, and its speed is still not known: only a moment through a hairpin. Then it is taken to stand there. If the other car drove when it was seen for a longer time before, only for so long (s since it was seen last): it is far away by then
 STILL = 3.0, 0.25                                             # while our car is slower than this (cm/s) every picture is the same one: what the eyes do not find in it counts only so much
-STAYED = 1.0, 0.05, 0.5                                       # our car has not moved by more than so much (cm, rad) since the thing was seen: what stands would still be in the same place of the picture. That it is not counts so much (then it is gone after 1 s)
+STAYED = 1.0, 0.05, 1.5                                       # our car has not moved by more than so much (cm, rad) since the thing was seen: what stands would still be in the same place of the picture. That it is not counts so much (then it is gone after 0.3 s: on 28 Dec our car stood for 2 s behind nothing)
 LOST_S, LOST_CM = 2.0, (10.0, 5.0)                            # a new thing so soon after another one was given up, and so near to its place (along, across): it is the same one, its speed is known
 SEEN = 9.0, 45.0, 0.75                                        # it should be in the picture if its middle is so many cm in front of our rear axle, and not further to the side than this (rad)
 BESIDE_CM = 9.0                                               # it was beside us, nobody saw it, now it should be in the picture and is not: up to so many cm before our nose it is taken to be still beside us
@@ -55,35 +56,41 @@ BESIDE = 0.4                                                  # a thing so far b
 # the way around it
 KNOT, STEPS, BACK = 3, 81, 9                                  # a handle every so many steps of the way (2 cm); so many steps are looked at, so many of them behind the car
 REACH, NEAR = 75.0, 25.0                                      # it is worked out when our car reaches it within so many cm of way, or when it is so near (cm)
-APART, LINE = 1.0, 0.8                                        # room between the two cars, and from our middle to the solid line: at least (cm)
+APART, LINE = 0.6, 2.1                                        # room between the two cars, and from our middle to the solid line: at least (cm)
 BENDY, BENDY_LINE = 5.0, 5.0                                  # in bends the car does not keep to its way so well, and the learned road is not so exact: so much more room there to the other car and (past one that drives) to the line (cm for 1/cm)
 WIDE_ROAD = 3.0, 0.3, 1.5                                     # past a car that drives, on a road with more room than usual: of what is left between it and the line (cm, more than the first number) so much more is kept to the other car (share, at most cm)
-MORE_APART, MORE_LINE = 2.2, 1.5                              # so much more of it if it costs nothing: the other car first, its place is known less exactly than that of the line
+MORE_APART, MORE_LINE = 1.6, 1.2                              # so much more of it if it costs nothing: the other car first, its place is known less exactly than that of the line
 DRIVES_OFF = 12.0                                             # what stands may drive off just when we are beside it: where the road has room, our car stays out so much longer (cm)
-SHARE = 0.96                                                  # so much of the tightest bends
+REAL_CIRCLE = 19.5, 11.2                                      # the circle of the real car (cm) at 20 to 30 cm/s with the wheels at the left and at the right stop (28 Dec: 17 to 20, 10 to 12): never more is planned for a way around something, even if the car believes that it can
+SHARE = 0.9                                                  # so much of the tightest bends
 BEFORE, BEHIND, PER_V, PER_BEND = 1.5, 1.8, 0.04, 12.0        # beside each other = from so many cm before our nose reaches its tail to so many cm after our tail has left its nose (+ so many s of the speed difference; + so much for 1/cm of bend: there our car knows its own place less exactly)
 PAST = 4.0                                                    # so many cm behind our tail it is no longer thought of
 UNSEEN = 0.6, 8.0                                             # beside us nobody sees it: so much of what its place may be wrong by then is kept clear before and behind it (at most so many cm of error)
 W_BEND, W_TURN, W_HOME, W_MUST, W_LIKE, W_LIMIT = 2e4, 2e4, 0.4, 300.0, 4.0, 4e6      # prices: bends other than planned, turning the wheels, away from the planned way (cm2), too near to it or to the line (cm2), what is liked (cm2), more than the wheels can
 FIRST_ROUNDS, ROUNDS = 4, 2                                   # so often the handles are moved: for a new way, for the one of a picture before
-GOOD, STILL_GOOD = (0.7, 0.6, 1.03), (0.35, 0.2, 1.12)        # a pass begins with so much room beside the other car, to the line, and with so much of the tightest bend; it goes on with so much
+GOOD, STILL_GOOD = (0.4, 1.7, 0.97), (0.0, 0.7, 1.06)        # a pass begins with so much room beside the other car, to the line, and with so much of the tightest bend; it goes on with so much
 DOUBT, SURE_CM = 0.5, 0.35                                    # as long as its place across the road is not sure: so much more room for every cm of doubt beyond the usual one (cm)
 PATIENT = (1.5, 0.8), 3.0                                     # past a car that drives: it wants so much room at first, and so much after so many seconds behind it: there may come a better place
 LONGEST = 1.2, 2.0                                            # and no longer beside it than so many s: beside us nobody sees it, and on a normal road next to a fast car the pass came to nothing. The second number: with free road on the other side
-FREE = 1.5                                                    # from so much room between our middle and the line on (cm, more than LINE) our car can still give way: no better place will come, it need not be patient
+FREE = 1.5                                                    # from so much room between our middle and the line on (cm) our car can still give way: no better place will come, it need not be patient
 STAYS_S = 2.0                                                 # what stands (or creeps) now is looked at for so long as if it could still drive on as fast as usual
 UNSURE = 1.0, 0.06, 4.0                                       # nobody knows how fast it will drive: its place gets unsure by so much (cm/s, + this share of its speed, at most)
 HALF, TOUCH = 6.0, -1.2                                       # with so much overlap (cm) going on is shorter than dropping back; beside a thing that stands it goes on unless its way goes right through it (room between them, cm; in bends the room is counted with some reserve)
 BY_NOW = 3.0                                                  # the planned way led past a car that drives, with room, and now it comes too near to it: with less than this between our nose and its tail (cm), and beside its side, it is a pass already
 LATE = 0.25                                                   # beside us nobody sees it: so much of what it drove since then it may be further behind. Dropping back means braking to a stop: right before a car that is behind us already that would be a crash
-TIGHT = (0.35, 0.05, 1.12), 26.0                              # after a while behind a thing that stands: that is enough, slowly (cm/s)
+TIGHT = (0.1, 1.2, 1.0), 24.0                              # after a while behind a thing that stands: that is enough, slowly (cm/s)
 ENDS = -8.0                                                   # it begins if it is past the other car within the look ahead, or at least so far beside it (cm)
-LAST = (-0.3, -0.7, 1.3), 2.8, 0.1, 1.6, 4.0                  # and after so many seconds behind it (the second number) the better side has to do, in the end (so many seconds later: the last number) even if there is hardly any room; every second more it takes bends that are so much tighter than the wheels can really turn, up to this
+LAST = (-0.8, 0.5, 1.03), 1.2, 0.03, 1.12, 2.0                  # and after so many seconds behind it (the second number) the better side has to do, in the end (so many seconds later: the last number) even if there is hardly any room; every second more it takes bends that are so much tighter than the wheels can really turn, up to this
 FRESH_S, BAD_N = 0.2, 3                                       # what was found out about the other side is so long true; so many bad pictures: no pass
 SMOOTH, SHIFT = 0.045, 4.3                                    # to get out from behind a car that drives it takes about this bend (1/cm), and about so many cm sideways
 NARROW, NARROW_V = 1.1, ((30.0, 60.0), (24.0, 48.0))          # with less spare room than this (cm) it passes slower: so slowly (cm/s) with none, so fast with nearly enough; the same past a thing that stands
 FASTER = 16.0                                                 # but never less than so much faster than the other one, else it never ends
 STIFF = 6.0, 550.0                                            # the steering on the way around it: after how many cm it is back on it, about; price of changing the bend (line.py: FIRM, CALM)
+CALM_CM, CALM_V = 37.0, 28.0                                  # what stands, and what is new: from so many cm before it until we are past it our car drives at most so fast (cm/s). Before that it sped up for a pass, and swung over the line (28 Dec)
+SWING = 20.0, 48.0, 1.0, 12.0, 5                                # past a car that drives: so much faster than it, and at most so fast (cm/s), until our nose is beside it and our car is not so many cm further out than planned; but always so much faster than it (cm/s); planned: so many steps longer than until it is out
+FIRST_V, FIRST_CM = 20.0, 1.0                                 # first lap: past a thing that stands so fast (cm/s); so many cm before and after it our car is already (still) beside its way
+FIRST_ROOM, FIRST_LEAST = ((0.8, 1.9), (0.3, 1.9)), 0.0       # room to the thing and from our middle to the line (cm; 1.65 = the side of our car is on the line): at first, and after having stood behind it for FIRST_S. With less than the last number between the thing and our way it is in the way
+FIRST_S, FIRST_PRICE = 1.5, 25.0                              # s; price of being too near to the thing (cm2, as "out" in way.py)
 BACK_ON = 1.41 * STIFF[0]                                     # what it is beside its way now goes away about over so many cm
 BOOST = 1.17, 1.28, 80.0                                      # past a car that drives it may be a little faster than usual: speed, pull to the side (as part of what the gear allows), never more than this (cm/s)
 # behind it
@@ -91,10 +98,12 @@ INSIDE = 0.5                                                  # on the inside of
 GAP, GAP_STANDS, GAP_LEARN = 9.0, 16.0, (20.0, 14.0)          # nose to tail (cm): it drives, it stands (from 16 cm there is a way out at 84 % of the places of a narrow board, from 12 cm at 74 %, from 4 cm at 5 %), in the first lap (the dashes before it have to be seen)
 CLOSE, HARD = 1.0, 200.0                                      # while it swings out: until its nose is clear it could still stop behind it, so many cm, braking so hard (cm/s2)
 SLOWS, SOFTLY = 130.0, 3.5                                    # so hard it brakes for it (cm/s2); so much faster (slower) than it for every cm too far away (too near)
+JUST = 10.0, 0.7                                              # it drove a moment ago and seems to stand since less than so many s (the second number): it is taken to creep on so fast (cm/s). Our car stopped and started twice a second behind a slow car (28 Dec)
 ROLLING = 11.0, 5.5                                           # behind a car that drives it goes at least so fast (cm/s) as long as so much is between them (cm): once it stands it takes long to get going again. Nearer than that the floor before our nose is out of the picture: 1 cm looks like 4, and a car that just stopped seems to drive
 BRAKES, ROLLS_ON = 250.0, 0.04                                # and so hard it can (cm/s2), after so many s more
-PEEK_S, PEEK, PEEK_V = 1.0, 6.0, 15.0                         # it stands behind a thing that is out of the picture (behind a tight turn) for so long: it rolls nearer, up to so many cm before it, so fast (cm/s), until its camera sees that place
-WAIT_S = 1.5                                                  # so long it waits behind a thing that stands before it squeezes past
+PEEK_S, PEEK, PEEK_V = 0.5, 6.0, 15.0                         # it stands behind a thing that is out of the picture (behind a tight turn) for so long: it rolls nearer, up to so many cm before it, so fast (cm/s), until its camera sees that place
+PEEK_ON = 0.4, 10.0                                           # and when it still does not see that place: after so many s more it rolls on, so many cm for every s that it stands there. Mostly the other car has driven on, and nobody sees that from here
+WAIT_S = 0.4                                                  # so long it waits behind a thing that stands before it squeezes past
 ROLL_LONG, ROLL_FAST = (0.32, 0.40, 0.46), 100.0             # so long at most (s, the first, second, third time): with a car right before it, it hardly sees how fast it rolls. It gets faster by about so many cm/s2: then it knows which bend it is in, and the wheels go back as it came
 ROLL = (17.0, 22.0, 27.0), 13.0, 8                            # it stands too near to a thing that stands, and there is no way out: it rolls back until so much is between them (cm; the first, second, third time), at most so far, after so many pictures without a way out
 ROLL_BENDS = 0.0, 0.03, -0.03, 0.06, -0.06                     # as it came, or so much more to the left (right), 1/cm: it has to stay on the road
@@ -107,7 +116,7 @@ GUESS = 14.0                                                  # first lap: anoth
 MET_S, SIGHT_V = 30.0, 66.0                                   # so long after another car was seen the free road is driven only so fast (goal, cm/s; the car may well be a fifth faster): what stands is seen for sure from about 35 cm on, and from 90 cm/s it needs 35 cm to stop
 CLEAR_S = 2.0                                                 # so long after another car was beside us (or behind us) our car does not back up on purpose: that one still comes
 # what it will do (foresee.py)
-LOOKS = 3                                                     # so many looks at a new thing say nothing about its habits
+NEW_LOOKS = 3                                                     # so many looks at a new thing say nothing about its habits
 EARLY = 1                                                     # from when on the forecast counts, before that everything stays as it was. 0: after about one lap of the other car's driving was seen; 1: or as soon as its forecasts of this very car were better than "it goes on as now" for 3 s; 2: after a moment, with what is known about cars in general
 FORE = 0.4, 0.6                                               # so much of the doubt of the forecast is kept clear: along the road, sideways (margin.py: about as much room as before, and a half to a third of the bad surprises)
 ADVICE, SOON = 0.0, 4.0                                       # so much more room (cm) a pass must have to begin while it says that a better place comes in less than so many seconds (0 = it is not asked)
@@ -157,10 +166,15 @@ class Thing:
         return min(self.v, 110.0) if self.v > (0.0 if self.n < STANDS_N else STANDS if self.usual > CREEPS[1] else CREEPS[0]) else 0.0
 
     @property
+    def proved(self):
+        """Was it seen long enough to say that it drives? Before that it may stand as well"""
+        return self.speed > CRAWL and self.slow is None and self.n >= PROVED_N and self.speed > PROVED_V * math.sqrt(self.P[2])
+
+    @property
     def slowest(self):
         """So slow it may be, 0 = it may stand"""
         v = self.speed - MAY * max(math.sqrt(self.P[2]) - KNOWN_V, 0.0)
-        return v if v > CRAWL else 0.0
+        return v if v > CRAWL else JUST[0] if self.can > CRAWL and self.rest < JUST[1] else 0.0
 
     @property
     def most(self):
@@ -236,10 +250,23 @@ class Thing:
         self.sure, self.n, self.t_seen, self.wrong, self.known, self.miss = min(self.sure + sure, 99.0), self.n + 1, self.t, 0, False, 0.0
 
 
+class Beside(Way):
+    """The way of the first lap past a thing that stands: a narrow place of the road. past = (first and last step, side: 1 = left of it, so far left (right) of the middle of the road our middle has to be there)"""
+
+    def __init__(self, *a, past, **k):
+        self.past = past
+        super().__init__(*a, **k)
+
+    def edge(self, n, i):
+        a, b, side, need = self.past
+        return super().edge(n, i) + (FIRST_PRICE * np.maximum(need - side * n, 0) ** 2 if a <= i <= b else 0.0)
+
+
 class Rival:
     def __init__(self):
         self.fore, self.watched, self.fix, self.broken = Foresee(), None, [0.0, 0.0], 0      # what the other car will do; the thing that this is about; so far (cm along, across) our own place was corrected since it was seen last; so often foresee.py made a mistake
         self.moves = False                                                          # the last car whose speed was known drove, it did not stand
+        self.circle = None                                                         # the tightest bends to the left and to the right as they were measured with the wheels at the stop (1/cm)
         self.slower = None                                                          # the speeds of the planned way, and those of on_sight()
         self.tables, self.last, self.lines, self.t_beside, self.t_met = {}, None, None, -1e9, -1e9     # last = the way that act() steered on; lines = numbers of the planned way; when another car was beside us or behind us for the last time; when one was seen for the last time
         self.new()
@@ -251,6 +278,7 @@ class Rival:
         self.things, self.at, self.ring, self.t_stand = [], None, None, None         # where our car is along the road, counted on over the end of the lap; the lap; since when we wait behind a thing
         self.pose = None                                                             # time, place, direction and speed of our car in the last picture
         self.side, self.z, self.out, self.bad, self.word, self.room, self.t_behind = 0, None, None, 0, "", None, None      # 1 = passing on the left; the handles of the way it drives, and the step of the lap where they begin; until this step it has to be out from behind a car that drives; so many bad pictures; the least room beside it and to the line; since when it is behind a car
+        self.first, self.t_first = 0, None                                           # first lap: the side on which it drives past a thing that stands; since when it stands behind it
         self.tried, self.turn = {}, 1                                                # what came out for both sides, and when; the side that is tried next
         self.gap, self.n_none, self.fails, self.rolls, self.roll = 99.0, 0, 0, 0, 0.0               # cm from our nose to its tail; so many pictures without a way out; so many ways out that came to nothing; so often it rolled back; it wants to roll back now until so much is between them (0 = no)
 
@@ -260,6 +288,7 @@ class Rival:
         if not seen and not self.things and self.z is None and not self.stood:
             if self.word:
                 self.word = ""
+            self.first = 0
             return False
         S = road["ring"]
         if self.at is None or (S is None) != (self.ring is None):
@@ -303,7 +332,7 @@ class Rival:
         side it is, but hardly how far along the road, and nothing about its speed)"""
         if road["ring"] is None:
             return
-        q, old, f = min((q for q in self.things if q.t_seen == t and q.n > LOOKS and q.sure >= SURE and not q.known), key=lambda q: q.s, default=None), self.watched, None
+        q, old, f = min((q for q in self.things if q.t_seen == t and q.n > NEW_LOOKS and q.sure >= SURE and not q.known), key=lambda q: q.s, default=None), self.watched, None
         if old in self.things and (old.t_seen < t and q is None or q is old and old.piece and self.side):
             f = self.foreseen(old, t, np.array([0.0, 0.15]), self.side)
         if f is not None:
@@ -515,7 +544,8 @@ class Rival:
         if inside and q.t_seen < t and t - q.t_seen > HIDDEN_S and q.speed and far - 0.5 * LONG - NOSE < BESIDE_CM:
             inside = not self.hold_back(q, lane, road)
         if inside and q.t_seen < t:
-            q.miss += step * (STILL[1] if abs(float(lane.X[3])) < STILL[0] and q.n >= FEW else 1.0)
+            stands = abs(float(lane.X[3])) < STILL[0]
+            q.miss += step * (STAYED[2] if stands and self.same_view(q) else STILL[1] if stands and q.n >= FEW and not q.known else 1.0)
             q.way += step * max(float(lane.X[3]), 0.0) if far < 38.0 else 0.0
         elif q.t_seen < t and not q.known and (self.same_view(q) or not self.side and -LONG < far < SEEN[0] and (q.n < FEW or abs(q.d - self.project(road, float(lane.X[0]), float(lane.X[1]), lane.at)[1]) < 2 * WIDE)):      # or it would have to be under our nose: there the eyes see a car, too
             q.miss += step * (STAYED[2] if q.n >= FEW else 1.0)
@@ -580,17 +610,66 @@ class Rival:
         d = gap - keep
         return v + (min(math.sqrt(2 * slows * d), SOFTLY * slows / SLOWS * d) if v else math.sqrt(2 * slows * d)) if d > 0 else max(v + SOFTLY * d, 0.0)
 
-    def behind(self, then, s):
-        """First lap: how fast at most, s = where along the road the car is at that moment"""
+    def behind(self, then, s, plan=None, v=0.0):
+        """First lap: how fast at most, s = where along the road the car is at that moment, plan = the way that it will take: (cm along the road, cm left of its middle), v = its speed"""
         s += self.laps(s)
         q = self.next_one(then, s)
         self.word = ""
         if q is None:
+            self.t_first = None
             return None
         gap = q.at(then) - 0.5 * LONG - s - NOSE
         self.word = "CAR AHEAD" if gap < FAR else ""
-        most = self.follow(gap, q.slowest, GAP_LEARN[int(q.slowest < CRAWL)])
+        self.t_first = None if q.speed > CRAWL or gap > GAP_STANDS + 8.0 else then if self.t_first is None and v < CRAWL else self.t_first
+        if q.speed < CRAWL and plan is not None:                                     # it leaves enough room beside our way: slowly past it
+            room, side = self.leaves(q, plan)
+            if room is not None and room > (FIRST_LEAST if gap > 0.0 else TOUCH):
+                self.word = "" if gap > FAR else "PASS LEFT" if side > 0 else "PASS RIGHT"
+                return self.follow(gap, FIRST_V, CALM_CM) if gap > CALM_CM else FIRST_V
+        keep = GAP_LEARN[int(q.slowest < CRAWL)]
+        if q.slowest < CRAWL and q.hid > PEEK_S:                                     # it stands behind a place that it does not see: nearer, until it sees it
+            most = self.follow(gap, 0.0, self.peeks(q))
+            return min(most, PEEK_V) if most > CRAWL else 1.0
+        most = self.follow(gap, q.slowest, keep)
         return most if most > CRAWL else 1.0
+
+    @staticmethod
+    def peeks(q):
+        """It has stood for a while behind a thing that is out of the picture: up to so many cm before it (less than 0: through the place where it is believed to be)"""
+        return PEEK - PEEK_ON[1] * max(q.hid - PEEK_S - PEEK_ON[0], 0.0)
+
+    @staticmethod
+    def leaves(q, plan):
+        """So much room is between the thing and our car when it drives this way (cm), and on which side of it we are then (1 = left). None: our way does not come to it yet"""
+        x = np.arange(q.s - LONG - FIRST_CM, q.s + LONG + FIRST_CM, 1.0)
+        x = x[(x > plan[0][0] + MIDDLE) & (x < plan[0][-1])]
+        if not len(x):
+            return None, 0
+        d = np.interp(x, plan[0], plan[1]) - q.d
+        side = 1 if d.mean() > 0 else -1
+        return float((side * d).min()) - q.half - WIDE, side
+
+    def narrow_place(self, then, s0, sides, at, side):
+        """First lap: does something stand on the road before us (or beside us), and is there room for our car on one side of it? -> the numbers for Beside. sides = room to the left and to the right line at every step from s0 on;
+        at, side = where our car is (cm along the road, cm left of its middle)"""
+        was, self.first = self.first, 0
+        q = self.next_one(then, at)
+        if q is None or q.speed > CRAWL or q.sure < SURE:
+            return None
+        a, b = (int(math.floor((q.s + z - MIDDLE - s0) / STEP)) for z in (-LONG - FIRST_CM, LONG + FIRST_CM))
+        if b < 0 or a >= len(sides[0]) - 1:
+            return None
+        free, waited = [], self.t_first is not None and then - self.t_first > FIRST_S
+        car, line = FIRST_ROOM[int(waited)]
+        for z in (1, -1):
+            need = z * q.d + q.half + WIDE + car
+            free.append((float(np.min(sides[z < 0][max(a, 0):b + 1])) - line - need, need))
+        beside = q.s - 0.5 * LONG - at - NOSE < 0.0
+        z = (1 if side > q.d else -1) if beside else was if was and free[was < 0][0] > 0.0 else 1 if free[0][0] >= free[1][0] else -1
+        if free[z < 0][0] < 0.0 and not beside:
+            return None
+        self.first = z
+        return a, b, z, free[z < 0][1] + min(free[z < 0][0], 0.0)                    # already beside it, and too little room: the line counts more
 
     def laps(self, s):
         """From cm of the lap to the cm that this file counts with"""
@@ -640,6 +719,7 @@ class Rival:
         W = {k: q[j] for k, q in F.items() if k not in ("way", "M")}
         c = int(x - i0) + 1
         W.update(i=j, n_=n, i0=i0, c=c, s=(i0 + np.arange(n)) * STEP / scale, w=road["way"], v0=v, first=c // KNOT + 3, bendy=0.0)
+        W["kl"], W["kr"] = (min(q) for q in zip((W["w"].kl, W["w"].kr), (1.0 / q for q in REAL_CIRCLE), self.circle or (9.0, 9.0)))
         W["z"], W["off"] = self.carry(self.z, W), np.zeros(n)                        # the way that the car drives now
         if side is not None:
             e, _, sn, at, _ = self.bends(W, W["z"])
@@ -675,7 +755,7 @@ class Rival:
         a0, B, B1, B2, H0 = self.free_part(n, first)
         F, F1, F2 = (q[a0:, :first] @ z[:first] for q in self.table(n))              # what cannot be moved any more
         k0, d, dk, g0, n0, ca, left, right, off = (W[q][a0:] for q in ("k", "d", "dk", "a", "n", "ca", "left", "right", "off"))
-        high, low, x, near = SHARE * w.kl, -SHARE * w.kr, z[first:].copy(), W["c"] - a0
+        high, low, x, near = np.maximum(SHARE * W["kl"], k0), np.minimum(-SHARE * W["kr"], k0), z[first:].copy(), W["c"] - a0      # where the planned way is tighter already it stays as it is
         BC = B * ca[:, None]
         for _ in range(rounds):
             e, e1, e2 = F + B @ x, F1 + B1 @ x, F2 + B2 @ x
@@ -748,7 +828,7 @@ class Rival:
         """How good is this way: room = the least room between the cars, line = from our middle to a line, bend = how much of the tightest bend it needs; clear = steps where our nose is beside the other car, not behind it"""
         e, k, sn, at, d = self.bends(W, z)
         mid, c, w = at + MIDDLE * sn, W["c"], W["w"]
-        P = dict(z=z, e=e, k=k, d=d, room=9.0, side=side, ends=True, clear=None, line=float(np.minimum(W["left"] - mid, W["right"] + mid)[c:].min()), bend=float(np.maximum(k / w.kl, -k / w.kr)[c:].max()))
+        P = dict(z=z, e=e, k=k, d=d, room=9.0, side=side, ends=True, clear=None, line=float(np.minimum(W["left"] - mid, W["right"] + mid)[c:].min()), bend=float((np.maximum(k / W["kl"], -k / W["kr"]) * (np.abs(k - W["k"]) > 0.003))[c:].max()))      # bend: only where it is another way than the planned one
         if on is not None:
             j = on[0]
             P["room"] = float((np.minimum(side * (at[j] + W["off"][j] + on[1] * sn[j]) - on[3], side * (at[j] + W["off"][j] + on[2] * sn[j]) - on[4]) - (on[6] if len(on) > 6 else 0.0)).min())
@@ -763,7 +843,7 @@ class Rival:
         w, n, c = W["w"], W["n_"], W["c"]
         top, grip = (max(w.top, min(BOOST[0] * w.top, BOOST[2])), BOOST[1] * w.grip) if boost else (w.top, w.grip)
         b = np.maximum(np.abs(k), grip / top ** 2)
-        cap = np.minimum(grip / b, np.maximum(WIDER ** 2 * (FIT * np.where(k > 0, w.kl, w.kr) / b - 1.0), w.crawl ** 2))
+        cap = np.minimum(grip / b, np.maximum(WIDER ** 2 * (FIT * np.where(k > 0, W["kl"], W["kr"]) / b - 1.0), w.crawl ** 2))
         if not boost:
             cap = np.where(np.abs(k - W["k"]) < 0.002, W["v"] ** 2, np.minimum(cap, (1.1 * W["v"]) ** 2))
         cap = np.minimum(cap, most ** 2)
@@ -805,19 +885,34 @@ class Rival:
         first, drives = W["first"], q.speed > CRAWL
         z = self.carry(old, W)
         z[:first] = W["z"][:first]                                                   # what the car drives now cannot be changed any more
+        calm = None if q.proved else np.where(np.abs(q.at(then) - W["s"] - 0.5 * (CALM_CM + NOSE - TAIL)) < 0.5 * (CALM_CM + NOSE + TAIL + LONG), max(CALM_V, q.speed + FASTER), 999.0)      # it stands, or nobody knows yet: near it never fast
         P, most = self.judge(W, z, q, None, side), TIGHT[1] if tight else 999.0
+        most = most if calm is None else np.minimum(most, calm)
         until = self.out_at(W, P, max(self.out - W["i0"], W["c"]) if drives else W["n_"] if old is not None else W["c"])      # first out, then past it
-        T, now = self.speeds(W, P["k"], P["d"], q, then, CLOSE, until, most, drives, HARD)[1:]
+        boost = drives and calm is None
+        if drives:                                                                   # first out to the side, only then fast
+            most = np.minimum(most, self.swings(W, P, q, then, side, until))
+        T, now = self.speeds(W, P["k"], P["d"], q, then, CLOSE, until, most, boost, HARD)[1:]
         on = self.beside(W, q, side, then, T, now)
         P = self.judge(W, self.shape(W, z, on, side, FIRST_ROUNDS if old is None else ROUNDS), q, on, side)
         P["long"] = float(T[on[0][-1]] - T[on[0][0]]) if on is not None else 0.0     # so long they are beside each other (s)
         until = self.out_at(W, P, W["n_"])
         spare = min(P["room"] - STILL_GOOD[0], P["line"] - STILL_GOOD[1])
         if spare < NARROW and not tight:                                             # little room: slower, a car that is slow is where it wants to be
-            most = max(float(np.interp(spare, (0.0, NARROW), NARROW_V[not drives])), max(q.speed, 0.0) + FASTER)
-        P["goal"] = self.speeds(W, P["k"], P["d"], q, then, CLOSE, until, most, drives, HARD)[0]
-        P["behind"] = until > W["c"] or not drives and spare < NARROW                # then act() takes the throttle off if the car is too fast
+            most = np.minimum(most, max(float(np.interp(spare, (0.0, NARROW), NARROW_V[not drives])), max(q.speed, 0.0) + FASTER))
+        P["goal"] = self.speeds(W, P["k"], P["d"], q, then, CLOSE, until, most, boost, HARD)[0]
+        P["behind"] = until > W["c"] or not drives and spare < NARROW or calm is not None and W["v0"] > CALM_V      # then act() takes the throttle off if the car is too fast
         return P
+
+    def swings(self, W, P, q, then, side, until):
+        """How fast at most past a car that drives, while our car swings out from behind it and until it is where it wants to be? It pushed to 53 cm/s at once, swung 3 cm wider than planned, and over the line (28 Dec)"""
+        c, wide = W["c"], side * float(W["off"][W["c"]]) > SWING[2]
+        most = max(min(q.speed + SWING[0], SWING[1]), q.speed + SWING[3])
+        if not wide and self.side == side and P["clear"][c]:                         # beside it and on its way: go
+            return 999.0
+        if wide:                                                                     # further out than planned: no more throttle, but never as slow as the other car: beside it is no place to stay
+            most = max(W["v0"], q.speed + SWING[3]) if P["clear"][c] else min(most, max(W["v0"], q.speed + SWING[3]))
+        return np.where(np.arange(W["n_"]) < max(until, c) + SWING[4], most, 999.0)
 
     @staticmethod
     def too_late(W, P, gap, v):
@@ -839,7 +934,7 @@ class Rival:
         """The road for act(): the same one if nothing is in the way. s = cm along the lap, side = cm left of the middle of the road, a = direction against it"""
         s += self.laps(s)
         q = self.next_one(then, s)
-        self.word, self.roll, self.gap = "", 0.0, 99.0
+        self.word, self.roll, self.gap, self.first = "", 0.0, 99.0, 0
         if q is not None:
             gap = self.gap = q.at(then) - 0.5 * LONG - s - NOSE
             self.word = "CAR AHEAD" if gap < FAR else ""
@@ -963,7 +1058,7 @@ class Rival:
         """On the planned way or back to it; q = behind this thing, P = this way"""
         keep, most = None if q is None else GAP if q.slowest > CRAWL else GAP_STANDS, 999.0
         if keep == GAP_STANDS and q.hid > PEEK_S:
-            keep, most = PEEK, PEEK_V
+            keep, most = self.peeks(q), PEEK_V
         if self.z is None:
             return self.free(road) if q is None else self.made(W, road, None, self.speeds(W, W["k"], W["d"], q, then, keep, None, most)[0], q)
         if P is None:

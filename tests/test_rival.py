@@ -31,6 +31,8 @@ LOOK_S = 0.035                      # a picture, and a command, every so many se
 SIGHT_CM = 60.0                     # further away the eyes find no car (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 SLOW_V, FAST_V = 20.0, 44.0         # so fast the other car drives (cm/s). Ours drives with 40 to 60 on this board
+MIDDLE_V = 25.0                     # and in between (cm/s)
+ROOM_CM = 2.0                       # so far inside the solid line the middle of our car stays beside a car that drives (cm)
 
 # =====================================================================
 # PUBLIC
@@ -71,6 +73,19 @@ class RivalTest(unittest.TestCase):
         self.assertGreater(drive.apart, 0.0, "it touched it")
         self.assertLess(drive.over, 0.0, "cm over the line")
         self.assertGreater(drive.gone, 7.0 * SLOW_V, "cm: it waited although the other car drove on")
+
+    def test_tc_riv_6_room_to_the_line(self) -> None:
+        """TC-RIV-6: a car drives in front of ours, 2.5 cm beside the middle, with 20 or 25 cm/s. Our car drives past it and touches it nowhere, and its own middle stays at least 2 cm inside the solid line.
+
+        On 28 Dec Race Car 20 was over the line in three of four passes, and Race Car 22 in its last one, in a bend (drive 133514): it planned only 0.8 cm of room.
+        """
+        for v in (SLOW_V, MIDDLE_V):
+            for side in (-2.5, 2.5):
+                with self.subTest(f"{v:.0f} cm/s, {side:+.1f} cm"):
+                    drive = meets(side=side, v=v, seconds=8.0)
+                    self.assertGreater(drive.apart, 0.0, "it touched it")
+                    self.assertGreater(drive.past, LONG_CM, f"it did not come past it: {drive.words}")
+                    self.assertLess(drive.over, -ROOM_CM)
 
     def test_tc_riv_5_in_the_first_lap(self) -> None:
         """TC-RIV-5: in the first lap there is no plan yet, so our car does not pass anybody. It gets slower behind a car that stands, and 14 cm behind it it stands, too."""
@@ -127,8 +142,9 @@ def seen(car: dict, other: np.ndarray) -> list[dict]:
     return [dict(ahead=float(x.min()), left=float(y.max()), right=float(y.min()), sure=0.9, box=(max(float(column.min()), 0.0), 120.0, min(float(column.max()), 639.0), min(float(row.max()), 359.0)))]
 
 
-def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0) -> SimpleNamespace:
+def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken: float = math.inf) -> SimpleNamespace:
     """The race on BOARD. Another car stands or drives (v cm/s) AHEAD_CM in front of ours, so many cm to the left of the middle of the road. Neither side nor v: the road is empty.
+    taken: after so many seconds a hand takes the other car away.
 
     Returns: apart (least room between the two, cm), over (so far the middle of our car came over a line, less than 0 = it stayed inside), past (at the end our middle is so far in front of the other one, cm),
     gone (cm that our car drove), v (its speed at the end), words (for the window), own_plan (it always followed the plan of the race itself)."""
@@ -144,6 +160,7 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0) -> Si
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
     out = SimpleNamespace(apart=math.inf, over=-math.inf, past=0.0, gone=0.0, v=0.0, words=set(), own_plan=True)
     while t < NOW + seconds:
+        there = there and t < NOW + taken
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
         step = (driver.on(plan, *place[:3])[0] - driver.lane.at + plan["ring"] / 2) % plan["ring"] - plan["ring"] / 2
         driver.lane.at, driver.lane.off, out.gone = (driver.lane.at + step) % plan["ring"], beside(board, np.array(place[:2])), out.gone + step
@@ -168,8 +185,8 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0) -> Si
     return out
 
 
-def first_lap(gap: float) -> float:
-    """In the first lap a car stands on the straight road, so many cm in front of the nose of ours. Returns the speed that our car wants then (cm/s)."""
+def first_lap(gap: float, side: float = 0.0) -> float:
+    """In the first lap a car stands on the straight road, so many cm in front of the nose of ours and `side` cm to the left of its middle. Returns the speed that our car wants then (cm/s)."""
     driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, 100.0, GAP_CM), NOW
     remembers(driver.lane, np.stack([at, np.zeros(len(at))], 1), at, 10.0)
     driver.running = True
@@ -178,7 +195,7 @@ def first_lap(gap: float) -> float:
         t = NOW + k * LOOK_S
         driver.lane.car.t, driver.road = t, None
         driver.lane.where()
-        driver.things = seen(dict(x=10.0, y=0.0, th=0.0), rectangle(10.0 + 5.4 + gap + LONG_CM / 2, 0.0, 0.0))
+        driver.things = seen(dict(x=10.0, y=0.0, th=0.0), rectangle(10.0 + 5.4 + gap + LONG_CM / 2, side, 0.0))
         driver.follow(t, t)
     return driver.note[3]
 

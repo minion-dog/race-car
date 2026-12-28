@@ -32,7 +32,7 @@ from lane import AHEAD, BEND, BRAKE_S, DOWN_S, GAS, GAS_LATER, KEEP_BEND, LAG, L
 from beat import Beat
 from moved import Moved
 from place import Place, Ring
-from rival import NOSE, WIDE as OUR_HALF, CRAWL, CUT_BEHIND, MET_S, ROLL, ROLL_BENDS, ROLL_FAST, ROLL_LEAST, ROLL_LONG, ROLL_ROOM, ROLL_STOPS, SIGHT_V, Further, Rival
+from rival import NOSE, WIDE as OUR_HALF, CRAWL, CUT_BEHIND, MET_S, ROLL, ROLL_BENDS, ROLL_FAST, ROLL_LEAST, ROLL_LONG, ROLL_ROOM, ROLL_STOPS, SIGHT_V, Beside, Further, Rival
 from seen import line_points
 from survey import Survey
 from turned import Turned
@@ -574,7 +574,7 @@ class RaceDriver:
 
     def stands_before(self, t, word):
         """No throttle: something stands right before our nose, and rival.py can not say where it is, because no road is known (or, in the warm-up lap, perhaps a wrong one)"""
-        if self.others is None or word not in ("LEARN", "FIND", "HOLD", "NO LINE") or self.rival.side:
+        if self.others is None or word not in ("LEARN", "FIND", "HOLD", "NO LINE") or self.rival.side or self.rival.first and word != "NO LINE":
             return False
         first = self.t_first is None or t - self.t_first < UNSURE_S                  # one look is enough before it begins to drive
         return self.before_nose(self.things + (self.others.raw if first else [])) < (NO_ROAD if word == "NO LINE" or first else AT_NOSE)
@@ -1232,7 +1232,9 @@ class RaceDriver:
         slow, fast = (q * self.narrow() for q in (WARM if lane.track is None and not self.slips and "learn" not in self.other else self.g["learn"]))
         tight = np.clip((np.abs(bend) - 0.03) / 0.035, 0, 1) * np.sign(bend)         # nobody knows yet how the bend goes on: rather stay outside, from there also a tighter one can be driven
         aim = -self.outer * np.convolve(np.r_[[tight[0]] * 3, tight, [tight[-1]] * 3], np.ones(7) / 7, "valid")
-        way = Way(bend, *self.wide_way(bend, *self.half(n, s0)), self.limits(), aim=aim, **dict(dict(middle=self.hug), **self.price))
+        sides, price = self.wide_way(bend, *self.half(n, s0)), dict(dict(middle=self.hug), **self.price)
+        past = self.rival.narrow_place(t + lane.car.delay + 0.5 * LAG, s0, sides, lane.at, float(getattr(lane, "off", 0.0))) if self.others is not None else None
+        way = Way(bend, *sides, self.limits(), aim=aim, **price) if past is None else Beside(bend, *sides, self.limits(), aim=aim, past=past, **price)      # something stands there: a narrow place of the road
         road = dict(x=x, y=y, th=th, k=k, s0=s0, way=way, ring=None, at=lane.at, known=known)
         X = self.ahead((t, lane.X.copy()), t)
         s, side, a = self.on(road, X[0], X[1], X[2])
@@ -1259,9 +1261,10 @@ class RaceDriver:
             word, goal = ("HOLD", min(goal, self.g["learn"][0])) if self.blind < BLIND_CM and known > -BLIND_CM else ("NO LINE", 10.0)
         soon = min(soon, goal) if t - near > HOLD_S else soon
         if self.rival.look(t, self.things, self.lane, road):                         # another car: behind it, and not too near
-            most = self.rival.behind(t + self.lane.car.delay + 0.5 * LAG, self.lane.at + float(self.lane.X[3]) * self.lane.car.delay)
+            roll, v = road["plan"][0], float(self.lane.X[3])
+            most = self.rival.behind(t + self.lane.car.delay + 0.5 * LAG, self.lane.at + v * self.lane.car.delay, (road["s0"] + roll[:, 0], roll[:, 1]) if len(roll) > 1 else None, v)
             if most is not None:
-                goal, soon, road = min(goal, most), min(soon, most), dict(road, behind=most < goal)
+                goal, soon, road = min(goal, most), min(soon, most), dict(road, behind=most < goal and (most < CRAWL or v > most))
         self.note = (t, self.lane.X.copy(), road, goal, word, soon)
 
     def learn_track(self):
@@ -1448,6 +1451,8 @@ class RaceDriver:
         road = self.track
         X = self.ahead((t, self.lane.X.copy()), t)
         s, side, a = self.on(road, X[0], X[1], X[2])
+        if self.others is not None:
+            self.rival.circle = self.tightest()
         if self.rival.look(t, self.things, self.lane, road):                         # another car: a way around it, or behind it
             road = self.rival.around(t + self.lane.car.delay + 0.5 * LAG, road, float(s), float(X[3]), float(side), float(a))
             if self.rival.roll and self.back is None and abs(X[3]) < CRAWL and t - self.t_back > AGAIN_S:                                # it stands too near to another car to get around it: a little back, as it came
