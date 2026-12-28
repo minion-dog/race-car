@@ -16,10 +16,11 @@ from unittest import mock
 
 import numpy as np
 
-import helpers  # noqa: F401  (sets the paths for the next five)
+import helpers  # noqa: F401  (sets the paths for the next six)
 import boards
 import car_model
 import lane
+import line
 import race_driver
 import sim
 from moments import AFTER_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle, knows, remembers
@@ -44,6 +45,9 @@ NOT_WIDER, NO_ROAD = 1.03, 7.4      # the believed radius may be 3 % too large a
 MORE_CM = 0.25                      # so much more room to the lines the path must have around a too tight turn: half of what the program asks for
 EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
+BEFORE_A_BEND = ("to the left", 1, 152, 0.0), ("to the right", -1, 196, 0.3)             # pink board: the side, cm along the road, and the car looks so far to the left of its way (rad)
+FAST_V = 60.0                       # and it comes so fast (cm/s)
+POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
 SOON_CM = 5.0                       # the wheels would come over the line after so many cm
 IN_TIGHT_V = 26.0                   # the planned speed in a turn that is tighter than the car can (cm/s)
 TIGHT_CM, WIDE_CM = 12.0, 40.0      # radius of a tight turn and of a gentle bend (cm)
@@ -150,6 +154,23 @@ class SharpTurnTest(unittest.TestCase):
         ways = {least: into_the_u_turn(driver, board, least) for least in (BARELY, (99.0, SAFE))}
         self.assertTrue(backs_up(driver, ways[BARELY]), "its wheels come over the line and it drives on")
         self.assertFalse(backs_up(driver, ways[99.0, SAFE]), "it backs up although everything fits")
+
+    def test_tc_trn_15_wider_when_it_is_fast(self) -> None:
+        """TC-TRN-15: before two bends of the pink board. With the wheels at the stop and 20 cm/s the car gets round them. With 60 cm/s its middle would come over the outer line, because a fast car turns less: at 65 cm/s 0.7 of what it does at 20. So it stops before the line when it is fast, and drives on when it is slow. The car of the simulator says for each of them what would happen.
+
+        Until Race Car 17 it reckoned with the circle of a slow car at every speed. SIMULATION, 15 races that begin quickly: it left the road 3 times instead of 10.
+        """
+        driver, board = knows("pink")
+        for _ in driver.best_way(4, driver.g):
+            pass
+        plan = driver.plans[4]
+        for name, side, begin, turned in BEFORE_A_BEND:
+            x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
+            place = x, y, way + turned
+            for v, too_wide in ((SPEED, False), (FAST_V, True)):
+                with self.subTest(name, speed=v):
+                    self.assertEqual(too_wide, runs_wide(board, place, side, v) > 0.0, "the car of the simulator")
+                    self.assertEqual(too_wide, backs_up(driver, [place], side, v))
 
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
@@ -293,16 +314,33 @@ def into_the_u_turn(driver: race_driver.RaceDriver, board: sim.Board, least: tup
     raise ValueError("there is no such way on this board")
 
 
-def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]]) -> bool:
-    """In the race the car drives along these places with its wheels at the left stop. Returns if it begins to back up on the way."""
+def runs_wide(board: sim.Board, place: tuple[float, float, float], side: int, v: float) -> float:
+    """The car of the simulator begins at this place with v cm/s, its wheels are at the stop (side 1 = left) and it gets slower as its plan does. Returns how far its middle comes over the outer line (cm, less than 0 = it does not)."""
+    steer, most, gone = (RIGHT, LEFT)[side > 0], -math.inf, 0.0
+    car = car_model.new(*place, v=v)
+    car["line"] = [(-9.0, steer, WEAK)]                             # this command was sent long ago
+    while gone < FAR_CM:
+        car["v"] = max(math.sqrt(max(v ** 2 - 2 * line.GENTLY * gone, 0.0)), SPEED)
+        car, gone = car_model.step(car, steer, WEAK, sim.STEP), gone + car["v"] * sim.STEP
+        middle = np.array([car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])])
+        k = int(np.hypot(*(board.mid - middle).T).argmin())
+        out = -side * float((middle - board.mid[k]) @ board.normal[k])
+        most = max(most, out - float((board.half_right if side > 0 else board.half_left)[k]))
+        if out < 0.0 and side * math.sin(car["th"] - board.way[k]) > 0.15:
+            break                                                   # it has come round
+    return most
+
+
+def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, float]], side: int = 1, v: float = SPEED) -> bool:
+    """In the race the car drives along these places with this speed and its wheels at the stop (side 1 = left). Returns if it begins to back up on the way."""
     middle = driver.lane.fine[0]
     for x, y, way in places:
         driver.lane.at = float(np.abs(middle - complex(x, y)).argmin()) * driver.lane.ring / len(middle)       # it knows where on the road it is
-        driver.note = 1000.0, (x, y, way, SPEED, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
+        driver.note = 1000.0, (x, y, way, v, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
         driver.back, driver.t_back, driver.t_move, driver.t_stop = None, -9.0, 1000.0, None
-        driver.k_now = driver.k_way = driver.tightest()[0]
-        driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, SPEED)
-        driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, SPEED): now)
+        driver.k_now = driver.k_way = side * driver.tightest()[side < 0]
+        driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, v)
+        driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, v): now)
         driver.rescue(1000.0)
         if driver.back is not None:
             return True

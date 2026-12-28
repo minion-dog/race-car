@@ -598,8 +598,8 @@ class RaceDriver:
             x, y, th = x + STEP * math.cos(th + 0.5 * k * STEP), y + STEP * math.sin(th + 0.5 * k * STEP), th + k * STEP
         return np.array(out), first
 
-    def swing(self, road, x, y, th, turn, known, limit=0.0):
-        """With the wheels at the stop from here on (turn 1 = left): how far beyond the outer line of the bend does the middle of the car come before the bend is over or the known road ends (cm, minus = room), and after how many cm is it at that line"""
+    def swing(self, road, x, y, th, turn, known, limit=0.0, v=0.0):
+        """With the wheels at the stop from here on (turn 1 = left): how far beyond the outer line of the bend does the middle of the car come before the bend is over or the known road ends (cm, minus = room), and after how many cm is it at that line. v = its speed: the faster, the wider it turns (cm/s, 0 = it starts from standing)"""
         way, most, at, s, scale = road["way"], -99.0, None, None, road.get("scale", 1.0)
         left, right = road.get("wide", (way.left, way.right))
         k = (1.0 if self.stops[turn < 0][0] else WIDER if turn > 0 else 1.0) * turn * self.tightest()[turn < 0]
@@ -612,7 +612,8 @@ class RaceDriver:
             most, at = max(most, out), i * STEP if at is None and out > limit else at
             if turn * a > 0.15 and turn * mid > 0.0:                                 # it has come round to the inside: from here on it needs less
                 break
-            x, y, th = x + STEP * math.cos(th + 0.5 * k * STEP), y + STEP * math.sin(th + 0.5 * k * STEP), th + k * STEP
+            q = k * min(grip(math.sqrt(max(v * v - 2 * GENTLY * i * STEP, 0.0))), 1.0)      # and it gets slower on the way as the plan does
+            x, y, th = x + STEP * math.cos(th + 0.5 * q * STEP), y + STEP * math.sin(th + 0.5 * q * STEP), th + q * STEP
         return most, at
 
     def outside(self):
@@ -700,10 +701,10 @@ class RaceDriver:
         self.cm_sure = self.cm if self.lane.quality > 0.8 else self.cm_sure
         if b is None and (note[4] in ("RACE", "READY") or note[4] == "FIND" and road is self.track) and self.k_now is not None and (self.lane.quality > 0.8 or self.cm - self.cm_sure < LATE_CM and self.rolls > FLOOR and not self.place.lost) and t - self.t_back > SAVE_AGAIN:
             turn = 1 if self.k_way > 0 else -1                                       # not k_now: guard() steers away from the inner line too, that is no turn
-            if abs(self.k_way) > 0.8 * self.tightest()[turn < 0]:
+            if abs(self.k_way) > 0.8 * self.tightest()[turn < 0] * min(grip(max(v, 0.0)), 1.0):      # nearly as tightly as it can at this speed
                 s, side, a = self.on(road, x, y, th)
                 over, last = (OVER, LAST) if road["tight"][int(s * road["scale"] / STEP) % len(road["v"])] else (SAVE, SAVE_LAST)      # a turn that is tighter than the car can, or any other bend: does it still fit from here?
-                far, at = self.swing(road, x, y, th, turn, 40.0, over)
+                far, at = self.swing(road, x, y, th, turn, 40.0, over, max(v, 0.0))
                 if far > over and at is not None and at < abs(v) * BRAKE_S + last:
                     self.back = dict(t=t, turn=turn, at=None, stuck=False, tight=True)
                     self.backs, self.n_off = self.backs + 1, 0

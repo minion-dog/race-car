@@ -220,6 +220,7 @@ BUGS = [
     Bug("Backwards it gets faster and faster, as until Race Car 17", "race_driver.py", [("BACK_GAS if v > -BACK_V else BACK_HOLD", "BACK_GAS")], "TC-INS-14"),
     Bug("For a turn that does not fit it goes back 14 cm, as until Race Car 17", "race_driver.py", [("(BACK_MOST if \"tight\" in b else BACK_CM[1])", "BACK_CM[1]")], "TC-INS-15"),
     Bug("Right after the first lap no rule stops the car before a line, as until Race Car 17", "race_driver.py", [(' or note[4] == "FIND" and road is self.track)', ")")], "TC-INS-16"),
+    Bug("How wide it turns does not depend on its speed, as until Race Car 17", "race_driver.py", [("q = k * min(grip(math.sqrt(max(v * v - 2 * GENTLY * i * STEP, 0.0))), 1.0)", "q = k")], "TC-TRN-15"),
 ]
 
 # =====================================================================
