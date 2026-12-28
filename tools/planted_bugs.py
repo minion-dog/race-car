@@ -162,7 +162,7 @@ BUGS = [
     Bug("The throttle has no limit", "race_driver.py", [("else min(max(gas, 0x80), MOST_GAS)", "else max(gas, 0x80)")], "TC-THR-5"),
     Bug("Nobody learns what a step over the table gives", "lane.py", [("ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.04", "ABOVE_MOST, ABOVE_RATE = 0xC8, 0.4, 2.0, 0.0")], "TC-THR-6"),
     Bug("What a step over the table gives goes on into the next drive", "lane.py", [("self.above = ABOVE ", "self.above = getattr(self, \"above\", ABOVE) ")], "TC-THR-7"),
-    Bug("The first lap is as slow as in Race Car 12", "race_driver.py", [("WARM = 34.0, 54.0 ", "WARM = 22.0, 32.0 ")], "TC-DRV-22"),
+    Bug("The first lap is as slow as in Race Car 12", "race_driver.py", [("WARM = 38.0, 60.0 ", "WARM = 22.0, 32.0 ")], "TC-DRV-22"),
     Bug("The car was off the road, and the first lap goes on just as fast", "race_driver.py", [("(WARM if lane.track is None and not self.slips and", "(WARM if lane.track is None and")], "TC-DRV-23"),
     Bug("The road is learned once more in the race, as fast as a first lap", "race_driver.py", [("(WARM if lane.track is None and not self.slips and", "(WARM if not self.slips and")], "TC-DRV-23"),
     Bug("A hand before the camera, and the place is forgotten, as until Race Car 12", "race_driver.py",
@@ -221,6 +221,7 @@ BUGS = [
     Bug("For a turn that does not fit it goes back 14 cm, as until Race Car 17", "race_driver.py", [("(BACK_MOST if \"tight\" in b else BACK_CM[1])", "BACK_CM[1]")], "TC-INS-15"),
     Bug("Right after the first lap no rule stops the car before a line, as until Race Car 17", "race_driver.py", [(' or note[4] == "FIND" and road is self.track)', ")")], "TC-INS-16"),
     Bug("How wide it turns does not depend on its speed, as until Race Car 17", "race_driver.py", [("q = k * min(grip(math.sqrt(max(v * v - 2 * GENTLY * i * STEP, 0.0))), 1.0)", "q = k")], "TC-TRN-15"),
+    Bug("The first lap has the speeds of Race Car 17", "race_driver.py", [("WARM = 38.0, 60.0", "WARM = 34.0, 54.0")], "TC-DRV-27"),
 ]
 
 # =====================================================================

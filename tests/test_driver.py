@@ -69,6 +69,7 @@ ON_AGAIN_CM = 60.0                  # so far it must have driven 6 seconds after
 KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the way from one dash to the next
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
 SOONER = 0.9                        # the first lap must take less than this share of the time that it takes with the older speeds
+FIRST_V, FIRST_BEND_V = 60.0, 35.0  # what the first lap wants on a straight, and at least in a bend with a radius of 18 cm (cm/s). Until Race Car 17 it was 54 and 32
 ROAD_CM = 100.0                     # the road of wants(): so much of it is known (cm)
 CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
@@ -294,7 +295,7 @@ class ThrottleTest(unittest.TestCase):
 
 
 class FirstLapTest(unittest.TestCase):
-    """The first lap may count: the 60 seconds can begin with it (R5, R6). So Race Car 13 drives it with 34 to 54 cm/s, not with 22 to 32."""
+    """The first lap may count: the 60 seconds can begin with it (R5, R6). So Race Car 13 drives it with 34 to 54 cm/s, not with 22 to 32, and Race Car 18 with 38 to 60."""
 
     def test_tc_drv_22_first_lap_is_faster(self) -> None:
         """TC-DRV-22: the same car on the same board, once as it is and once with the speeds of Race Car 12: now it races after less than 90 % of the time."""
@@ -318,6 +319,14 @@ class FirstLapTest(unittest.TestCase):
                 self.assertLess(wants(bend, slips=1), wants(bend))
                 self.assertEqual(wants(bend, slips=1), wants(bend, again=True))
 
+
+    def test_tc_drv_27_faster_once_more(self) -> None:
+        """TC-DRV-27: in the first lap the car wants 60 cm/s on a straight and more than 35 cm/s in a bend with a radius of 18 cm.
+
+        SIMULATION, 30 first laps: 14.6 s became 13.5 s, and the car left the road 3 times instead of 5. That goes only together with the better stop before a line (TC-INS-16 and TC-TRN-15).
+        """
+        self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
+        self.assertGreater(wants(CURVED), FIRST_BEND_V)
 
     def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
         """TC-DRV-26: in the first lap the car has stopped before a line and backed up, because a turn did not fit in one go. It was never off the road: it drives on as fast as before, on straights and in bends.
