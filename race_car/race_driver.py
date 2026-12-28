@@ -104,6 +104,7 @@ EASE = 4.0                                  # wheels that are turned hold the ca
 LEAD_S = 0.22                               # so far ahead (s) the throttle looks on the plan: the car follows it with 0.4 s / (1 + push)
 MOST_LATE = 20.0                            # more than so much too slow does not count (cm/s)
 CUT = 15.0                                  # only so much too fast (cm/s) it lets go of the throttle, for one or two commands: 0.1 s without throttle halves the speed, 0.15 s nearly stop the car (27 times in the real drives)
+SEEN = (3.0, 6.0, 26.0)                    # and in the warm-up it goes no faster than so many cm/s for every cm of the road that is known more than so many cm ahead of the rear axle (the picture begins about 8 cm before it), but at least so fast (cm/s): in front of a tight turn the dashes leave the picture, and it came into it with 47 cm/s and 12 cm of known road
 SLOWS = 32.0                                # so quickly it gets slower in the warm-up, without braking (cm/s2)
 
 # backing up: never in normal driving, only when something threw the car off the road
@@ -1172,6 +1173,7 @@ class RaceDriver:
         g = np.arange(0.0, max(len(roll) * 4.0 - 2.0, 4.0), STEP)
         v = speeds(np.maximum(np.abs(np.interp(g, np.arange(len(roll)) * 4.0, roll[:, 2])), np.abs(np.interp(s - s0 + g, np.arange(n) * STEP + 1, bend))), slow, fast, SLOWS, end=slow)
         most = math.sqrt(slow ** 2 + 2 * SLOWS * max(known - 8.0, 0.0))                # it must be able to slow down before the unknown
+        most = min(most, max(SEEN[0] * (known - SEEN[1]), SEEN[2]))
         goal, soon = min(float(v[0]), most), min(float(np.interp(LEAD_S * X[3], g, v)), most)
         road["plan"] = roll, np.interp(np.arange(len(roll)) * 4.0, g, v)
         self.road = road, goal, known, soon

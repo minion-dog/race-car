@@ -71,6 +71,7 @@ DELAY_ERROR_S = 0.02                # so well the driver must know the delay of 
 SOONER = 0.9                        # the first lap must take less than this share of the time that it takes with the older speeds
 FIRST_V, FIRST_BEND_V = 60.0, 35.0  # what the first lap wants on a straight, and at least in a bend with a radius of 18 cm (cm/s). Until Race Car 17 it was 54 and 32
 ROAD_CM = 100.0                     # the road of wants(): so much of it is known (cm)
+SHORT_CM, SHORT_V = 22.0, 26.0      # and in TC-DRV-28 only so much, that is 12 cm ahead of the rear axle. The picture begins 8 cm before it. Then it may want no more than this (cm/s)
 CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
 MOST_NUMBERS = 30                   # the longest table of numbers that a program file may have; a stored board needs hundreds
 PACKED = r"[A-Za-z0-9+/=]{60,}"     # packed data looks like this: 60 or more letters and digits without a space
@@ -328,6 +329,14 @@ class FirstLapTest(unittest.TestCase):
         self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
         self.assertGreater(wants(CURVED), FIRST_BEND_V)
 
+    def test_tc_drv_28_not_faster_than_it_can_see(self) -> None:
+        """TC-DRV-28: in the first lap the car knows only the next 12 cm of its road: right in front of a tight turn the dashes leave the picture. It wants no more than 26 cm/s then. With a meter of known road it is as fast as before.
+
+        Until Race Car 19 the lowest limit was the speed for tight bends, 38 cm/s, however little it knew. So it came into a tight turn with 47 cm/s and 12 cm of known road (simulation).
+        """
+        self.assertLess(wants(1e-6, road=SHORT_CM), SHORT_V + 0.5)
+        self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
+
     def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
         """TC-DRV-26: in the first lap the car has stopped before a line and backed up, because a turn did not fit in one go. It was never off the road: it drives on as fast as before, on straights and in bends.
 
@@ -397,12 +406,12 @@ def throttle_after(car, v: float, goal: float = 35.0, soon: float = 25.0, bend: 
     return [throttle.byte(goal, v, car, bend, k / 25, v, soon) for k in range(10)][-1]
 
 
-def wants(bend: float, backs: int = 0, slips: int = 0, again: bool = False) -> float:
+def wants(bend: float, backs: int = 0, slips: int = 0, again: bool = False, road: float = ROAD_CM) -> float:
     """The real driver in its warm-up lap on a road that bends like this everywhere (1/cm). It knows its place and a meter of dashes, it needs no pictures. Returns the speed that it wants (cm/s).
 
-    backs: so often it backed up in this lap, slips: so often because it was off the road or hung on something. again: it has a closed road already and learns it once more.
+    backs: so often it backed up in this lap, slips: so often because it was off the road or hung on something. again: it has a closed road already and learns it once more. road: so much of it is known (cm), the car stands 10 cm behind its beginning.
     """
-    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, ROAD_CM, GAP_CM), 1000.0
+    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, road, GAP_CM), 1000.0
     own, driver.running, driver.backs, driver.slips = driver.lane, True, backs, slips
     remembers(own, np.stack([np.sin(bend * at) / bend, (1 - np.cos(bend * at)) / bend], 1), at, 10.0)
     own.X[:5], own.car.t = [np.sin(bend * own.at) / bend, (1 - np.cos(bend * own.at)) / bend, bend * own.at, TURN_V, bend], t

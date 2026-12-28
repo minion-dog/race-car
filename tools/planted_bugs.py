@@ -240,6 +240,7 @@ BUGS = [
     Bug("A car that stands is stopped again and again, as in Race Car 18", "race_driver.py", [("MOVES_S = 0.1 ", "MOVES_S = 9.0 ")], "TC-TRN-16"),
     Bug("Backwards the wheels stay at the stop when a line holds them, as until Race Car 18", "race_driver.py", [('held = back["stuck"] or self.t_move is not None and t - self.t_move > HANGS_S', 'held = back["stuck"]')], "TC-INS-17"),
     Bug("A corrected tilt wipes the road ahead that the lines have shown, as until Race Car 19", "lane.py", [("        self.keep_fore(move, *before)\n", "        self.fore[:] = 0.0\n")], "TC-TLT-8"),
+    Bug("The first lap is fast, however little of the road is known, as until Race Car 19", "race_driver.py", [("SEEN = (3.0, 6.0, 26.0) ", "SEEN = (3.0, 6.0, 90.0) ")], "TC-DRV-28"),
 ]
 
 # =====================================================================
