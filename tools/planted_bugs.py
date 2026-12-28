@@ -108,7 +108,7 @@ BUGS = [
     Bug("The car stays fast while the pictures get older", "race_driver.py", [("ease = float(np.interp(t - note[0], EASE_S, (1.0, EASE_MOST)))", "ease = 1.0")], "TC-DRV-19"),
     Bug("The car stays fast although it is not sure of its place", "race_driver.py", [(" * float(np.interp(self.place.sure, DOUBT, (DOUBT_SLOW, 1.0)))", "")], "TC-DRV-20"),
     Bug("After G nobody asks any more if the ink is dark or bright", "race_driver.py",
-        [('if self.note is not None and self.note[4] == "NO LINE" and not self.n_see and self.lane.track is None:', "if False:")], "TC-DRV-21"),
+        [('if self.note is not None and self.note[4] == "NO LINE" and not self.n_see and self.lane.track is None and not self.things:', "if False:")], "TC-DRV-21"),
     Bug("The driver takes the answer to another question", "race_driver.py",
         [("if asked != self.core.job:", "if asked is None:"), ("self.core.answer() if asked == self.core.job else None", "self.core.answer()")], "TC-COR-1"),
     Bug("The answer about the next path is taken for the one about the lap", "race_driver.py", [("if self.asked and self.asked != self.core.job:", "if False:")], "TC-COR-6"),
@@ -244,6 +244,7 @@ BUGS = [
     Bug("A line further away is never followed, as until Race Car 19", "lane.py", [("WIDER = True ", "WIDER = False")], "TC-LAN-7"),
     Bug("A second row of dashes is not known", "lane.py", [("ROWS = True ", "ROWS = False")], "TC-LAN-8"),
     Bug("What another car covers counts as floor", "moved.py", [("if free is not None:", "if False:")], "TC-MOV-3"),
+    Bug("Another car is taken for free road", "rival.py", [("        return bool(self.things) or self.z is not None\n", "        return False\n")], "TC-RIV-2"),
 ]
 
 # =====================================================================
