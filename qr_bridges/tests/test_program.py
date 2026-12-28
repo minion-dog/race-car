@@ -1,4 +1,4 @@
-"""The whole program (TC-QRB-19 to TC-QRB-23 and 26): bridges.py with its real threads, in real time. No window opens, and nothing is ever sent to a real car.
+"""The whole program (TC-QRB-19 to TC-QRB-23, 26 and 27): bridges.py with its real threads, in real time. No window opens, and nothing is ever sent to a real car.
 
 The window and the keyboard are played. The commands go to a fake car on this laptop; it moves as they say, and the program gets drawn pictures of what its camera would see then (demo.py).
 SIMULATION: nothing here is a result of the real car."""
@@ -68,6 +68,14 @@ class ProgramTest(unittest.TestCase):
         self.assertGreater(max(q.gas for q in seen.car.between(seen.at["g"], seen.at["hang"])), 0x88)
         self.assertEqual({OFF}, {q.gas for q in seen.car.between(seen.at["hang"] + bridges.HANGS + LATE_S)})
         self.assertIn("WINDOW DID NOT ANSWER", seen.said)
+
+    def test_tc_qrb_27_without_the_car(self) -> None:
+        """TC-QRB-27: demo.py, the program in a drawn room: it drives and reads a card. The commands go to this laptop only, never to the address of the car, and the window says that it is a simulation."""
+        seen = play({"g": ready, " ": lambda q: seen_card(q) or q > 30.0}, demo.main)
+        self.assertEqual("127.0.0.1", seen.address[0])
+        self.assertEqual({"QR Bridges SIMULATION"}, seen.titles)
+        self.assertRegex(seen.said, r"BRIDGES: STOPPED: YOU STOPPED IT\. 1 card in")
+        self.assertEqual([], seen.car.heard)
 
     def test_tc_qrb_23_window(self) -> None:
         """TC-QRB-23: the window can be drawn in every state, also before the first card, and its size never changes. On the map every card has its number, or a question mark as long as nobody has read it."""
