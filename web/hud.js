@@ -43,6 +43,7 @@
       $("ticks").append(p); ticks.push(p);
     }
     for (const name of ["6", "5", "4", "3", "2", "1", "BACK"]) { const i = document.createElement("i"); i.textContent = name === "BACK" ? "R" : name; $("lever").append(i); }
+    speed(0);
   }
 
   /** v in cm/s. */
