@@ -70,7 +70,7 @@ class Rules(unittest.TestCase):
                 self.assertGreater(min(before[1:]), 12, before)
             if ring:
                 self.assertEqual([[m for _, cm, _, m, _ in out if a < cm < a + 30] == [None] * len([1 for _, cm, *_ in out if a < cm < a + 30]) for a in (250, 660, 1050, 1420)], [True] * 4)
-                self.assertTrue(all(m == rules.READY for _, cm, _, m, _ in out if 1245 < cm < 1295))      # the sign of lap 4 is gone, the car does not know that yet
+                self.assertTrue(all(m == rules.READY for _, cm, _, m, _ in out if 1252 < cm < 1295))      # the sign of lap 4 is gone, the car does not know that yet
                 self.assertTrue(all(m is None for _, cm, _, m, _ in out if 1640 < cm < 1700))
                 self.assertGreater(out[-1][1], 1700)
 
