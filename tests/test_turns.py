@@ -57,6 +57,9 @@ FEW, ENOUGH = 3, 4                  # with fewer dashes in the picture than this
 ASIDE_CM = 2.0                      # so far on the outer side of the road the last dash was seen, because it was read wrongly (cm). The road through it goes to the other side
 KEEPS_CM = 9.0                      # after so many cm the wheels may follow that road all the same
 HARDLY_CM = 0.5                     # read wrongly by only this, the road through it still goes to the same side, but far too gently (cm)
+STOPS_V = 34.0, 45.0                # up to this speed it stops before a line and backs up: in an ordinary bend, and in the turn that is tighter than it can (cm/s)
+OVER_CM = 1.0                       # its middle will come so far over the outer line (cm)
+CALM_V, CALM_CM = 26.0, 14.0        # it is too fast to stop: then it wants at most so many cm/s for so many cm
 NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
@@ -208,6 +211,28 @@ class SharpTurnTest(unittest.TestCase):
                 with self.subTest(f"it has not moved for {stands} s"):
                     self.assertEqual(stops, backs_up(driver, [place], v=0.0, stands=stands))
 
+    def test_tc_trn_17_too_fast_to_stop(self) -> None:
+        """TC-TRN-17: in the race the car comes to a bend and works out that its middle will come over the outer line. With 35 cm/s in an ordinary bend, or 46 in the turn that is tighter than it can, it does not stop and back up. It wants at most 26 cm/s for the next 14 cm, and after an ordinary bend it is more careful there in the next laps. With 33 and 44 it backs up as before.
+
+        On 28 Dec, on white board 1, Race Car 19 and 20 stopped from 52 cm/s with the wheels at the stop. That turned the real car round by 82 and by 107 degrees, and it stayed beside the road. The simulated car does not turn round when it stops, so no simulated drive shows it.
+        """
+        for name, limit, ordinary in (("an ordinary bend", STOPS_V[0], True), ("the turn that is too tight", STOPS_V[1], False)):
+            driver, _ = in_front_of_the_u_turn()
+            plan = driver.plans[4]
+            piece = int(np.flatnonzero((plan["v"] > CALM_V + 5.0) & ~plan["tight"] if ordinary else plan["hard"])[0])
+            place = tuple(float(plan[q][int((piece + 0.5) * race_driver.STEP / plan["scale"] / POINT_CM)]) for q in ("x", "y", "th"))
+            driver.running, driver.track, driver.cm = True, plan, 100.0
+            with self.subTest(name), mock.patch.object(driver, "swing", lambda *_: (OVER_CM, NEAR_CM)):
+                self.assertTrue(backs_up(driver, [place], v=limit - 1.0), "slowly enough, and it does not back up")
+                self.assertFalse(backs_up(driver, [place], v=limit + 1.0), "it stops although it is too fast for that")
+                self.assertEqual(ordinary, bool(driver.care["slow"][piece] > 0.0), "more care at this place in the next laps")
+                self.assertLessEqual(wants(driver, plan, place, limit + 1.0), CALM_V, "and it goes on fast")
+                driver.cm += CALM_CM - 1.0
+                self.assertLessEqual(wants(driver, plan, place, CALM_V), CALM_V, "not even 14 cm further on")
+                if ordinary:
+                    driver.cm += 2.0
+                    self.assertGreater(wants(driver, plan, place, CALM_V), CALM_V, "it stays slow for ever")
+
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
 
@@ -357,6 +382,13 @@ def into_the_u_turn(driver: race_driver.RaceDriver, board: sim.Board, least: tup
                 end = next((k for k, q in enumerate(room) if q < WHEELS_CM), int(np.argmin(room)) + int(SOON_CM / 0.5))
                 return places[:max(end - int(SOON_CM / 0.5), 0) + 1]
     raise ValueError("there is no such way on this board")
+
+
+def wants(driver: race_driver.RaceDriver, plan: dict, place: tuple[float, float, float], v: float) -> float:
+    """Returns the speed that the car wants with its next command: in the race, at this place, now this fast (cm/s)."""
+    driver.note = NOW, (*place, v, 0.0, 1.0, 1.0, 0.0), plan, 0.0, "RACE", 0.0, 1.0
+    driver.act(NOW)
+    return driver.goal
 
 
 def runs_wide(board: sim.Board, place: tuple[float, float, float], side: int, v: float) -> float:

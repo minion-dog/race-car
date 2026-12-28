@@ -142,6 +142,8 @@ SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave th
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
+SLIDES, SLIDE_GOAL, SLIDE_CM = (34.0, 45.0), 26.0, 14.0      # faster than this (cm/s; second number: in a turn where it has to back up in any case) it does not stop and back up there: from 52 cm/s, wheels at the stop, that turned the real car round by 82 and 107 degrees in 0.35 s, and two of three times the race was over
+                                            # (28 Dec, road #1). Instead the throttle is off for one command (in the real drives that took 65 cm/s down to 38, and it lost its place once in 20 times), then it goes on with at most so many cm/s for so many cm: the slower, the more tightly it turns
 LATE_CM = 20.0                              # the dashes leave the picture in a tight turn: for so many cm more the place where it was last sure of itself still counts (0 = only while it is sure)
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 # but what it believes about its place and the line can be 2 to 3 cm wrong next to such a turn (the lens beside the middle of the car, an inner line that never was in a picture, the edge of the ink). Hand-drawn white board, simulation of 28 Dec:
@@ -361,6 +363,7 @@ class RaceDriver:
         self.back, self.t_back, self.t_move, self.backs, self.n_off = None, -9.0, None, 0, 0     # backing up now; when it ended; when the car moved last; how often; off the road in so many pictures
         self.cm, self.slow_to, self.rolls = 0.0, -1.0, 0.0                            # cm driven, backwards counts minus; slower until this cm; in this share of the last pictures the floor moved
         self.cm_sure = -99.0                                                          # the way driven when it was last sure of its place in the race (cm)
+        self.calm_to = -1.0                                                          # until here (cm driven) slowly: too fast for the bend
         self.slips = 0                                                               # so often it was really off the road or hung in the warm-up; stops before the line do not count
         self.n_lock, self.cm_firm = 0, -99.0                                         # wheels at the stop in so many pictures; the cm where it was last sure of its road
         self.none, self.rowed, self.picture = 0, {}, None                                                # pictures without a row of dashes; how often another tilt of the camera showed one
@@ -763,6 +766,13 @@ class RaceDriver:
                 over, last = (TIGHT_OVER if road["hard"][j] else OVER, LAST) if road["tight"][j] else (SAVE, SAVE_LAST)      # a turn that is tighter than the car can (hard), the road around it (tight), or any other bend: does it still fit from here?
                 far, at = self.swing(road, x, y, th, turn, 40.0, over, max(v, 0.0))
                 if far > over and at is not None and at < abs(v) * BRAKE_S + last:
+                    if v > SLIDES[bool(road["hard"][j])]:
+                        if self.cm > self.calm_to:
+                            self.calm_to = self.cm + SLIDE_CM
+                            if not road["hard"][j] and road is self.track and self.care is not None and road["at"] is self.care["at"]:
+                                self.touched(j, int(turn > 0))
+                                self.t_touch, self.clean, self.leg = t, 0, None
+                        return
                     self.back = dict(t=t, turn=turn, at=None, stuck=False, tight=True)
                     self.backs, self.n_off = self.backs + 1, 0
                     return
@@ -1568,6 +1578,8 @@ class RaceDriver:
                 self.goal, soon = (max(note[6] * q, min(q, self.g["learn"][0])) for q in (float(road["v"][i]), float(road["v"][int(i + LEAD_S * v / STEP) % len(road["v"])])))
             elif self.cm < self.slow_to:                                             # it was pulled back: the same bend once more
                 self.goal = min(self.goal, SLOW * self.g["learn"][0]); soon = min(soon, self.goal)
+            if self.cm < self.calm_to:
+                self.goal = min(self.goal, SLIDE_GOAL); soon = min(soon, self.goal)
             if self.keep is not None and road["ring"] is None:                       # a tight turn, and nobody knows how it goes on: slowly
                 self.goal = min(self.goal, self.g["learn"][0]); soon = min(soon, self.goal)
             if self.railed is not None and road["ring"] is None:                         # what it believes of the road is wrong here: slowly
