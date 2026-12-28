@@ -8,6 +8,7 @@ Run only this file:  python -m unittest discover -s tests -p test_inside.py -v
 
 import math
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -25,6 +26,7 @@ from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle,
 BESIDE_CM, TURNED = -3.0, -0.25     # the race goes on 3 cm to the right of the middle of the road, and the car looks 14 degrees to the right (cm, rad)
 PLACES = 35, 220, 225, 305, 310, 315                # there on white board 1 (cm along the road)
 POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
+NEAR_THE_INNER = (135, 2.5, 0.45), (140, 3.0, 0.3), (140, 3.5, 0.15)               # in the U-turn: cm along the road, cm to the left of its middle, turned to the left (rad)
 FASTEST = 40.0                      # and not faster than this (cm/s)
 DRIVE_S, LOOK_S = 1.2, 0.035        # it drives so long (s), and gets a new command so often
 TURNS_CM = 16.0, 18.0               # the first lap: radius of a turn to the left (cm)
@@ -52,7 +54,17 @@ class GuardTest(unittest.TestCase):
             pass
         for begin in PLACES:
             with self.subTest(f"{begin} cm along the road"):
-                self.assertLess(over_a_line(driver, board, begin), 0.0, "cm over the line")
+                self.assertLess(over_a_line(driver, board, begin, BESIDE_CM, TURNED), 0.0, "cm over the line")
+
+    def test_tc_ins_4_does_not_back_up_for_it(self) -> None:
+        """TC-INS-4: in the U-turn to the left the car is near the inner line and looks to it, so it steers to the right as far as it can. That is not a turn to the right that is too tight for it: it does not back up, and its middle stays inside the line all the same."""
+        driver, board = knows("white1")
+        for _ in driver.best_way(4, driver.g):
+            pass
+        for begin, beside, turned in NEAR_THE_INNER:
+            with self.subTest(f"{begin} cm along the road, {beside} cm beside its middle"):
+                self.assertLess(over_a_line(driver, board, begin, beside, turned, may_back_up=True), 0.0, "cm over the line")
+                self.assertEqual(0, driver.backs, "it backed up")
 
 
 class RailsTest(unittest.TestCase):
@@ -84,13 +96,15 @@ class RailsTest(unittest.TestCase):
 # =====================================================================
 
 
-def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int) -> float:
-    """The real driver and the car of the simulator go on from this place for DRIVE_S. The driver knows where it is, it needs no pictures. Returns how far its middle comes over a line (cm), less than 0 = it stays inside."""
+def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int, beside: float, turned: float, may_back_up: bool = False) -> float:
+    """The real driver and the car of the simulator go on in the race for DRIVE_S. They begin so many cm along the road, `beside` cm to the left of its middle, turned to the left by `turned` (rad). The driver knows where
+    it is, it needs no pictures. may_back_up: else only its steering is tested. Returns how far its middle comes over a line (cm), less than 0 = it stays inside."""
     plan = driver.plans[4]
     x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
     v, t, most = min(float(plan["v"][int(begin * plan["scale"] / race_driver.STEP)]), FASTEST), NOW, -math.inf
-    car = car_model.new(x - BESIDE_CM * math.sin(way), y + BESIDE_CM * math.cos(way), way + TURNED, v=v)
-    driver.running, driver.steer, driver.k_now, driver.back = True, helpers.STOP, 0.0, None                          # nothing is left of the last place
+    car = car_model.new(x - beside * math.sin(way), y + beside * math.cos(way), way + turned, v=v)
+    driver.running, driver.steer, driver.k_now, driver.k_way, driver.back, driver.backs = True, helpers.STOP, 0.0, 0.0, None, 0       # nothing is left of the last place
+    driver.t_back, driver.t_move, driver.place, driver.lane.quality, driver.rolls = -math.inf, None, SimpleNamespace(lost=False), 1.0, 1.0
     driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
@@ -99,6 +113,8 @@ def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int) ->
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
         driver.lane.at = driver.on(plan, *place[:3])[0] % plan["ring"]
         driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, v, "RACE", v, None)
+        if may_back_up:
+            driver.rescue(t)
         steer, gas, _ = driver.act(t)
         for _ in range(round(LOOK_S / sim.STEP)):
             car = car_model.step(car, steer, gas, sim.STEP)

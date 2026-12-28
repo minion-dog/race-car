@@ -299,7 +299,8 @@ def backs_up(driver: race_driver.RaceDriver, places: list[tuple[float, float, fl
     for x, y, way in places:
         driver.lane.at = float(np.abs(middle - complex(x, y)).argmin()) * driver.lane.ring / len(middle)       # it knows where on the road it is
         driver.note = 1000.0, (x, y, way, SPEED, 0.0, 1.0, 1.0, 0.0), driver.plans[4], None, "RACE"
-        driver.back, driver.t_back, driver.t_move, driver.t_stop, driver.k_now = None, -9.0, 1000.0, None, driver.tightest()[0]
+        driver.back, driver.t_back, driver.t_move, driver.t_stop = None, -9.0, 1000.0, None
+        driver.k_now = driver.k_way = driver.tightest()[0]
         driver.place, driver.lane.quality, driver.lane.X[:4] = SimpleNamespace(lost=False), 1.0, (x, y, way, SPEED)
         driver.astray, driver.ahead = (lambda _: 0), (lambda *_, now=(x, y, way, SPEED): now)
         driver.rescue(1000.0)

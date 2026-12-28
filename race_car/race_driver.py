@@ -323,7 +323,7 @@ class RaceDriver:
             self.lane.restart()
         self.turned, self.moved, self.beat, self.throttle = Turned(), Moved(), Beat(), Throttle(self.push)
         self.note, self.t_way, self.t_first, self.t_none, self.goal, self.word = None, -9.0, None, None, 0.0, "STOP"
-        self.bent, self.blind, self.k_now, self.t_go = 0.0, 0.0, None, None
+        self.bent, self.blind, self.k_now, self.k_way, self.t_go = 0.0, 0.0, None, None, None      # k_now: the bend that is steered now; k_way: the one that the way wanted, before guard() and the others had a say
         self.railed, self.rail_n = None, [(-9.0, 0), (-9.0, 0)]                      # it turns away from this solid line now: 0 = left, 1 = right; the last picture in which it wanted to, how many one after the other
         self.known_cm, self.keep = 99.0, None                                        # so much of the road ahead is known; it keeps the wheels on this side: side, since which cm, the bend
         self.n_see, self.road, self.job, self.steer, self.sides = 0, None, None, 0x80, None
@@ -689,8 +689,8 @@ class RaceDriver:
         if b is None and note[4] in ("RACE", "READY") and road["tight"].any() and self.k_now is not None and self.lane.quality > 0.8 and t - self.t_back > AGAIN_S:
             s, side, a = self.on(road, x, y, th)
             if road["tight"][int(s * road["scale"] / STEP) % len(road["v"])]:     # a turn that is tighter than the car can: does it still fit from here?
-                turn = 1 if self.k_now > 0 else -1
-                far, at = self.swing(road, x, y, th, turn, 40.0, OVER) if abs(self.k_now) > 0.8 * self.tightest()[turn < 0] else (-9.0, None)
+                turn = 1 if self.k_way > 0 else -1                                   # not k_now: guard() steers away from the inner line too, that is no turn
+                far, at = self.swing(road, x, y, th, turn, 40.0, OVER) if abs(self.k_way) > 0.8 * self.tightest()[turn < 0] else (-9.0, None)
                 if far > OVER and at is not None and at < abs(v) * BRAKE_S + LAST:
                     self.back = dict(t=t, turn=turn, at=None, stuck=False, tight=True)
                     self.backs, self.n_off = self.backs + 1, 0
@@ -1415,6 +1415,7 @@ class RaceDriver:
             scale = road.get("scale", 1.0)
             at = (s - road["s0"]) * scale, side, a
             k = road["way"].steer(at[0] / STEP, x, y, th, self.k_now, self.aside(road, at[0] / STEP)) if isinstance(road["way"], Line) else road["way"].steer(*at, self.k_now)
+            self.k_way = k
             k = self.rails(road, t, x, y, th, v, self.keeps(k)) if road["ring"] is None else self.guard(road, x, y, th, k)
             self.k_now = k
             T = self.turning(v)
