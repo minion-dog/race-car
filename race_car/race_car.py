@@ -1,4 +1,4 @@
-"""Race Car 25: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time.
+"""Race Car 26: a warm-up lap, in which it learns the road by itself, with its own camera only; then the race of 60 seconds on the path with the lowest lap time.
 W = warm-up lap only: it stops by itself as soon as it knows the road. Then G = race: the 60 seconds and the laps count from the moment of the key. G without W: warm-up lap and race in one go, the race counts from its first fast meter.
 SPACE = stop, A = automatic speed (one gear faster after every clean lap), 1-6 = fixed speed, N = another board, T = turning test (four circles, needs 1 x 1 m of free space), Q or the X of the window = quit.
 While the program is open it remembers the road it saw itself: at the next G the car may stand anywhere, it finds its place by camera. Nothing is stored on disk, no board is known in advance.
@@ -25,6 +25,7 @@ os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS",
                       "rtsp_transport;udp|fflags;nobuffer|flags;low_delay|max_delay;0|reorder_queue_size;0")
 os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")
 TWO = os.environ.get("RACE_OTHERS") == "1"              # the second start file: it looks for another car on the road
+SMALL = TWO and os.environ.get("RACE_SMALL") == "1"     # and another one: also for small things and people
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
@@ -36,7 +37,7 @@ SOURCE = sys.argv[1] if len(sys.argv) > 1 else "rtsp://172.16.11.1/live/ch00_1" 
 CAR = (sys.argv[2] if len(sys.argv) > 2 else "172.16.11.1", int(sys.argv[3]) if len(sys.argv) > 3 else 23458)
 IS_FILE = len(sys.argv) > 1
 BASE = bytes.fromhex("ca47d500000000006680808000008099")
-RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 25", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
+RACE_S, WARM_S, TITLE, RING = 60.0, 120.0, "Race Car 26", 64      # the race, the longest warm-up; RING = how many pictures the window may be behind
 SAME = 0.5                                            # it has raced (word RACE) for so many laps on the road it knew: then this is not another board
 GAP_S = 0.04                                          # a command after every picture (29 a second, Race Car 1 did the same), and one more when the last is this old
 MISTAKES = 8                                          # the driver makes a mistake (exception) in more pictures than this, one after the other: stop. So many lost pictures (0.27 s) it drives over from memory
@@ -618,7 +619,9 @@ def main():
                     ok = t - t_dashes < 0.3
                     known, roads = bool(info.get("known")), info.get("roads", 0)
                     hint = "It knows this road from its own drive. The car may stand anywhere. Another board: it notices that by itself (or press N)." if known else "The car may stand anywhere on the road. W: it learns the road and stops by itself, then G = 60 s from zero."
-                    if TWO:
+                    if SMALL:
+                        hint = "CONES AND PEOPLE: it drives past a small thing and makes a full stop for a person. For most laps use the other start file."
+                    elif TWO:
                         hint = "TWO CARS: it looks for a car in front, stays behind it and passes where there is room. For most laps use the other start file."
                     old = "" if IS_FILE else wifi.words()
                     ready = ("READY: press G   (it knows this road%s)" % (" and starts from here" if info.get("parked") else "") if known else "READY: press W for the warm-up lap   (or G for warm-up and race in one go)") if ok else "Put the car on the road, dashes in front of it", GREEN if ok else RED
@@ -646,7 +649,7 @@ def main():
                 if info.get("car") and word in ("RACE", "LEARN", "NO LINE", "HOLD", "FIND"):          # another car: CAR AHEAD, PASS LEFT, PASS RIGHT
                     what, color = info["car"], YELLOW
                 if not gear and info.get("gear"):
-                    speed = "SPEED %d of %d, automatic%s" % (info["gear"], len(GEARS), "   TWO CARS" if TWO else ""), YELLOW
+                    speed = "SPEED %d of %d, automatic%s" % (info["gear"], len(GEARS), "   CONES AND PEOPLE" if SMALL else "   TWO CARS" if TWO else ""), YELLOW
                 shown = page(img, "TURNING TEST   " + word[5:] if word.startswith("TEST") else "RACE %4.1f s left   %.1f laps   %s" % (max(clock(now), 0.0), laps, what) if race else
                              "WARM-UP %2.0f s   %s" % (now - start, what), color,
                              (speed, ("its path: %.1f s a lap" % info["plan_s"] if info.get("plan_s") else "", GREEN),
