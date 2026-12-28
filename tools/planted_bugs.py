@@ -227,6 +227,7 @@ BUGS = [
     Bug("Around such a turn it stops 2.5 cm before the line, too", "race_driver.py", [('(TIGHT_OVER if road["hard"][j] else OVER, LAST)', "(TIGHT_OVER, LAST)")], "TC-TRN-14"),
     Bug("The first four dashes stay what they are, as until Race Car 17", "lane.py", [("while tail > 2 and self.sure[tail - 1] < 3:", "while tail > 4 and self.sure[tail - 1] < 3:")], "TC-LAN-3"),
     Bug("A solid line that ends near says that the road goes on straight, as until Race Car 17", "lane.py", [("ENDS = 20.0 ", "ENDS = 0.0 ")], "TC-LAN-4"),
+    Bug("Without dashes of its road it takes any other row, as until Race Car 17", "lane.py", [("t - self.t_near < BLIND_S and self.quality > TRUST)", "False)")], "TC-LAN-5"),
 ]
 
 # =====================================================================

@@ -66,6 +66,8 @@ NEIGHBOUR = 11.0                                                                
 TIGHTEST = 7.5                                                                      # radius of the tightest bend the middle of a road has (cm)
 WIDEST = 14.5                                                                       # in a corner a solid line may run so far beside the dashes (cm)
 ENDS = 20.0                                                                         # a solid line that goes on is seen at least so far ahead of the camera (cm)
+BLIND_S = 1.5                                                                       # without a dash for no longer than this it still knows on which side of the solid line its road lies (s)
+TRUST = 0.3                                                                         # when fewer of the dashes near the car lie where they should, the road is not worth remembering
 FAN = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)
 ZIG = np.array(FAN)                                                                    # cells across a line, the nearest first
 
@@ -479,8 +481,22 @@ class Lane:
             self.looked = len(self.p)
             self.find()
 
-    def choose(self, chain, way):
-        """Of the chains of dashes that the eyes offer (list of pixel arrays): the one that leads most the way the road goes"""
+    def beyond(self, x, y):
+        """Which of these places (cm, camera axes) lie on a solid line that was followed a moment ago, or behind it? They are none of our road: a joint of the floor, the edge of the board, another lane"""
+        out = np.zeros(len(x), bool)
+        for k, sign in ((0, 1.0), (1, -1.0)):
+            if self.rim[k] is None or self.car.t - self.rim[k][1] > 0.5 or len(self.rim[k][0]) < 6:
+                continue
+            u, v = self.to_car(self.rim[k][0].T)
+            a, b = heading(u, v)
+            q, w = u - AHEAD - x[:, None], v - y[:, None]
+            j = (q * q + w * w).argmin(1)
+            i = np.arange(len(x))
+            out |= (j > 0) & (j < len(u) - 1) & (sign * (w[i, j] * a[j] - q[i, j] * b[j]) < self.least(2.6))
+        return out
+
+    def choose(self, chain, way, inside=False):
+        """Of the chains of dashes that the eyes offer (list of pixel arrays): the one that leads most the way the road goes. inside = only as far as it does not lie behind a solid line that is followed"""
         if callable(chain):
             chain = chain()
         best = None
@@ -493,6 +509,11 @@ class Lane:
             if on.sum() < 2:
                 continue
             q, x, y = q[on], x[on], y[on]
+            if inside:
+                n = int(np.r_[self.beyond(x, y), True].argmax())
+                if n < 2:
+                    continue
+                q, x, y = q[:n], x[:n], y[:n]
             k = min(2, len(q) - 1)
             a = abs(wrap(math.atan2(y[k] - y[0], x[k] - x[0]) - way)) + 0.03 * abs(math.hypot(x[0], y[0]) - 8.0) - 0.05 * min(len(q), 5)
             if best is None or a < best[0]:
@@ -501,7 +522,7 @@ class Lane:
 
     def again(self, D, x, y, chain, t):
         """The end of the chain is lost: the dashes that are near and well seen now carry it on. How far the car came since is known from its own movement."""
-        q = self.choose(chain, wrap(self.end_way() - self.X[2]))
+        q = self.choose(chain, wrap(self.end_way() - self.X[2]), t - self.t_near < BLIND_S and self.quality > TRUST)
         if q is None:
             return
         x, y = self.on_floor(q)

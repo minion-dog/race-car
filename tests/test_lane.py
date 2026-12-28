@@ -32,6 +32,8 @@ LINE_CM = 0.35                      # half the width of a solid line (cm)
 STRAIGHT_CM, BEND_CM = 10.0, 9.0    # the road goes on straight for so long and then turns to the left, radius of its middle (cm)
 LINE_ENDS_CM = 17.0                 # so far ahead of the rear axle the right line can be followed: there it turns, too (cm)
 TURNED = 0.5                        # 18 cm further on the road has turned by 0.9. At least so much of it must be left in what the car believes (rad)
+BLIND_FOR_S = 0.3                   # for so long there was no dash of its road in the picture (s)
+OTHER_ROW = (12.0, 16.5, 21.0), 3.0 # another row of dashes: so far ahead of the rear axle, and so far behind the right line (cm)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
 # =====================================================================
@@ -119,6 +121,20 @@ class SolidLineTest(unittest.TestCase):
             own.see(NOW + k * FRAME_S, in_the_picture(near), (), ink_of(right), None, 0.0, 0.0)
         (_, _, direction, _), _ = own.path(0.0, 30.0)               # a point every half centimetre
         self.assertGreater(direction[2 * 18], TURNED, "rad to the left, 18 cm ahead")
+
+    def test_tc_lan_5_not_behind_a_line_that_it_follows(self) -> None:
+        """TC-LAN-5: for a moment no dash of its road is in the picture, only a row of dashes behind the right line: a joint in the floor, or another lane. The car has followed that line all the time, so it knows that this row is not its road, and does not take it.
+
+        Until Race Car 17 it took the only row that was there. Everything that it believed jumped over the line with it.
+        """
+        at = np.arange(-6, 1) * GAP_CM - 1.0                        # the last dash of its road is already under the car
+        own = seen(np.stack([at, np.zeros(len(at))], 1), -at[0])
+        own.t_near = NOW - BLIND_FOR_S
+        own.rim[RIGHT] = np.stack([np.arange(4.0, 40.0), np.full(36, -HALF_CM)], 1), NOW
+        ahead, behind = OTHER_ROW
+        row = in_the_picture(np.stack([np.array(ahead), np.full(len(ahead), -HALF_CM - behind)], 1))
+        own.see(NOW + FRAME_S, row, (), two_lines(), [row], 0.0, 0.0)
+        self.assertGreater(own.p[:, 1].min(), -HALF_CM, f"cm to the left of its road: {own.p.round(1).tolist()}")
 
 
 # =====================================================================
