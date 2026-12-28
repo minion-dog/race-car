@@ -166,9 +166,9 @@ class SharpTurnTest(unittest.TestCase):
         self.assertFalse(backs_up(driver, ways[99.0, SAFE]), "it backs up although everything fits")
 
     def test_tc_trn_15_wider_when_it_is_fast(self) -> None:
-        """TC-TRN-15: before two bends of the pink board. With the wheels at the stop and 20 cm/s the car gets round them. With 60 cm/s its middle would come over the outer line, because a fast car turns less: at 65 cm/s 0.7 of what it does at 20. So it stops before the line when it is fast, and drives on when it is slow. The car of the simulator says for each of them what would happen.
+        """TC-TRN-15: before two bends of the pink board. With the wheels at the stop and 20 cm/s the car gets round them. With 60 cm/s its middle would come over the outer line, because a fast car turns less: at 65 cm/s 0.7 of what it does at 20. So when it is fast it knows that this bend does not fit, and when it is slow it drives on. The car of the simulator says for each of them what would happen.
 
-        Until Race Car 17 it reckoned with the circle of a slow car at every speed. SIMULATION, 15 races that begin quickly: it left the road 3 times instead of 10.
+        At 60 cm/s it is too fast to stop there: from Race Car 21 on it goes on slowly instead (TC-TRN-17). Until Race Car 17 it reckoned with the circle of a slow car at every speed. SIMULATION, 15 races that begin quickly: it left the road 3 times instead of 10.
         """
         driver, board = knows("pink")
         for _ in driver.best_way(4, driver.g):
@@ -179,8 +179,9 @@ class SharpTurnTest(unittest.TestCase):
             place = x, y, way + turned
             for v, too_wide in ((SPEED, False), (FAST_V, True)):
                 with self.subTest(name, speed=v):
+                    driver.calm_to = -1.0
                     self.assertEqual(too_wide, runs_wide(board, place, side, v) > 0.0, "the car of the simulator")
-                    self.assertEqual(too_wide, backs_up(driver, [place], side, v))
+                    self.assertEqual(too_wide, backs_up(driver, [place], side, v) or driver.calm_to > driver.cm)
 
     def test_tc_trn_14_stops_a_bit_sooner_there(self) -> None:
         """TC-TRN-14: in the race, the car works out that its middle will come to 2 cm before the outer line. In the turn that is tighter than the car can, it backs up then: it has to back up there in any case, and what it believes about its place can be wrong by 2 cm. On the road around that turn it goes on, there 1.5 cm are enough.
