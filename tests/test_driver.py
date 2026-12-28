@@ -70,6 +70,9 @@ KNOWS_PLACE_CM = 4.0                # and it must know its place that well: the 
 DELAY_ERROR_S = 0.02                # so well the driver must know the delay of the steering: at 50 cm/s the car drives 1 cm in this time
 SOONER = 0.9                        # the first lap must take less than this share of the time that it takes with the older speeds
 FIRST_V, FIRST_BEND_V = 60.0, 35.0  # what the first lap wants on a straight, and at least in a bend with a radius of 18 cm (cm/s). Until Race Car 17 it was 54 and 32
+SLOW_V, HARDLY_V = 21.0, 10.0        # a car that comes out of a tight bend, and one that hardly moves (cm/s)
+BLIND_N, MORE_V = 2, 7.0             # so many pictures with at most one dash, and then at most the throttle for so much more speed (cm/s)
+TIGHTER = 1 / 12.0                   # the bend for which its wheels are turned (1/cm)
 ROAD_CM = 100.0                     # the road of wants(): so much of it is known (cm)
 SHORT_CM, SHORT_V = 22.0, 26.0      # and in TC-DRV-28 only so much, that is 12 cm ahead of the rear axle. The picture begins 8 cm before it. Then it may want no more than this (cm/s)
 CURVED = 0.055                      # and its bend, a radius of 18 cm (1/cm)
@@ -338,6 +341,18 @@ class FirstLapTest(unittest.TestCase):
         self.assertLess(wants(1e-6, road=SHORT_CM), SHORT_V + 0.5)
         self.assertAlmostEqual(FIRST_V, wants(1e-6), delta=0.5)
 
+    def test_tc_drv_29_no_hard_push_where_it_sees_nothing(self) -> None:
+        """TC-DRV-29: in the first lap, in a bend, the car is slower than planned. When two pictures in a row show at most one dash, it gives no more throttle than belongs to 7 cm/s more than planned on a straight road.
+        When it sees its road, or when it hardly moves, it pushes as before.
+
+        On 28 Dec (drive 132941) it gave 193 of 200 for a tight bend with one dash in the picture. The bend was over, it jumped from 20 to 60 cm/s and came 13 cm too far out.
+        """
+        free, _ = push(0, SLOW_V)
+        calm, limit = push(BLIND_N, SLOW_V)
+        self.assertGreater(free, limit, "it does not push hard at all here, so this shows nothing")
+        self.assertLessEqual(calm, limit)
+        self.assertEqual(push(0, HARDLY_V)[0], push(BLIND_N, HARDLY_V)[0], "a car that hardly moves may push: otherwise it never gets going")
+
     def test_tc_drv_26_a_stop_before_the_line_is_no_trouble(self) -> None:
         """TC-DRV-26: in the first lap the car has stopped before a line and backed up, because a turn did not fit in one go. It was never off the road: it drives on as fast as before, on straights and in bends.
 
@@ -420,6 +435,22 @@ def wants(bend: float, backs: int = 0, slips: int = 0, again: bool = False, road
     own.where()
     driver.follow(t, t)
     return driver.note[3]
+
+
+def push(few: int, v: float) -> tuple[int, int]:
+    """The real driver in its warm-up lap on a road with a radius of 18 cm, its wheels turned for a tighter bend. few: so many pictures in a row had at most one dash in them. v: it drives so fast (cm/s).
+
+    Returns the throttle that it gives, and the one that belongs to MORE_V more than it wants on a straight road.
+    """
+    driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, ROAD_CM, GAP_CM), 1000.0
+    own, driver.running = driver.lane, True
+    remembers(own, np.stack([np.sin(CURVED * at) / CURVED, (1 - np.cos(CURVED * at)) / CURVED], 1), at, 10.0)
+    own.X[:5], own.car.t = [np.sin(CURVED * own.at) / CURVED, (1 - np.cos(CURVED * own.at)) / CURVED, CURVED * own.at, v, TIGHTER], t
+    own.where()
+    driver.follow(t, t)
+    driver.few = few
+    gas = driver.act(t)[1]
+    return gas, int(round(own.car.gas(driver.goal + MORE_V, 0.0)))
 
 
 def lines_of_a_turn(radius: float, side: int, start: float) -> np.ndarray:

@@ -141,6 +141,7 @@ WIDER = 0.98                                # full left the real car turned with
 LOCKED_N, CROSSES, LAST_CM = 4, -1.0, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
 INNER = 0.8, 1.0, 0.9                       # the plan of the first lap in a bend that is tighter than this share of what the car can turn: so many cm less room at the inner line, so many more at the outer one
 SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave the picture: what it believed of the road where it was last sure of it is good for so many cm more; and the turn has to fit for so many cm, also where the road is a guess
+NO_PUSH = 18.0, 7.0, 2                  # first lap: faster than the first number (cm/s), and at most one dash seen in so many pictures in a row (third number): at most the throttle that belongs to so many cm/s more than planned on a straight road (second number). For a tight bend it gave 193 of 200, the bend was over, and it jumped from 25 to 58 cm/s (28 Dec)
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
@@ -369,6 +370,7 @@ class RaceDriver:
         self.calm_to = -1.0                                                          # until here (cm driven) slowly: too fast for the bend
         self.slips = 0                                                               # so often it was really off the road or hung in the warm-up; stops before the line do not count
         self.n_lock, self.cm_firm = 0, -99.0                                         # wheels at the stop in so many pictures; the cm where it was last sure of its road
+        self.few = 0                                                                 # pictures in a row with at most one dash
         self.none, self.rowed, self.picture = 0, {}, None                                                # pictures without a row of dashes; how often another tilt of the camera showed one
         self.good, self.tries = 0.0, 0                                               # cm on which it was sure of its road; pulled back so often without enough of them
         self.hope = LENS[4], LENS[5]                                                  # what it believed about the camera at the start
@@ -546,6 +548,7 @@ class RaceDriver:
         look, eyes.dashes = eyes.dashes, lambda *_: (list(found[0]), found[1])       # chains() needs the same dashes: look only once
         try:
             self.marks, self.walls = [q for q in found[0] if q[4] % 1 < 0.75], found[1]
+            self.few = self.few + 1 if len(self.marks) < 2 else 0
             self.think(t, line_points(found[1]), turn, self.chains, way)
         finally:
             eyes.dashes = look
@@ -1598,6 +1601,8 @@ class RaceDriver:
             self.goal, soon = self.goal * ease, soon * ease
             if self.t_none is None or t - self.t_none < STOP_S:                      # there was a road
                 gas = self.throttle.byte(self.goal, v, self.lane.car, float(np.interp((steer - 64) / 1.28, WHEEL, BEND)), t, X[3], soon)
+                if road["ring"] is None and X[3] > NO_PUSH[0] and self.few >= NO_PUSH[2]:   # first lap, and it hardly sees the road
+                    gas = min(gas, max(int(round(self.lane.car.gas(self.goal + NO_PUSH[1], 0.0))), 0x80))
             if road.get("behind") and (self.goal < CRAWL or v - self.goal > CUT_BEHIND):      # behind another car: without throttle it brakes
                 gas = 0x80
         elif word == "WRONG WAY":                                                    # it stands until somebody turns it
