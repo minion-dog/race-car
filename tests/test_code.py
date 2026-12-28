@@ -112,7 +112,7 @@ class ReportTest(unittest.TestCase):
                                                 (["signs", "TC-SGN-1"], "signs", "signs/tests", ["TC-SGN-1"]), (["manual_car"], "manual_car", "manual_car", [])):
             with self.subTest(arguments):
                 self.assertEqual((part, ROOT / folder, wanted), test_report.where_and_which(arguments))
-        for part in ("signs", "qr_bridges", "dark", "hand_steering", "manual_car", "phone"):
+        for part in ("signs", "qr_bridges", "dark", "hand_steering", "manual_car", "phone", "virtual_car"):
             self.assertTrue(list(test_report.where_and_which([part])[1].glob("test_*.py")), f"no tests of {part}")
         nothing = SimpleNamespace(lines=[], failures=[], errors=[])
         self.assertIn("ONLY THE TESTS OF `signs/`", test_report.report(nothing, 36, 1.0, part="signs"))

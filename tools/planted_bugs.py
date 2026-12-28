@@ -2,7 +2,7 @@
 
 Run:  python tools/planted_bugs.py            all bugs of the race program and of manual_car/, more than 10 minutes
       python tools/planted_bugs.py 2 5        only bug 2 and bug 5
-      python tools/planted_bugs.py signs      the bugs of an extra: signs, qr_bridges, dark or hand_steering (planted_extras.py). signs 2 5 = only two of them
+      python tools/planted_bugs.py signs      the bugs of an extra: signs, qr_bridges, dark, hand_steering or virtual_car (planted_extras.py). signs 2 5 = only two of them
 
 The program in race_car/ is never changed: every bug goes into a copy in a temporary folder. The same tests run first without any bug: a
 test that is red there finds nothing. At the end comes a table for docs/TESTING.md. The exit code is 1 when a bug was not caught or could
@@ -27,7 +27,7 @@ from planted_extras import EXTRAS
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("race_car", "sim", "tests", "tools", "manual_car", "phone", *EXTRAS)                                  # what the tests need
-OWN_FOLDER = {"TC-MAN": "manual_car", "TC-SGN": "signs/tests", "TC-QRB": "qr_bridges/tests", "TC-DRK": "dark/tests", "TC-HND": "hand_steering"}      # the tests that do not lie in tests/
+OWN_FOLDER = {"TC-MAN": "manual_car", "TC-SGN": "signs/tests", "TC-QRB": "qr_bridges/tests", "TC-DRK": "dark/tests", "TC-HND": "hand_steering", "TC-VIR": "virtual_car/tests"}      # the tests that do not lie in tests/
 FEW = 5                              # for so few tests the first run, without a bug, only computes the drives that they ask for: seconds, not ten minutes
 LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it
 AT_ONCE, DRIVES = 2, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 4 processes that compute

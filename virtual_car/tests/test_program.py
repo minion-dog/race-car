@@ -1,0 +1,131 @@
+"""The window of the virtual cars, who can drive, and the whole way with a race program.
+Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
+import os
+import socket
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent)]
+os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
+import cv2  # noqa: E402
+import game  # noqa: E402
+import virtual_car as vc  # noqa: E402
+
+
+class PageTest(unittest.TestCase):
+    """The first page and the list of programs"""
+
+    def test_tc_vir_16_who_can_drive(self):
+        """TC-VIR-16: the list has every Race Car from 9 on that lies beside this folder, the newest first and each only once, and nothing that cannot be plugged in."""
+        keep = vc.HERE
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            text = 'TITLE = "Race Car %d"\nIS_FILE = 1\ndef only_one():\n    pass\n'
+            for name, inside in (("Race_Car_8", text % 8), ("Race_Car_12", text % 12), ("Race_Car_25", text % 25), ("Race_Car_25_Full/race_car", text % 25), ("Race_Car_31", "something else"), ("Mine/race_car", text % 27)):
+                (root / name).mkdir(parents=True)
+                (root / name / "race_car.py").write_text(inside, encoding="utf-8")
+            try:
+                vc.HERE = root / "Mine" / "virtual_car"
+                got = vc.drivers()
+            finally:
+                vc.HERE = keep
+            self.assertEqual([d.name for d in got], ["Race Car 27", "Race Car 25", "Race Car 12", "Another PC"])
+            self.assertEqual(got[1].file.parent.name, "Race_Car_25")
+
+    def test_tc_vir_17_first_page(self):
+        """TC-VIR-17: keys and mouse change what they point at, START needs a driver, and Q ends the program."""
+        menu = vc.Menu([vc.Driver("Race Car 27", Path("a")), vc.Driver("Race Car 25", Path("b")), vc.GUEST])
+        menu.draw()
+        self.assertEqual([d.name for d in menu.plan()[1]], ["Race Car 27", "Race Car 25"])
+        menu.key(2621440), menu.key(2555904)                                       # down, right
+        self.assertTrue(menu.plan()[0].race)
+        spot = next(q for q, row, by in menu.spots if row == 2 and by == 1)
+        menu.mouse(cv2.EVENT_LBUTTONDOWN, spot[0] + 5, spot[1] + 5)
+        self.assertTrue(menu.plan()[0].night)
+        for row in (4, 5):
+            menu.rows[row][2] = 0
+        menu.draw()
+        start = next(q for q, row, _ in menu.spots if row is None)
+        menu.mouse(cv2.EVENT_LBUTTONDOWN, start[0] + 5, start[1] + 5)
+        self.assertFalse(menu.done)
+        menu.rows[6][2] = 3
+        menu.key(13)
+        self.assertTrue(menu.done)
+        self.assertEqual((menu.plan()[0].cars, menu.plan()[1]), (1, [vc.GUEST]))
+        self.assertFalse(menu.key(ord("q")))
+
+    def test_tc_vir_18_words(self):
+        """TC-VIR-18: a start without the first page understands its words, and says which program is missing."""
+        can = [vc.Driver("Race Car 27"), vc.Driver("You, with the arrow keys"), vc.GUEST]
+        plan, who = vc.from_words(["shape=L", "number=5", "race", "night", "signs", "27", "manual", "guest"], can)
+        self.assertEqual((plan.shape, plan.number, plan.race, plan.night, plan.what, plan.cars), ("L", 5, True, True, "signs", 3))
+        self.assertEqual([d.name for d in who], ["Race Car 27", "You, with the arrow keys", "Another PC"])
+        with self.assertRaises(SystemExit) as e:
+            vc.from_words(["19"], can)
+        self.assertIn("Race Car 19", str(e.exception))
+
+    def test_tc_vir_20_order(self):
+        """TC-VIR-20: the order is by the laps that count, and the gap is in seconds. What a car drives after its 60 seconds changes nothing."""
+        def car(laps, s, laps60=None):
+            return dict(laps=laps, s=s, laps60=laps60)
+        cars = [car(9.0, 45.0), car(10.0, 45.0), car(8.0, 45.0)]
+        self.assertEqual([vc.place_of(cars, i)[0] for i in range(3)], [2, 1, 3])
+        self.assertAlmostEqual(vc.place_of(cars, 0)[1], 4.5)
+        cars = [car(14.0, 70.0, 11.0), car(12.5, 70.0, 12.0)]
+        self.assertEqual([vc.place_of(cars, i)[0] for i in range(2)], [2, 1])
+        self.assertAlmostEqual(vc.place_of(cars, 0)[1], 5.0)
+        self.assertEqual(vc.place_of([car(0.0, 0.0)], 0), (1, 0.0))
+
+
+@unittest.skipUnless(os.environ.get("EX4_WINDOW"), "opens windows: EX4_WINDOW=1")
+class WholeTest(unittest.TestCase):
+    """The race program itself, over the network"""
+
+    def test_tc_vir_19_race_program(self):
+        """TC-VIR-19: the race program, with no line changed, finds the virtual car, learns the road with W and drives laps with G. A window that is open for the real car stays open, and no drive is saved in the folder of the race program."""
+        race = HERE.parents[1] / "race_car"
+        door = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            door.bind(("127.0.0.1", 47123))                                        # as an open race window has it
+        except OSError:                                                            # there is a real one: then this must stay open
+            door = None
+        else:
+            door.setblocking(False)
+            self.addCleanup(door.close)
+        before = sorted((race / "Drives").glob("*")) if (race / "Drives").exists() else []
+        with tempfile.TemporaryDirectory() as folder:
+            os.environ["VIRTUAL_DRIVES"] = folder
+            self.addCleanup(os.environ.pop, "VIRTUAL_DRIVES", None)
+            table = vc.Table(game.Plan(shape="oval", number=4101), [vc.Driver("Race Car", race / "race_car.py")], [(0.3, (0, 0))])
+            try:
+                self.until(lambda s: s["watched"][0], table, 30)
+                time.sleep(3)
+                table.press("w")
+                self.until(lambda s: s["cars"][0]["laps"] > 0.9 and not s["cars"][0]["moving"], table, 45)
+                table.tell("run"), table.press("g")
+                s = self.until(lambda s: s["cars"][0]["moving"] and s["cars"][0]["laps"] > 2, table, 25)
+                self.assertEqual(s["cars"][0]["outs"], 0)
+            finally:
+                table.close()
+            self.assertEqual(len(list(Path(folder).glob("*/Drives/*.zip"))), 2)
+        self.assertEqual(sorted((race / "Drives").glob("*")) if (race / "Drives").exists() else [], before)
+        if door:
+            with self.assertRaises(BlockingIOError):                               # nobody knocked
+                door.recv(16)
+
+    def until(self, what, table, seconds):
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            s = table.news()
+            if s and what(s):
+                return s
+            time.sleep(0.05)
+        self.fail("not within %d s: %s\n%s" % (seconds, s, (vc.HERE / "logs" / "car_1.txt").read_text(errors="replace")[-800:]))
+
+
+if __name__ == "__main__":
+    unittest.main()
