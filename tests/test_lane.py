@@ -97,6 +97,7 @@ class SolidLineTest(unittest.TestCase):
         own.rim = [None, (np.stack([far[::-1], np.full(len(far), HALF_CM)], 1), NOW)]
         sides = []
         for k in (1, 2):
+            own.look_down(two_lines(), np.zeros((len(x), 5)), x, y, True)
             own.follow_lines(two_lines(), x, y, np.hypot(x, y), np.flatnonzero(near), NOW + k * FRAME_S)
             sides.append([None if q is None else round(float(np.median(np.asarray(q[0])[:, 1])), 1) for q in own.rim])
         self.assertIsNone(sides[0][RIGHT], f"cm to the left of the dashes: {sides}")
