@@ -25,6 +25,7 @@ from typing import NamedTuple
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("race_car", "sim", "tests", "tools", "manual_car")         # what the tests need
 OWN_FOLDER = {"TC-MAN": "manual_car"}                               # the tests that do not lie in tests/
+FEW = 5                              # for so few tests the first run, without a bug, only computes the drives that they ask for: seconds, not ten minutes
 LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it
 AT_ONCE, DRIVES = 2, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 4 processes that compute
 WINDOW = bool(os.environ.get("EX4_WINDOW"))
@@ -303,7 +304,7 @@ def red_tests(wanted: set[str], bug: Bug | None) -> set[str]:
             shutil.copytree(ROOT / name, Path(folder) / name, ignore=shutil.ignore_patterns("__pycache__", "Drives"))
         if bug:
             plant(bug, Path(folder) / "race_car" / bug.file)
-        more, said = dict(EX4_ON_DEMAND="1", EX4_PROCESSES=str(DRIVES)) if bug else {}, ""
+        more, said = dict(EX4_ON_DEMAND="1", EX4_PROCESSES=str(DRIVES)) if bug or len(wanted) <= FEW else {}, ""
         for tests in sorted({lies_in(name) for name in wanted}):
             here = sorted(name for name in wanted if lies_in(name) == tests)
             only = [part for name in here for part in ("-k", f"test_{name.lower().replace('-', '_')}_")]
