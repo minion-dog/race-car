@@ -1,0 +1,119 @@
+"""What the car does at a sign. No picture and no car in here, only numbers, so every rule can be tested by itself.
+
+    rules = Rules()
+    rules.see(t, cm, v, looks)      every picture. t = time (s), cm = how far the car has driven, v = its speed (cm/s), looks = [(name, cm along the road from its rear axle to the sign)] in this picture
+    rules.most                      None = drive as you like, 0 = stand, else drive at most so fast (cm/s)
+    rules.stops                     True = it brakes for a place where it has to stand
+    rules.word                      what it does and why, for the screen
+
+STOP                stands 2 seconds and goes on. The same sign counts again only after the car has passed it (so once in every lap).
+NO ENTRY            stands until the sign is gone.
+SPEED 30, SPEED 60  from the sign on not faster than that (cm/s), until another one or END.
+LIGHT               red (top lamp) and yellow (middle lamp): stands. Green (bottom lamp): goes. If it is too near to stop before the light, it goes on.
+
+One look is not enough: a sign counts when 3 of the last 5 looks at this place of the road say the same."""
+import math
+from collections import deque
+
+STAND = 18.0                                               # the rear axle stands so many cm before the sign (the nose is 5 cm ahead of it): nearer the sign would leave the picture
+NOSE = 5.4                                                 # a speed limit begins when the nose is at the sign (cm)
+KEEP_S, AGREE = 0.6, 3                                     # so many looks of the last so many seconds have to say the same
+SAME, SAME_NAME = 14.0, 35.0                               # two looks at one sign differ by less than this (cm along the road); if both say the same, by less than this
+PASSED, OLD_S = 2.0, 10.0                                  # so many cm behind the rear axle, or not seen for so long: the place is forgotten
+STOP_S, LONGEST_S = 2.0, 5.0                               # so long it stands at a STOP sign; and never longer than this, even if the speed is measured wrong
+GONE_S, HIDDEN = 3.0, (5.0, 8.0)                           # not seen for so long (s): the sign was taken away. If the car stands so many cm too far, it cannot see the sign any more: then it waits so long, a red light may still be there
+STILL, NEAR = 3.0, 9.0                                     # slower than this it stands (cm/s); if it stands so near to its place it stays there (cm)
+SLOWS, BRAKES, LATE_S = 130.0, 250.0, 0.17                 # so hard it brakes for a sign, so hard it can (cm/s2), and so much later a command works (s)
+EASES, EARLY_S = 70.0, 0.4                                 # so softly it gets slower for a speed limit (cm/s2), and so much earlier it begins (s): it does that with a weaker throttle, not with the brake
+CRAWL = 9.0                                                # slower than this the car cannot drive: it stands
+LIMITS = dict(limit_30=30.0, limit_60=60.0, end=None)
+LIGHTS = "light_red", "light_yellow", "light_green"
+WAITS = "no_entry", "light_red", "light_yellow"            # it stands as long as it sees one of these
+SAYS = dict(stop="STOP SIGN: stands 2 s", no_entry="NO ENTRY: stands", light_red="RED LIGHT (top lamp): stands", light_yellow="YELLOW LIGHT (middle lamp): stands", light_green="GREEN LIGHT (bottom lamp): goes",
+            limit_30="LIMIT 30", limit_60="LIMIT 60", end="END OF THE LIMIT")
+
+
+class Sign:
+    """One place beside the road where a sign was seen"""
+
+    def __init__(self, at):
+        self.at, self.looks = at, deque(maxlen=5)          # so many cm the car will have driven when its rear axle is beside it; the last looks: (time, name)
+        self.name, self.t_seen = None, None                # which sign it is, None = not sure yet; when this one was seen last
+        self.new()
+
+    def new(self):
+        self.stands, self.t_zero, self.t_stand, self.done = False, None, None, False      # the car will stand here; since when it is told to; since when it does; this sign has had its turn
+
+    def far(self, name, at):
+        """How far (cm) a look is from this sign, None = it is another one"""
+        q = abs(at - self.at)
+        alike = self.looks[-1][1] == name or self.looks[-1][1] in LIGHTS and name in LIGHTS
+        return q if q < (SAME_NAME if alike else SAME) else None
+
+    def look(self, t, name, at):
+        self.looks.append((t, name))
+        self.at = at                                       # the newest look is the nearest and so the best one
+        if (name != self.name or self.done and name in WAITS) and sum(q == name and t - s < KEEP_S for s, q in self.looks) >= AGREE:
+            self.name = name                               # also when somebody shows another sign on the phone, when the light changes, or when NO ENTRY comes back
+            self.new()
+        if name == self.name:
+            self.t_seen = t
+
+
+class Rules:
+    def __init__(self):
+        self.signs, self.limit = [], None
+        self.most, self.stops, self.word = None, False, ""
+
+    def see(self, t, cm, v, looks):
+        for name, along in looks:
+            near = [(q.far(name, cm + along), i) for i, q in enumerate(self.signs) if q.far(name, cm + along) is not None]
+            if not near:
+                self.signs.append(Sign(cm + along))
+            self.signs[min(near)[1] if near else -1].look(t, name, cm + along)
+        self.signs = [q for q in self.signs if q.at > cm - PASSED and t - q.looks[-1][0] < OLD_S]
+        orders = [q for q in (self.order(q, t, cm, v) for q in self.signs) if q]
+        if self.limit is not None:
+            orders.append((self.limit, False, "LIMIT %d" % self.limit))
+        self.most, self.stops, self.word = min(orders, key=lambda q: 999.0 if q[0] is None else q[0], default=(None, False, ""))
+
+    def order(self, q, t, cm, v):
+        """What one sign wants: (at most so fast, does it have to stand, the word), or None"""
+        if q.name is None or q.done:
+            return None
+        if q.name == "light_green":
+            return None, False, SAYS[q.name]
+        if q.name in LIMITS:
+            return self.slower(q, cm, v)
+        return self.stand(q, t, cm, v)
+
+    def slower(self, q, cm, v):
+        """A speed limit counts from the sign on, and the car has slowed down when it gets there"""
+        most, left = LIMITS[q.name], q.at - NOSE - cm - v * LATE_S
+        if left <= 0:
+            self.limit, q.done = most, True
+        elif most is not None and (self.limit is None or most < self.limit):
+            return math.sqrt(most ** 2 + 2 * EASES * max(left - v * EARLY_S, 0.0)), False, SAYS[q.name]
+        return None
+
+    @staticmethod
+    def stand(q, t, cm, v):
+        """A sign at which it has to stand"""
+        left = q.at - STAND - cm
+        if not q.stands:
+            rest = cm + v * LATE_S + v * v / (2 * BRAKES)  # there it would come to rest if it braked now
+            if rest > (q.at - STAND / 2 if q.name == "light_yellow" else q.at):
+                return None                                # too late, it would stand behind the sign
+            q.stands = True
+        if q.t_stand is None and v < STILL and (left < NEAR or q.t_zero is not None):
+            q.t_stand = t                                  # it stands at this sign (and not somewhere before it for another reason)
+        if q.name == "stop":
+            q.done = q.t_stand is not None and t - q.t_stand >= STOP_S or q.t_zero is not None and t - q.t_zero >= LONGEST_S
+        else:
+            q.done = t - q.t_seen > (GONE_S if left > -HIDDEN[0] else HIDDEN[1])
+        if q.done:
+            return None
+        most = math.sqrt(2 * SLOWS * max(left - v * LATE_S, 0.0))
+        if q.t_zero is None and (most < CRAWL or q.t_stand is not None):
+            q.t_zero = t                                   # from here on it stands: no more little steps, even if the sign seems to be a cm further away in the next picture
+        return most if q.t_zero is None else 0.0, True, SAYS[q.name]
