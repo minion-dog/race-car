@@ -133,6 +133,7 @@ RAIL_SHARE, RAIL_ROOM, RAIL_OVER = 0.8, 0.4, 1.0       # with so much of its tig
 RAIL_IN, RAIL_SEEN, RAIL_GAP = 4.0, 2, 0.2             # only a line that stays so far beside the road that is known from the dashes (cm), in so many pictures one after the other, with no longer pause between them (s)
 RAIL_TRY = (0.5, 0.75, 1.0)                            # these shares of the steering that is left are tried, the smallest one that is enough is taken
 GUARD_TRY = (0.35, 0.7, 1.0)                     # these shares of the steering that is left are tried, the smallest one that is enough is taken
+GUARD_LOOK = 10.0, 0.7                       # before the long calculation a quick look: turned away from its way so it gets so much further aside (cm for 1 rad), and so much room must be left then (cm). Four real races: long calculation in 6 instead of 45 of 100 commands, and none of 99 lines missed
 FITS = 1.8                                  # it goes forward again when the turn fits from there with so much room (cm): the wheels need a cm or two to come round
 # how tightly it really turns with the wheels at the stop: the table and what the filter learns are up to 8 % off there (27 Dec: 17.5 to 18.3 cm to the left, 16.5 believed), and in a U-turn that is 4 cm too far out
 STOPPED, STOP_V, STOP_R = (0x33, 0xF0), 11.0, (0.040, 0.13)      # steering bytes with the wheels at the left, right stop; slower than this (cm/s) the way over the floor is read too short; bends that can be (1/cm)
@@ -1463,7 +1464,7 @@ class RaceDriver:
         if not isinstance(road["way"], Line):
             return k
         s, side, _ = self.on(road, x, y, th)
-        if abs(side - road["side"][int(s * scale / STEP) % len(road["side"])]) < GUARD_OFF:
+        if abs(side - road["side"][int(s * scale / STEP) % len(road["side"])]) < GUARD_OFF or self.far_inside(road, s * scale / STEP, x, y, th):
             return k
         bad, first = self.crossing(road, x, y, th, s, None)
         if bad > 0.0:
@@ -1478,6 +1479,15 @@ class RaceDriver:
                         break
             k = best[1]
         return k
+
+    @staticmethod
+    def far_inside(road, i, x, y, th):
+        """The quick look of guard(): so far beside its way and turned like this, is there room enough to both lines beside the way that lies ahead?"""
+        way = road["way"]
+        i, off, a = way.off(i, x, y, th)
+        j = (int(i) + np.arange(int(GUARD_CM / STEP) + 1)) % len(way.mid)
+        left, right = road.get("wide", (way.left, way.right))
+        return bool(off + GUARD_LOOK[0] * max(a, 0.0) < (left[j] - way.mid[j]).min() - GUARD_LOOK[1] and -off - GUARD_LOOK[0] * min(a, 0.0) < (right[j] + way.mid[j]).min() - GUARD_LOOK[1])
 
     def crossing(self, road, x, y, th, s, hold):
         """The next GUARD_CM forward, the first of them with the bend hold (None = as the way wants it): how much too near to a line does the middle of the car come, summed up (0 = it stays inside), and which line is it (+1 = left)"""

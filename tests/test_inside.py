@@ -9,6 +9,7 @@ Run only this file:  python -m unittest discover -s tests -p test_inside.py -v
 import math
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
@@ -28,6 +29,8 @@ PLACES = 35, 220, 225, 305, 310, 315                # there on white board 1 (cm
 POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
 NEAR_THE_INNER = (135, 2.5, 0.45), (140, 3.0, 0.3), (140, 3.5, 0.15)               # in the U-turn: cm along the road, cm to the left of its middle, turned to the left (rad)
 FASTEST = 40.0                      # and not faster than this (cm/s)
+BESIDE_ITS_WAY = [(begin, off, turned) for begin in range(0, 320, 10) for off in (-3.5, -2.5, -1.5, 1.5, 2.5, 3.5) for turned in (-0.3, 0.0, 0.3)]     # cm along the road, cm to the left of the planned way, rad
+LEAST_STEERED = 20                  # at so many of these places at least it has to steer more than planned, else the test shows nothing
 DRIVE_S, LOOK_S = 1.2, 0.035        # it drives so long (s), and gets a new command so often
 TURNS_CM = 16.0, 18.0               # the first lap: radius of a turn to the left (cm)
 STARTS_CM = 6.0, 9.0, 12.0          # so far behind the beginning of the turn the car is (cm)
@@ -65,6 +68,19 @@ class GuardTest(unittest.TestCase):
             with self.subTest(f"{begin} cm along the road, {beside} cm beside its middle"):
                 self.assertLess(over_a_line(driver, board, begin, beside, turned, may_back_up=True), 0.0, "cm over the line")
                 self.assertEqual(0, driver.backs, "it backed up")
+
+    def test_tc_ins_5_a_quick_look_is_enough(self) -> None:
+        """TC-INS-5: far from the lines the car does not have to work out its way over the next 16 cm: a quick look says that there is room. At 576 places beside the planned way of white board 1 that saves more than half of the long calculations, and the car steers exactly as without the quick look.
+
+        A command every 0.02 s: the long calculation took 4 ms of it, in 73 of 100 commands (three real races calculated again).
+        """
+        driver = knows("white1")[0]
+        for _ in driver.best_way(4, driver.g):
+            pass
+        (steers, long), (exact, all_long) = guarded(driver, quick=True), guarded(driver, quick=False)
+        self.assertLess(2 * long, all_long, "long calculations")
+        self.assertGreater(sum(k != 0.0 for k in exact), LEAST_STEERED, "it never has to steer more, so this shows nothing")
+        self.assertEqual(exact, steers, "the quick look missed a line")
 
 
 class RailsTest(unittest.TestCase):
@@ -124,6 +140,21 @@ def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int, be
         left = float((middle - board.mid[k]) @ board.normal[k])
         most = max(most, left - float(board.half_left[k]), -left - float(board.half_right[k]))
     return most
+
+
+def guarded(driver: race_driver.RaceDriver, quick: bool) -> tuple[list[float], int]:
+    """At every one of the places BESIDE_ITS_WAY the car would drive straight on. Returns the bend that it steers there because of the lines (1/cm), and at how many places it worked out its way for that.
+    quick = False: without the quick look before it."""
+    plan, bends, long, look = driver.plans[4], [], 0, driver.far_inside if quick else lambda *_: False
+    with mock.patch.object(driver, "crossing", wraps=driver.crossing) as crossing, mock.patch.object(driver, "far_inside", look):
+        for begin, off, turned in BESIDE_ITS_WAY:
+            x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
+            left = float(plan["side"][int(begin * plan["scale"] / race_driver.STEP)]) + off
+            driver.lane.at = float(begin)
+            crossing.reset_mock()
+            bends.append(driver.guard(plan, x - left * math.sin(way), y + left * math.cos(way), way + turned, 0.0))
+            long += crossing.called
+    return bends, long
 
 
 def in_a_left_turn(radius: float, start: float, known: float) -> tuple[race_driver.RaceDriver, dict, tuple[np.ndarray, np.ndarray, np.ndarray]]:
