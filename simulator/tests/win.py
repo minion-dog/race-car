@@ -14,6 +14,8 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 
 u = W.u
+SLOW, _sleep = float(os.environ.get("TEST_SLOW", 1)), time.sleep      # on a laptop that is busy with other things: TEST_SLOW=3 makes the visitor wait three times as long
+time.sleep = lambda s: _sleep(s * SLOW)
 u.FindWindowExW.argtypes, u.FindWindowExW.restype = [W.H, W.H, W.ctypes.c_wchar_p, W.ctypes.c_wchar_p], W.H
 MOVE, DOWN, UP, WHEEL = 0x0200, 0x0201, 0x0202, 0x020A
 ENTER, ESC, SPACE, BACK = "\r", "\x1b", " ", "\x08"

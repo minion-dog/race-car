@@ -111,7 +111,7 @@ v.press(ENTER, 2.6)
 v.press("4", 0.2)
 t, end = time.time(), False
 shown = False
-while time.time() - t < 110:
+while time.time() - t < 110 * SLOW:
     time.sleep(0.5)
     if not shown and time.time() - t > 14:
         shown = look("16_race") is not None

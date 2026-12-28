@@ -30,7 +30,7 @@ def race_as_visitor(v):
     time.sleep(0.5)
     v.hold(up=False)
     t = time.time()
-    while time.time() - t < 70:
+    while time.time() - t < 70 * SLOW:
         time.sleep(0.7)
         if result_is_there(v.photo("result")):
             return time.time() - t
