@@ -1,0 +1,3 @@
+# Light Test writes its results here. They can show people and rooms, so they stay out of the repository
+Results/
+__pycache__/
