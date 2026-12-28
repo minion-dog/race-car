@@ -1,6 +1,6 @@
-"""The planted bugs of the four extras, for tools/planted_bugs.py: signs, qr_bridges, dark and hand_steering.
+"""The planted bugs of the extras, for tools/planted_bugs.py: signs, qr_bridges, dark, hand_steering and virtual_car.
 
-One bug: (name, file from race_car/ on, [(right text, wrong text)], the test that must fail). Every test has at least one, but for TC-SGN-28: it is skipped beside Race Car 17.
+One bug: (name, file from race_car/ on, [(right text, wrong text)], the test that must fail). Every test has at least one, but for TC-SGN-28: it is skipped beside Race Car 17. TC-VIR-19 opens windows: EX4_WINDOW=1.
 Run:  python tools/planted_bugs.py signs           all of them, for one extra
       python tools/planted_bugs.py signs 12 13     only two of them
 """
@@ -186,5 +186,37 @@ EXTRAS = {
         ("Every picture is taken for one of 16:9", "../hand_steering/hand_eyes.py", [("(WIDE, int(round(WIDE * self.high)))", "(WIDE, 180)")], "TC-HND-26"),
         ("Without the car the window does not show the gear", "../hand_steering/hand_car.py", [("keys.free or not keys.road)", "keys.free)")], "TC-HND-28"),
         ("A folder in which nothing may be written ends the hands", "../hand_steering/hand_car.py", [("        except OSError: ", "        except KeyError: ")], "TC-HND-29"),
+    ],
+    "virtual_car": [
+        ("A command with a wrong check byte is obeyed", "../virtual_car/radio.py", [(" and p[14] == p[9] ^ p[10] ^ p[11]", "")], "TC-VIR-1"),
+        ("Nobody can tell where a picture ends", "../virtual_car/radio.py", [("26 | (0x80 if i == len(parts) - 1 else 0)", "26")], "TC-VIR-2"),
+        ("The packets are too big for a network", "../virtual_car/radio.py", [("MOST = 1400", "MOST = 1600")], "TC-VIR-2"),
+        ("Inside the connection every packet has a wrong length", "../virtual_car/radio.py", [("0x24, c, len(p))", "0x24, c, len(p) + 1)")], "TC-VIR-3"),
+        ("Every other PC gets the first car", "../virtual_car/game.py", [("self.cars[len(self.who)]", "self.cars[0]")], "TC-VIR-4"),
+        ("Two virtual cars take the same address", "../virtual_car/radio.py", [("socket.SO_EXCLUSIVEADDRUSE", "socket.SO_REUSEADDR")], "TC-VIR-5"),
+        ("Ghosts see each other", "../virtual_car/game.py", [("if self.plan.race else []", "if True else []")], "TC-VIR-6"),
+        ("The car that was hit gets the hit", "../virtual_car/game.py", [("(a, b) if to_b >= to_a else (b, a)", "(b, a) if to_b >= to_a else (a, b)")], "TC-VIR-7"),
+        ("Two cars at an angle crash though there is room between them", "../virtual_car/game.py", [("    for P in (A, B):", "    for P in (A,):")], "TC-VIR-8"),
+        ("The laps go on after the 60 seconds", "../virtual_car/game.py", [("if r.laps60 is None and r.s >= RACE_S:", "if r.s >= RACE_S:")], "TC-VIR-9"),
+        ("Nobody counts how often a car left the road", "../virtual_car/game.py", [("else len(self.outs) - r.outs", "else 0")], "TC-VIR-10"),
+        ("A command works before it has arrived", "../virtual_car/game.py", [("(self.t if t is None else t, steer, gas)", "(self.t, steer, gas)")], "TC-VIR-11"),
+        ("The other cars are not in the picture", "../virtual_car/car_view.py", [("            self.add(img, pose, q)", "            pass")], "TC-VIR-12"),
+        ("At night a phone is as dark as paper", "../virtual_car/game.py", [("return self.what == \"signs\"", "return False")], "TC-VIR-13"),
+        ("The signs stand on the road", "../virtual_car/game.py", [("BESIDE = 4.5", "BESIDE = -4.5")], "TC-VIR-14"),
+        ("The traffic light never gets green", "../virtual_car/game.py", [("t %= sum(LIGHT_S.values())", "t %= 5.0")], "TC-VIR-15"),
+        ("A version that cannot be plugged in is in the list", "../virtual_car/virtual_car.py", [("int(name[1]) >= OLDEST and ", "")], "TC-VIR-16"),
+        ("START works though nobody drives", "../virtual_car/virtual_car.py", [("self.done = bool(self.plan()[1])", "self.done = True")], "TC-VIR-17"),
+        ("A program that does not exist ends in a crash", "../virtual_car/virtual_car.py", [("            if who[-1] is None:", "            if False:")], "TC-VIR-18"),
+        ("It closes the window that is open for the real car", "../virtual_car/join.py", [("DOOR, KEYS = 47300", "DOOR, KEYS = 47122")], "TC-VIR-19"),
+        ("The order counts what is driven after the 60 seconds", "../virtual_car/virtual_car.py", [("return q[\"laps\"] if q[\"laps60\"] is None else q[\"laps60\"]", "return q[\"laps\"]")], "TC-VIR-20"),
+        ("At night the programs are left in the dark", "../virtual_car/virtual_car.py", [("if plan.night and plan.night_eyes else {}", "if False else {}")], "TC-VIR-21"),
+        ("Every QR card counts, whatever its number", "../virtual_car/game.py", [("self.cards[self.found % len(self.cards)]", "min(self.cards, key=lambda q: abs(complex(*self.middle()) - complex(q[1], q[2])))")], "TC-VIR-22"),
+        ("The QR cards are not in the picture", "../virtual_car/car_view.py", [("            self.put_cards(img, pose)", "            pass")], "TC-VIR-23"),
+        ("A Race Car is sent to the QR cards, where there is no road", "../virtual_car/virtual_car.py", [("else bridges if car is self.rows[4] else 0", "else usual")], "TC-VIR-24"),
+        ("A mistake in a driver is told in every picture", "../virtual_car/join.py", [("if repr(e) not in said:", "if True:")], "TC-VIR-26"),
+        ("Who comes round from the other side of the board has overtaken, too", "../virtual_car/game.py", [("if abs(ahead) > a.board.lap / 4:", "if False:")], "TC-VIR-28"),
+        ("Side by side is already overtaken", "../virtual_car/game.py", [("elif abs(ahead) > PASSED:", "elif abs(ahead) > 0:")], "TC-VIR-28"),
+        ("The slow car drives as fast as the others", "../virtual_car/virtual_car.py", [('can[0].env, "1")', "can[0].env)")], "TC-VIR-29"),
+        ("The referee lets a car pass at red", "../virtual_car/game.py", [("light(self.t) != \"light_red\" if name == \"light\"", "True if name == \"light\"")], "TC-VIR-25"),
     ],
 }

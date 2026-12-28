@@ -18,6 +18,11 @@ Drives/
 !simulator/sim/real_times.npz
 !simulator/maps/practice/*.npz
 
+# The virtual car: what it drove and measured on this PC
+virtual_car/drives/
+virtual_car/logs/
+virtual_car/results.csv
+
 # Python
 __pycache__/
 *.pyc

@@ -306,6 +306,41 @@ flowchart TD
 | `qr_bridges/` | תוספת: תוכנה נפרדת בלי כביש. `finder.py` מוצא וקורא כרטיסים, `pilot.py` מחליט לאן נוסעים, `bridges.py` הוא החלון והקשר לרכב, `demo.py` הוא חדר מצויר במקום הרכב | `race_car.py`, `lane.py`, `turned.py`, OpenCV, numpy. החדר המצויר: גם `sim/car_model.py` |
 | `dark/` | תוספת: `light_test.py` מחפש איזו פקודה מדליקה את האורות, קובץ אחד שלא צריך שום דבר אחר. `night.py` הוא העיניים ללילה, ו-`add_night.py` מוסיף אותן לעותק של תוכנת המרוץ | OpenCV, numpy |
 | `hand_steering/` | תוספת: `hand_eyes.py` מוצא את הידיים בתמונה של המחשב, `hand_stick.py` עושה מהן הגה והילוך, ו-`hand_car.py` נותן אותן ל-`manual_car.py` במקום המקשים | `manual_car/`, `race_car/`, OpenCV, numpy |
+| `virtual_car/` | רכב שקיים רק במחשב ומדבר ברשת כמו הרכב האמיתי. `radio.py` הוא הרשת, `game.py` הרכבים והשופט, `car_view.py` ו-`toy.py` מה שהמצלמה רואה, `join.py` מפעיל תוכנה בלי לשנות אותה, ו-`virtual_car.py` הוא החלון | `sim/`, OpenCV, numpy. לתמרורים, ל-QR וללילה גם `signs/`, `qr_bridges/` ו-`dark/` |
+
+**הרכב הווירטואלי, בזמן שהוא נוסע.** כל קופסה גדולה היא תהליך של Windows. תוכנה שנוהגת לא יודעת שהרכב לא אמיתי: היא מקבלת רק תמונות. רק השופט יודע איפה כל רכב נמצא:
+
+</div>
+
+```mermaid
+flowchart LR
+    subgraph window["virtual_car.py"]
+        page["First page, board from above, results"]
+    end
+    subgraph play["game.py"]
+        cars["Cars, crashes, referee"]
+        net["radio.py, one address for every car"]
+    end
+    subgraph eye["car_view.py, one process for every car"]
+        view["Draws what this car sees"]
+    end
+    subgraph drives["The program that drives, unchanged"]
+        join["join.py, tells it the address"]
+        prog["Race Car, Manual Car, Signs or QR Bridges"]
+    end
+    page -->|"orders, Pipe"| cars
+    cars -->|"places and laps, Pipe"| page
+    cars -->|"where every car is, Pipe"| view
+    view -->|"picture, Pipe"| cars
+    cars -->|"picture"| net
+    net -->|"steering and throttle"| cars
+    net -->|"video, RTSP"| prog
+    prog -->|"commands, UDP"| net
+    page -->|"starts it, sends W, G and stop"| join
+    join --> prog
+```
+
+<div dir="rtl">
 
 **הדף לטלפון, `phone/phone.py`,** כתוב ככה ש-`race_car.py` יטען אותו רק כשלוחצים P, והוא ירוץ בחוטים משלו בתוך תהליך החלון. **ב-`race_car.py` שכאן המקש P עוד לא קיים,** ולכן אין לו חץ בתרשימים למעלה. התרשים שלו והכללים: [`PHONE.md`](PHONE.md), חלק 3.
 
