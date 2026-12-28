@@ -12,6 +12,11 @@ Drives/
 !sim/maps/*.npz
 # And this one is a small network that says what the car in front will do next: weights, no board and no drive (TC-FOR-2)
 !race_car/foresee.npz
+# The race simulator: its 3D room, its times and the made-up practice roads. Real boards stay out
+!simulator/world.npz
+!simulator/places/*.npz
+!simulator/sim/real_times.npz
+!simulator/maps/practice/*.npz
 
 # Python
 __pycache__/

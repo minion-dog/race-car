@@ -1,0 +1,12 @@
+__pycache__/
+drives.json
+results.json
+trouble.txt
+*.new
+maps/mine/
+tests/out/
+maps/real/
+tests/broken/
+options.json
+songs/
+My Music/
