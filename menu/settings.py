@@ -59,12 +59,13 @@ def command(q, more=()):
 
 
 class Page:
-    def __init__(self, choice, say=""):
-        self.q, self.say, self.at, self.done = choice, say, (0, 0), None
+    def __init__(self, choice, say="", leave="QUIT", floor=None):
+        """leave: the word on the way out; floor: draws the ground (the simulator has a moving one)"""
+        self.q, self.say, self.at, self.done, self.leave, self.floor = choice, say, (0, 0), None, leave, floor or (lambda: ui.floor().copy())
         self.rows = [ui.Button("", 60, 196 + 82 * i, 620, 70) for i in range(len(EXTRAS))]
         self.who = [ui.Button(words, 740, 196 + 60 * i, 480, 48, size=21) for i, (_, words, _, _) in enumerate(DRIVERS)]
         self.time = [ui.Button("%d s" % s, 740 + 163 * i, 492, 154, 44, size=20) for i, s in enumerate(SECONDS)]
-        self.start, self.bye = ui.Button("START", 740, 560, 480, 74, ui.YELLOW, 40), ui.Button("QUIT", 60, 34, 104, 40, size=19)
+        self.start, self.bye = ui.Button("START", 740, 560, 480, 74, ui.YELLOW, 40), ui.Button(leave, 60, 34, 104, 40, size=19)
 
     def flip(self, i):
         """One extra on or off. The names are painted into the racing look: one does not go without the other"""
@@ -77,7 +78,7 @@ class Page:
         self.q = clean(dict(self.q, on=on))
 
     def draw(self):
-        img, mine = ui.floor().copy(), self.q["driver"] == "program"
+        img, mine = self.floor(), self.q["driver"] == "program"
         self.bye.draw(img, self.at)
         ui.italic(img, "EXTRAS", 190, 72, 46)
         ui.text(img, "The race uses only what is ON. Everything that is OFF is not even loaded: it cannot confuse the car.", 62, 122, 20, ui.SOFT, 500)
@@ -101,7 +102,7 @@ class Page:
             b.on = mine
             b.draw(img, self.at, mine and self.q["seconds"] == s)
         self.start.draw(img, self.at)
-        ui.text(img, "The five extras belong to THE PROGRAM. The others drive without them." if not mine else "ENTER = start     ESC = quit     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
+        ui.text(img, "The five extras belong to THE PROGRAM. The others drive without them." if not mine else "ENTER = start     ESC = " + self.leave.lower() + "     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
         if self.say:
             ui.text(img, self.say[:110], 640, 700, 17, ui.ALERT, 650, "center")
         return img

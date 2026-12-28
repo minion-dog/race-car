@@ -14,7 +14,9 @@ Any of the five can run together. Driving with keys, driving with hands and the 
 
 - Start: `Race Car Extras.bat` in a packed folder. When the race window is closed, the settings come back with the last choice.
 - Make a packed folder: `python menu/pack.py <folder of Race Car 22 or newer> <new folder>`. The race car's folder is only read.
+- One program with everything: `python menu/pack.py <race car> <new folder> <simulator folder>` (the folder `simulator` of the branch `design`). Start it with `START Race Car.bat`: opening page, RACE THE REAL CAR with these switches, DRIVE A MAP, PAST DRIVES, MUSIC. Real boards and drives are not packed.
+- `freeze.py` says it in the race window when the camera picture stands still for 0.4 s or more. It does not steer the car.
 - `race_with_extras.py` puts the driver together from the chosen parts. No line of the race program is changed.
-- Tests: `python -B menu/test_extras.py` in a packed folder (copy the test there).
+- Tests: `python -B menu/test_extras.py`, `test_direction.py` and `test_freeze.py` in a packed folder (copy the test there).
 - Tried with a recorded drive and drawn signs, against a fake car. **Not tested on the car.**
 - For most laps in 60 s use the usual race file, not this one.
