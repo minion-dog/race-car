@@ -41,7 +41,7 @@ EXTRAS = {
         ("Signs beside another road count, too", "../signs/sign_driver.py", [("BESIDE = 16.0", "BESIDE = 160.0")], "TC-SGN-25"),
         ("The race driver sees the sign", "../signs/sign_driver.py", [("            paint_over(img, q)\n", "")], "TC-SGN-26"),
         ("A new start keeps the signs and the limit of the drive before", "../signs/sign_driver.py",
-         [("        self.rules, self.signs, self.cards = Rules(), [], []\n        super().forget(road)", "        super().forget(road)")], "TC-SGN-27"),
+         [("        self.rules, self.signs, self.cards = Rules(self.places), [], []\n        super().forget(road)", "        super().forget(road)")], "TC-SGN-27"),
         ("What stands in the middle of the road is painted over, also when the car drives on", "../signs/sign_driver.py", [("if q.on < 0.5 or self.rules.stops]", "]")], "TC-SGN-29"),
         ("An older race program keeps a little throttle while it has to stand", "../signs/sign_driver.py",
          [("if gas > 0x80 and (self.goal < CRAWL", "if gas > 0xFF and (self.goal < CRAWL")], "TC-SGN-30"),
@@ -60,6 +60,9 @@ EXTRAS = {
         ("The car waits for ever for something that is no person", "../signs/rules.py", [("THERE_S, PATIENT_S = 1.2, 20.0", "THERE_S, PATIENT_S = 1.2, 900.0")], "TC-SGN-43"),
         ("A sign whose place was wrong at first becomes a second sign", "../signs/rules.py", [("return q if card == self.card else None", "return q if card == self.card and q < SAME else None")], "TC-SGN-44"),
         ("Red corners are no reason to refuse a red box", "../signs/signs.py", [("> CORNER * len(known[name][5])", "> 9 * len(known[name][5])"), ("stop_hand=0.83", "stop_hand=0.60")], "TC-SGN-45"),
+        ("Where a sign stood the car comes as fast as everywhere else", "../signs/rules.py", [("READY, READY_CM = 42.0", "READY, READY_CM = 99.0")], "TC-SGN-46"),
+        ("A sign that was taken away is remembered for ever", "../signs/rules.py", [("if cm - q < 1.5 * ring]", "]")], "TC-SGN-46"),
+        ("The race does not know where signs stood in the warm-up lap", "../signs/sign_driver.py", [("Places() if road else self.places.again(self.cm)", "Places()")], "TC-SGN-47"),
     ],
     "qr_bridges": [
         ("A card may send the car back to the same card", "../qr_bridges/card.py", [(" or after == number", "")], "TC-QRB-1"),

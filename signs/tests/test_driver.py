@@ -17,6 +17,7 @@ if PROGRAM is None:
 sys.path[:0] = [str(q) for q in (PROGRAM, SIGNS, SIGNS / "tests") if str(q) not in sys.path]
 import places  # noqa: E402
 import race_driver  # noqa: E402
+import rules  # noqa: E402
 import sign_driver  # noqa: E402
 import test_signs  # noqa: E402
 
@@ -55,6 +56,20 @@ class Driver(unittest.TestCase):
                 self.assertFalse(mine & set(names), "%s loads %s" % (file.name, names))
         self.assertIsNot(race_driver.RaceDriver, sign_driver.SignDriver)
         self.assertNotIsInstance(race_driver.RaceDriver.__dict__.get("note"), property)
+
+    def test_tc_sgn_47_places_stay(self):
+        """TC-SGN-47: where signs stood in the warm-up lap is still known in the race that begins after it, although the race counts its way from 0. With a new road it is forgotten."""
+        D = OnTheRoad()
+        D.places.see(300.0, [("light_red", 30.0)])
+        D.cm = 420.0
+        D.forget(road=False)
+        self.assertEqual((D.cm, D.places.at), (0.0, [-90.0]))
+        self.assertIs(D.rules.places, D.places)
+        for cm, most in ((280.0, rules.READY), (200.0, None), (320.0, None)):          # one lap is 400 cm: it comes again after 310
+            D.rules.see(0.0, cm, 50.0, [], 400.0)
+            self.assertEqual(D.rules.most, most, "after %.0f cm" % cm)
+        D.forget()
+        self.assertEqual(D.places.at, [])
 
     def test_tc_sgn_22_no_sign_no_change(self):
         """TC-SGN-22: without a sign the note for the throttle is the very same object, and the picture too."""

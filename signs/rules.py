@@ -1,7 +1,8 @@
 """What the car does at a sign. No picture and no car in here, only numbers, so every rule can be tested by itself.
 
     rules = Rules()
-    rules.see(t, cm, v, looks)      every picture. t = time (s), cm = how far the car has driven, v = its speed (cm/s), looks = [(name, cm along the road from its rear axle to the sign)] in this picture.
+    rules.see(t, cm, v, looks, ring)  every picture. t = time (s), cm = how far the car has driven, v = its speed (cm/s), looks = [(name, cm along the road from its rear axle to the sign)] in this picture,
+                                    ring = how long one lap is (cm), None = not known yet.
                                     A look can also say (…, which card it is, so many cm before it the car shall stand): the same card is the same sign, also when its place was wrong at first
     rules.somebody(t)               somebody stands beside the sign PEOPLE CROSS HERE, or on the road there
     rules.most                      None = drive as you like, 0 = stand, else drive at most so fast (cm/s)
@@ -15,7 +16,8 @@ PEOPLE              slow from the sign on until 30 cm behind it. If somebody sta
 BUMP                slow from the sign on until 30 cm behind it.
 LIGHT               red (top lamp) and yellow (middle lamp): stands. Green (bottom lamp): goes. If it is too near to stop before the light, it goes on.
 
-One look is not enough: a sign counts when 3 of the last 5 looks at this place of the road say the same."""
+One look is not enough: a sign counts when 3 of the last 5 looks at this place of the road say the same.
+A sign behind a bend comes into view late. Where one stood in the last lap the car comes so slowly that it can still stop (Places)."""
 import math
 from collections import deque
 
@@ -29,6 +31,7 @@ GONE_S, HIDDEN = 3.0, (5.0, 8.0)                           # not seen for so lon
 STILL, NEAR = 3.0, 9.0                                     # slower than this it stands (cm/s); if it stands so near to its place it stays there (cm)
 SLOWS, BRAKES, LATE_S = 130.0, 250.0, 0.17                 # so hard it brakes for a sign, so hard it can (cm/s2), and so much later a command works (s)
 EASES, EARLY_S = 70.0, 0.4                                 # so softly it gets slower for a speed limit (cm/s2), and so much earlier it begins (s): it does that with a weaker throttle, not with the brake
+READY, READY_CM = 42.0, 60.0                               # where a sign stood: at most so fast (cm/s), from so many cm before it on. In the virtual car a light behind a bend was read only 27 cm before the rear axle: with 58 cm/s the nose came to rest behind it
 CRAWL = 9.0                                                # slower than this the car cannot drive: it stands
 LIMITS = dict(limit_30=30.0, limit_60=60.0, end=None)
 LIGHTS = "light_red", "light_yellow", "light_green"
@@ -37,7 +40,7 @@ SLOW_FROM, CROSS_STAND = dict(people=36.0, bump=NOSE), 25.0  # it is that slow a
 THERE_S, PATIENT_S = 1.2, 20.0                             # somebody who was not seen for so long (s) has crossed or is gone; and never wait longer than this: maybe it is a post
 WAITS = "no_entry", "light_red", "light_yellow"            # it stands as long as it sees one of these
 SAYS = dict(stop="STOP SIGN: stands 2 s", no_entry="NO ENTRY: stands", light_red="RED LIGHT (top lamp): stands", light_yellow="YELLOW LIGHT (middle lamp): stands", light_green="GREEN LIGHT (bottom lamp): goes",
-            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", limit_30="LIMIT 30", limit_60="LIMIT 60", end="END OF THE LIMIT")
+            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", limit_30="LIMIT 30", limit_60="LIMIT 60", end="END OF THE LIMIT")
 
 
 class Sign:
@@ -70,13 +73,36 @@ class Sign:
             self.t_seen = t
 
 
+class Places:
+    """Where on the road signs stood in the last lap. Measured by the way that the car has driven, so it needs no map"""
+
+    def __init__(self, at=()):
+        self.at = list(at)                                 # so many cm the car had driven when its rear axle was beside a sign
+
+    def again(self, cm):
+        """The next drive counts its way from 0 again: the same places after the car has driven so many cm"""
+        return Places(q - cm for q in self.at)
+
+    def see(self, cm, looks):
+        for name, along, *_ in looks:
+            if name not in LIMITS:                         # nobody has to stop at a speed limit
+                self.at = [q for q in self.at if abs(q - cm - along) > SAME_NAME] + [cm + along]
+
+    def most(self, cm, ring):
+        """At most so fast here (cm/s), None = no sign stood here, or nobody knows yet how long a lap is"""
+        if not ring:
+            return None
+        self.at = [q for q in self.at if cm - q < 1.5 * ring]      # not seen in a whole lap: somebody took it away
+        return READY if any(0.0 < (q - cm) % ring < READY_CM for q in self.at) else None
+
+
 class Rules:
-    def __init__(self):
-        self.signs, self.limit = [], None
+    def __init__(self, places=None):
+        self.signs, self.limit, self.places = [], None, places or Places()
         self.slow, self.t_there = None, -1e9               # behind a warning triangle: (at most so fast, until the car has driven so many cm, the word); when somebody was seen beside the sign for the last time
         self.most, self.stops, self.word = None, False, ""
 
-    def see(self, t, cm, v, looks):
+    def see(self, t, cm, v, looks, ring=None):
         taken = []                                         # two looks in one picture are two signs, however near to each other they stand
         for name, along, *more in looks:
             card, stand = more or (None, STAND)
@@ -94,6 +120,10 @@ class Rules:
             self.slow = self.slow if cm < self.slow[1] else None
             orders += [(self.slow[0], False, self.slow[2])] if self.slow else []
         self.most, self.stops, self.word = min(orders, key=lambda q: 999.0 if q[0] is None else q[0], default=(None, False, ""))
+        self.places.see(cm, looks)
+        ready = self.places.most(cm, ring)
+        if ready is not None and (self.most is None or self.most > ready):
+            self.most, self.word = ready, self.word or SAYS["stood"]
 
     def somebody(self, t):
         """Somebody stands beside the sign PEOPLE CROSS HERE"""

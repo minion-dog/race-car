@@ -16,7 +16,7 @@ from race_driver import AHEAD, HALF, RaceDriver
 
 from cards import CARD, pixel
 from places import beside_road, paint_over, road_ahead
-from rules import CRAWL, STAND, Rules
+from rules import CRAWL, STAND, Places, Rules
 from signs import Reader
 
 try:                                                       # the eyes of the race program for people, from Race Car 26 on
@@ -118,13 +118,15 @@ class SignDriver(RaceDriver):
         self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
         self.pose = 0.0, 0.0, 0.0                          # our own drive, added up: x, y (cm), heading (rad)
-        self.rules, self.signs, self.cards = Rules(), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
+        self.places = Places()                             # where signs stood in the last lap
+        self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
         super().__init__(*args, **more)
         self.reader = Reader(LENS)
         self.reader.lens = LENS                            # not a copy: the driver finds out during the first lap how the camera sits today
 
     def forget(self, road=True):
-        self.rules, self.signs, self.cards = Rules(), [], []
+        self.places = Places() if road else self.places.again(self.cm)       # the road stays known: so do the places of the signs, also from the warm-up lap into the race
+        self.rules, self.signs, self.cards = Rules(self.places), [], []
         super().forget(road)
 
     def see(self, img, t, n=None):
@@ -146,7 +148,7 @@ class SignDriver(RaceDriver):
         mine = [self.remember(q, t) for q in found]
         beside = self.beside_the_road(mine, turn, gone) if found else []
         self.signs = [(q.name, *z, q.box) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)]
-        self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, k.stand()) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)] if self.back is None else [])
+        self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, k.stand()) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)] if self.back is None else [], self.lane.ring)
         if any(z and z[1] < BESIDE and k.size is None and not k.counts(q) for q, k, z in zip(found, mine, beside)) and (self.rules.most is None or self.rules.most > LOOK_V):
             self.rules.most, self.rules.word = LOOK_V, self.rules.word or "A SIGN: slower, to read it"
         for k, z in zip(mine, beside):
