@@ -144,6 +144,7 @@ TIGHT_ROOM = 0.5                            # and there the way stays so much fu
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
 SLIDES, SLIDE_GOAL, SLIDE_CM = (34.0, 45.0), 26.0, 14.0      # faster than this (cm/s; second number: in a turn where it has to back up in any case) it does not stop and back up there: from 52 cm/s, wheels at the stop, that turned the real car round by 82 and 107 degrees in 0.35 s, and two of three times the race was over
                                             # (28 Dec, road #1). Instead the throttle is off for one command (in the real drives that took 65 cm/s down to 38, and it lost its place once in 20 times), then it goes on with at most so many cm/s for so many cm: the slower, the more tightly it turns
+HARD_TOP = 4                                # on a road with a turn that is tighter than the car can: no higher gear than this
 LATE_CM = 20.0                              # the dashes leave the picture in a tight turn: for so many cm more the place where it was last sure of itself still counts (0 = only while it is sure)
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 # but what it believes about its place and the line can be 2 to 3 cm wrong next to such a turn (the lens beside the middle of the car, an inner line that never was in a picture, the edge of the ink). Hand-drawn white board, simulation of 28 Dec:
@@ -1355,7 +1356,7 @@ class RaceDriver:
         clean = self.leg is not None and lane.way - leg["way"] > lane.ring           # a whole lap without trouble
         up = self.gear if self.redo and not self.down else self.gear + (-1 if self.down else 1)
         bad = self.bad.get(up, 0)
-        if not self.down and up != self.gear and (up > self.top or bad >= NEVER or bad and self.clean + clean < AGAIN_LAPS):
+        if not self.down and up != self.gear and (up > (min(self.top, HARD_TOP) if road["hard"].any() else self.top) or bad >= NEVER or bad and self.clean + clean < AGAIN_LAPS):
             if clean:
                 self.clean, self.leg = self.clean + 1, None
             return

@@ -250,6 +250,7 @@ BUGS = [
     Bug("The eyes for other cars are always on", "race_driver.py", [('Others() if Others is not None and os.environ.get("RACE_OTHERS") == "1" else None', "Others() if Others is not None else None")], "TC-OTH-4"),
     Bug("The window does not say that it passes another car", "race_car.py", [('if info.get("car") and word in', 'if False and word in')], "TC-PLY-8"),
     Bug("However fast it is, it stops before the line and backs up, as until Race Car 20", "race_driver.py", [('if v > SLIDES[bool(road["hard"][j])]:', "if False:")], "TC-TRN-17"),
+    Bug("It goes into every gear on a road with a turn that is too tight, as until Race Car 20", "race_driver.py", [("HARD_TOP = 4 ", "HARD_TOP = 6 ")], "TC-TRN-18"),
 ]
 
 # =====================================================================

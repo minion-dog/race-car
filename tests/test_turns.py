@@ -233,6 +233,23 @@ class SharpTurnTest(unittest.TestCase):
                     driver.cm += 2.0
                     self.assertGreater(wants(driver, plan, place, CALM_V), CALM_V, "it stays slow for ever")
 
+    def test_tc_trn_18_not_above_gear_4(self) -> None:
+        """TC-TRN-18: the car races in gear 4. On the pink board, where every turn fits, it begins to work out the way for gear 5. On white board 1 one turn is tighter than the car can: there it does not.
+
+        In gear 5 it came to the other corners of that board with 52 cm/s, and both races of 28 Dec ended there (TC-TRN-17).
+        """
+        for name, higher in (("pink", True), ("white1", False)):
+            driver, _ = knows(name)
+            for _ in driver.best_way(4, driver.g):
+                pass
+            plan = driver.track = driver.plans[4]
+            driver.gear, driver.lane.X[:4] = 4, (float(plan["x"][0]), float(plan["y"][0]), float(plan["th"][0]), SPEED)
+            driver.note = NOW, tuple(driver.lane.X), plan, 0.0, "RACE", 0.0, 1.0
+            driver.shift(NOW)
+            with self.subTest(name):
+                self.assertEqual(not higher, bool(plan["hard"].any()), "this board does not show it")
+                self.assertEqual(higher, driver.more_job is not None and driver.more_job[0] == 5)
+
     def test_tc_trn_10_not_slower_than_needed(self) -> None:
         """TC-TRN-10: where the U-turn of white board 1 is tighter than the car can, the plan of the race drives 26 cm/s, and nowhere on the board less.
 
