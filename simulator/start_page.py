@@ -6,20 +6,28 @@ import cv2
 import numpy as np
 
 import boards
+import extras_page
+import motion
+import options
 import world3d
 import ui
 
 ASIDE, VEIL = 250, 860                                              # so far to the right the picture is moved; from VEIL on there is only the picture (pixels)
 SHOW, SPEED = "real/easy14", 42.0                                    # the board that is shown, and how fast the car drives on it (cm/s)
-CARDS = [("maps", "1", "DRIVE A MAP", "Choose a road, or draw your own.", "The real driving program drives it."),
-         ("replays", "2", "PAST DRIVES", "See every drive of the real car again,", "with its speed, steering and laps.")]
+CARDS = [("extras", "RACE THE REAL CAR", "Choose the extras, then START.", "Your real car drives on the road."),
+         ("maps", "DRIVE A MAP", "Choose a road, or draw your own.", "The real driving program drives it."),
+         ("replays", "PAST DRIVES", "See every drive of the real car again,", "with its speed, steering and laps.")]
 
 
 class Page:
     def __init__(self, app, sorry=False):
         """sorry: another page has failed, say so"""
         self.app, self.scene, self.t0, self.sorry = app, None, time.perf_counter(), sorry
-        self.cards = [ui.Button("", 60, 232 + 196 * k, 452, 172) for k in range(2)]
+        self.links, self.came = CARDS if extras_page.there() else CARDS[1:], time.perf_counter()      # alone, without the race program, the simulator has two plates
+        n = len(self.links)
+        high, step = (172, 196) if n == 2 else (122, 134)
+        self.cards = [ui.Button("", 60, 232 + step * k - 12 * (n - 2), 452, high) for k in range(n)]
+        self.sound = ui.Button("MUSIC", 196, 640, 140, 42, size=19)
         self.bye = ui.Button("QUIT", 60, 640, 120, 42, size=19)
         self.chosen = 0
         self.paint, self.hole, self.stripes = side()
@@ -57,7 +65,7 @@ class Page:
             img = np.hstack([img[:, :ASIDE], img[:, :-ASIDE]])
         q, paint, t = img[:, :VEIL], self.paint.copy(), time.perf_counter() - self.t0
         for x, y, long, fast in self.streaks:                       # lines of speed rush past on the blue
-            x = VEIL + 260 - (x + fast * t) % (VEIL + 520)
+            x = VEIL + 260 - (x + fast * (t if options.get("motion") else 0)) % (VEIL + 520)
             cv2.fillConvexPoly(paint, ui.slant(x, x + long, y, y + 3), ui.LIGHT, cv2.LINE_AA, 4)
         cv2.copyTo(self.paint, self.stripes, paint)
         cv2.multiply(q, self.hole, dst=q, scale=1 / 255)
@@ -66,20 +74,24 @@ class Page:
         ui.chequers(img, 62, 134, 448, 8)
         for k, words in enumerate(("A small camera car that learns a road", "from its own camera, then races on it")):
             ui.text(img, words, 62, 178 + 24 * k, 18, ui.SOFT, 500)
-        for k, (b, (_, key, name, one, two)) in enumerate(zip(self.cards, CARDS)):
-            near = b.inside(*self.app.at)
+        low = self.cards[0].h < 150                                 # three plates: their words stand closer together
+        for k, (place_, (_, name, one, two)) in enumerate(zip(self.cards, self.links)):
+            near, key = place_.inside(*self.app.at), str(k + 1)
+            b = ui.Button("", place_.x + motion.slide(time.perf_counter() - self.came, 0.09 * k), place_.y, place_.w, place_.h)      # it slides in from the left
             if near:
                 self.chosen = k
             y, on = b.y - (3 if near else 0), k == self.chosen
             b.plate(img, y, ui.YELLOW if on else ui.PAPER, ui.WHITE if near else None if on else ui.EDGE, 8 if near else 5)
             ink, soft = (ui.INK, ui.INK) if on else (ui.TEXT, ui.SOFT)
-            ui.text(img, name, b.x + 46, y + 62, 42, ink, 700, face=ui.ITALIC)
-            ui.text(img, one, b.x + 34, y + 102, 18, soft, 550)
-            ui.text(img, two, b.x + 29, y + 128, 18, soft, 550)
+            ui.text(img, name, b.x + (40 if low else 46), y + (48 if low else 62), 28 if low else 42, ink, 700, face=ui.ITALIC)
+            ui.text(img, one, b.x + 34, y + (77 if low else 102), 17 if low else 18, soft, 550)
+            ui.text(img, two, b.x + 29, y + (99 if low else 128), 17 if low else 18, soft, 550)
             cv2.rectangle(img, (b.x + b.w - 60, y + 18), (b.x + b.w - 30, y + 48), ink, 2, cv2.LINE_AA)
             ui.text(img, key, b.x + b.w - 45, y + 41, 21, ink, 700, "center")
         self.bye.draw(img, self.app.at)
-        ui.text(img, "Click a plate, or press 1 or 2", 208, 667, 17, ui.SOFT, 500)
+        self.sound.draw(img, self.app.at)
+        ui.text(img, "1 to %d = plates" % len(self.links), 350, 658, 15, ui.SOFT, 500)
+        ui.text(img, "M = music", 350, 677, 15, ui.SOFT, 500)
         if self.sorry:
             ui.sheet(img, 640, 20, 600, 54, ui.PAPER, 5, ui.ALERT)
             ui.text(img, "!  That page had a problem. Please try it once more.", 940, 53, 18, ui.ALERT, 650, "center")
@@ -87,13 +99,15 @@ class Page:
 
     # ---- what the visitor does
     def open(self, k):
-        self.app.go(CARDS[k][0])
+        self.app.go(self.links[k][0])
 
     def key(self, k):
-        if k in (ord("1"), ord("2")):
+        if ord("1") <= k < ord("1") + len(self.links):
             self.open(k - ord("1"))
         elif k in (ui.UP, ui.DOWN, ui.LEFT, ui.RIGHT):
-            self.chosen = 1 - self.chosen
+            self.chosen = (self.chosen + (1 if k in (ui.DOWN, ui.RIGHT) else -1)) % len(self.links)
+        elif k in (ord("m"), ord("M")):
+            self.app.go("sound")
         elif k in (ui.ENTER, ui.SPACE):
             self.open(self.chosen)
         elif k == ui.ESC:
@@ -104,7 +118,9 @@ class Page:
             if b.hit(event, x, y):
                 self.open(k)
                 return
-        if self.bye.hit(event, x, y):
+        if self.sound.hit(event, x, y):
+            self.app.go("sound")
+        elif self.bye.hit(event, x, y):
             self.app.quit()
 
     def close(self):

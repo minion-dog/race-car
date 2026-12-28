@@ -16,7 +16,12 @@ PAST DRIVES
   SPACE = pause, left and right = 2 seconds, up and down = speed, ENTER = next, BACKSPACE = the one before.
   The small map shows where the car believed it was. A triangle under the time bar: trouble there.
 
+MUSIC AND MOTION
+  Music on or off, song, volume; the motion behind the pages on or off. songs.py makes three tracks of our own.
+  Your own mp3 or wav files go into the folder My Music. The famous race songs are not in the program, only links to them.
+
 FILES
+  music.py, songs.py, sound_page.py, options.py, motion.py   music and motion     extras_page.py   the real car, when the race program lies beside it
   studio.py              the window and the pages            start_page.py     the first page
   ui.py                  look, buttons, keys                 hud.py, hud_art.py   the instruments
   world3d.py, gl.py, light_programs.py, world.npz   the lab in 3D: light, shadows, mirrored floor, drawn by the graphics card (OpenGL 3.3)

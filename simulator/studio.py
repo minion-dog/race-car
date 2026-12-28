@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 
 TITLE, W, H, FPS = "Race Simulator", 1280, 720, 60
-PAGES = {"start": "start_page", "maps": "maps_page", "draw": "draw_page", "drive": "drive_page", "replays": "replays_page", "play": "play_page"}
+PAGES = {"start": "start_page", "maps": "maps_page", "draw": "draw_page", "drive": "drive_page", "replays": "replays_page", "play": "play_page", "extras": "extras_page", "sound": "sound_page"}
 TROUBLE = Path(__file__).resolve().parent / "trouble.txt"           # what went wrong, for the one who has to repair it
 
 
@@ -31,6 +31,12 @@ class App:
 
     def __init__(self):
         self.page, self.name, self.running, self.at, self.failed = None, "", True, (0, 0), []
+        self.title, self.slow, self.music = TITLE, False, None      # slow: a race is on in its own window, this one needs only four pictures a second
+        try:
+            import music
+            self.music = music.Music()
+        except Exception:                                           # then without music
+            self.note()
 
     def go(self, name, **what):
         """Shows another page: app.go("drive", board="maps/real/camel.npz")"""
@@ -98,7 +104,7 @@ class App:
             while self.running and cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) >= 1:
                 self.show()
                 now = time.perf_counter()
-                due = max(due + 1 / FPS, now)
+                due = max(due + 1 / (4 if self.slow else FPS), now)
                 k = cv2.waitKeyEx(max(1, int(1000 * (due - now))))
                 if k != -1:
                     self.safe(self.page.key, k)
@@ -106,6 +112,8 @@ class App:
             ctypes.windll.winmm.timeEndPeriod(1)
             if self.page is not None:
                 self.page.close()
+            if self.music:
+                self.music.close()
             cv2.destroyAllWindows()
 
 
