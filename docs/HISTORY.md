@@ -1,8 +1,10 @@
-# HISTORY: what we built and tested before Race Car 5
+# HISTORY: what we built and tested before Race Car 5, and Race Car 14 to 17
+
+Parts 1 to 4 are about the time before Race Car 5. Part 5 is about the last two days: Race Car 14 to 17.
 
 Most of the work of 16-24 December 2026 was done in another chat with Claude, not in Claude Code. So Claude Code could not see it, and git did not tell it. This page adds it. The tests themselves are in [`TESTING_HISTORY.md`](TESTING_HISTORY.md).
 
-Written on 25 December 2026 from the notes of that chat and from the program packages that were sent. The recordings are not in git.
+Written on 25 December 2026 from the notes of that chat and from the program packages that were sent. Part 5 was written on 28 December 2026. The recordings are not in git.
 
 **Labels:** REAL = our car drove. RECORDING = measured on films and logs of our car. SIMULATION = computed, never a result of the car.
 
@@ -49,6 +51,7 @@ We compared the packages that were sent for versions 7, 8, 10.1, 10.2, 11, 13-18
 | Line Car 1 | 24 Dec, evening | New from zero: finds dark marks in a row | REAL, 20:22 pink: drove, did not turn, followed a printed road sign. REAL, 20:36 white: followed the dashes at about 2 cm/s, no lap |
 | Line Car 2, 3 and Race Car 1-5 | 25 Dec | See the README and `AI_USAGE.md` | See the table in the README |
 | Race Car 6-13 | 25-27 Dec | Tags `race-car-6` to `race-car-13` | See the table in the README |
+| Race Car 14-17 | 27 Dec | No tags yet | See part 5 |
 
 The five missing versions were added on 26 December 2026, with the tags `race-app-7.1`, `race-app-9`, `race-app-10`, `race-app-12` and `race-app-19`. Each stands beside the main line, on top of the version before it, so nothing old moved. That is why they are found under the tags on GitHub and not in the list of commits of `main`. Installer files were left out and a first name was replaced, as in the other versions.
 
@@ -75,3 +78,19 @@ The five missing versions were added on 26 December 2026, with the tags `race-ap
 6. It named causes too early: battery, camera row, bad car.
 7. Nothing stopped two windows from sending commands to the car at once (seen on film on 24 Dec).
 8. The fast paths that it calculated for white 1 on 21 and 25 Dec are wrong on the right side of the board: the photo cuts the outer line off there, and the path runs up to 1.2 cm over it. They were never driven. Race Car 2 to 5 do not use them.
+
+## 5. Race Car 14 to 17
+
+All of them were made on 27 December 2026, the day of the semifinal. "Made" is the time of the copy that was saved. "Laps" is what the program counted by itself in the 60 seconds after the warm-up lap. Which wheel crossed a line can only be seen in the film, and we did not look at every film.
+
+| Version | Made | Why | What was new | REAL |
+|---|---|---|---|---|
+| Race Car 13 | 13:45 | Here for comparison: until now the documents said that it had not driven | D29 to D33 in [`DESIGN.md`](DESIGN.md) | Long white board 12.1 laps. White board 1: 5.1 and 6.6. Camel board 8.0 |
+| **Race Car 14** | 15:49 | In a U-turn that is too tight for it the car crept at 20 cm/s, although it has to back up there anyway | It takes such a turn at 26 cm/s (D34) | Camel board 8.7 and 8.85 laps, the best on this board. Easy pink ring 12.10, off the road once |
+| **Race Car 15** | 17:47 | Repairs after the semifinal. The program reads from the floor how far it drove, and at full speed the light of the lamps on the paper made the floor seem to stand still | The light of the lamps is not floor. Where the floor says almost nothing, the expected way stays (D35) | White board drawn by hand 12.20 laps, never off the road. New white board 12.25, once 1.4 cm over a line. Pink board 7.03 in its third try: two starts before it failed |
+| Race Car 16 | 17:52 | The real car left the road twice in the middle of a tight turn of its first lap, once with Race Car 13 and once with 14: it saw hardly a dash there, and the wheels went to the other side | The wheels stay on their side there (D36) | Not driven. It was a step between two repairs |
+| **Race Car 17** | 18:37, last change 23:39 | Race Car 15 is fast, but it can still go over a line. In the final a car that somebody has to put back loses more than a slower lap | It looks at the lines before it is there: it steers away from them, or it stops, backs up a few cm and takes the bend again. In the race and in the first lap (D37 to D45) | **Not driven yet** |
+
+**For the race:** Race Car 15. It has driven on three boards. Race Car 17 is better in SIMULATION, and that is all we know about it: 80 races, the same boards and seeds for both. Race Car 15 left the road 58 times in 20 of 38 races and was put back by hand 16 times. Race Car 17, one small step before its last change, left it 17 times in 12 of 38 races, at most 0.6 cm deep, and was never put back. It drove 8.65 instead of 8.82 laps.
+
+What changed between two versions stands in the commits, one thing in each: `git log`. The numbers and what we threw away: [`DESIGN.md`](DESIGN.md), parts 8 and 9. The tests: [`TESTING.md`](TESTING.md).
