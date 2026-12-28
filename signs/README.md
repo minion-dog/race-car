@@ -73,6 +73,6 @@
 - `signs.html`: התמרורים לטלפון ולהדפסה. `page.py` יוצר אותו.
 - `cards.py`: הציורים. `signs.py`: קורא אותם בתמונה. `rules.py`: מה עושים. `places.py`: איפה התמרור ליד הכביש. `sign_driver.py`: החיבור לנהג של המרוץ.
 - `race_with_signs.py` ו-`Race Car with Signs.bat`: ההפעלה.
-- `tests/`: הבדיקות TC-SGN-1 עד TC-SGN-36. מפעילים מהתיקייה שמעל `signs/`: `python -m unittest discover -s signs/tests`. ליד Race Car 17 ו-18 הבדיקה TC-SGN-28 מדולגת: היא צריכה את העיניים לרכבים אחרים, ואותן יש רק ב-Race Car 19.
+- `tests/`: הבדיקות TC-SGN-1 עד TC-SGN-37. מפעילים מהתיקייה שמעל `signs/`: `python -m unittest discover -s signs/tests`. ליד Race Car 17 ו-18 הבדיקה TC-SGN-28 מדולגת: היא צריכה את העיניים לרכבים אחרים, ואותן יש רק ב-Race Car 19.
 
 </div>

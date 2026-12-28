@@ -136,6 +136,15 @@ class Rules(unittest.TestCase):
             t, cm, stood = t + PICTURE_S, cm + v * PICTURE_S, stood + PICTURE_S * (v < 1)
         self.assertTrue(1.8 < stood < 2.6, "it stood %.1f s" % stood)
 
+    def test_tc_sgn_37_two_signs_side_by_side(self):
+        """TC-SGN-37: a STOP sign and a speed limit at the same place, or a few cm apart, are two signs: the car stands about 2 seconds, once, and keeps the limit afterwards. Before, both looks of a picture went to one sign, and the car drove past the STOP sign."""
+        for limit, name in ((30.0, "limit_30"), (60.0, "limit_60")):
+            for apart in (0, 6, -6, 13, -13):
+                r, out = drive(lambda t, cm: [("stop", 100.0), (name, 100.0 + apart)], 14)
+                q = stands(out)
+                self.assertEqual(len(q), 1, "%s %d cm further on: it stood %d times" % (name, apart, len(q)))
+                self.assertTrue(1.8 < q[0][1] < 2.6, "it stood %.1f s" % q[0][1])
+                self.assertEqual(r.most, limit)
 
-if __name__ == "__main__":
-    unittest.main()
+
+if __name__ == "__main__":    unittest.main()

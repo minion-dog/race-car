@@ -66,11 +66,13 @@ class Rules:
         self.most, self.stops, self.word = None, False, ""
 
     def see(self, t, cm, v, looks):
+        taken = []                                         # two looks in one picture are two signs, however near to each other they stand
         for name, along in looks:
-            near = [(q.far(name, cm + along), i) for i, q in enumerate(self.signs) if q.far(name, cm + along) is not None]
+            near = [(q.name != name, q.far(name, cm + along), i) for i, q in enumerate(self.signs) if i not in taken and q.far(name, cm + along) is not None]
             if not near:
                 self.signs.append(Sign(cm + along))
-            self.signs[min(near)[1] if near else -1].look(t, name, cm + along)
+            taken.append(min(near)[2] if near else len(self.signs) - 1)
+            self.signs[taken[-1]].look(t, name, cm + along)
         self.signs = [q for q in self.signs if q.at > cm - PASSED and t - q.looks[-1][0] < OLD_S]
         orders = [q for q in (self.order(q, t, cm, v) for q in self.signs) if q]
         if self.limit is not None:
