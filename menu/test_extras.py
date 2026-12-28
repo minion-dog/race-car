@@ -12,6 +12,7 @@ import cv2
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.modules.pop("ui", None)          # the race program has a ui.py of its own, and another test file may have loaded that one
 import settings as S  # noqa: E402
 
 ASK = """

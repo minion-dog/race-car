@@ -2,6 +2,7 @@
 import ast
 import math
 import sys
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -130,7 +131,8 @@ class Driver(unittest.TestCase):
         smeared = cv2.blur(sharp, (25, 1))
         found = {}
         for hide in (False, True):
-            D = OnTheRoad()
+            with mock.patch.dict(os.environ, RACE_OTHERS="1"):          # from Race Car 20 on it only looks for other cars with the start file for two cars
+                D = OnTheRoad()
             self.assertEqual(D.reader.read(smeared), [])
             found[hide] = 0
             for i in range(12):
