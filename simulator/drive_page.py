@@ -17,6 +17,7 @@ import detection
 import world3d
 import hud
 import ui
+import wheels
 from worlds import WORLDS
 from engine import RACE_S, Engine, standing
 
@@ -99,7 +100,7 @@ class Follow:
         f = min(max((self.t - a["t"]) / max(b["t"] - a["t"], 1e-6), 0.0), 1.0)
         out = dict(b if f > 0.5 else a)
         if math.hypot(b["x"] - a["x"], b["y"] - a["y"]) < 8.0:      # else a hand has moved it
-            out.update({k: a[k] + f * (b[k] - a[k]) for k in ("x", "y", "v", "steer", "throttle")}, th=a["th"] + f * math.remainder(b["th"] - a["th"], 2 * math.pi))
+            out.update({k: a[k] + f * (b[k] - a[k]) for k in ("x", "y", "v", "k", "steer", "throttle")}, th=a["th"] + f * math.remainder(b["th"] - a["th"], 2 * math.pi))
         return out
 
 
@@ -205,7 +206,7 @@ class Page:
             img[:SKY] = room[:SKY]
             far = img[SKY:SKY + MISTY]
             far[:] = cv2.blendLinear(np.ascontiguousarray(room[SKY:]), np.ascontiguousarray(far), self.much, 1 - self.much)
-            return self.look.draw(img, self.seen)                   # what the program has found in it, and its path
+            return wheels.draw(self.look.draw(img, self.seen), q.get("k"), q.get("steer"))      # what the program has found in it, its path, and the front wheels as they stand just now
         seen = self.seen or {}
         plan = seen["whole"] if view == "above" and seen.get("whole") is not None else seen.get("plan")
         if plan is not None:
