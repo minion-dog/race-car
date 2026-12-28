@@ -43,6 +43,7 @@ HANGS = {name: background(hang_in_a_turn, 1, name) for name in ("white1", "pink"
 SHARP = 8.0, 8.5, 9.0               # turns that are sharper than the car can: radius of the middle of the road (cm)
 NOT_WIDER, NO_ROAD = 1.03, 7.4      # the believed radius may be 3 % too large at the most, and never smaller than this: no board has such a road (cm)
 MORE_CM = 0.25                      # so much more room to the lines the path must have around a too tight turn: half of what the program asks for
+LEAST_CM = 3.5                      # and on a road with such a turn it never plans to come nearer to a solid line than this (cm)
 EASY = "pink", "long"               # boards on which every turn fits
 BARELY, SAFE = (1.2, 0.6), 2.4      # room between the middle of the car and the outer line at the worst point of the U-turn (cm): too little for the wheels (1.65), and enough for them
 BEFORE_A_BEND = ("to the left", 1, 152, 0.0), ("to the right", -1, 196, 0.3)             # pink board: the side, cm along the road, and the car looks so far to the left of its way (rad)
@@ -133,6 +134,14 @@ class SharpTurnTest(unittest.TestCase):
         (tight, room, _), (_, before, _) = planned("white1"), planned("white1", 0.0)
         self.assertTrue(tight.any(), "no turn of this board is too tight, so this shows nothing")
         self.assertGreater(room[tight].min(), before[tight].min() + MORE_CM)
+
+    def test_tc_trn_13_never_near_a_line_there(self) -> None:
+        """TC-TRN-13: on a road with such a turn the planned path never comes nearer than 3.5 cm to a solid line, with the middle of the car, anywhere on the board.
+
+        Until Race Car 17 the path pressed itself against the line before the turn, to make the turn wider: here it was 3.3 cm, in the simulation of a hand-drawn board 2.2. What the car believes about its place and the line can be wrong by just as much there.
+        """
+        (_, room, _) = planned("white1")
+        self.assertGreater(room.min(), LEAST_CM - 0.1)
 
     def test_tc_trn_8_nothing_changes_elsewhere(self) -> None:
         """TC-TRN-8: on a road where every turn fits the path is exactly the same with TIGHT_ROOM and without it: the extra room would only cost time there."""

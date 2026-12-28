@@ -222,6 +222,7 @@ BUGS = [
     Bug("Right after the first lap no rule stops the car before a line, as until Race Car 17", "race_driver.py", [(' or note[4] == "FIND" and road is self.track)', ")")], "TC-INS-16"),
     Bug("How wide it turns does not depend on its speed, as until Race Car 17", "race_driver.py", [("q = k * min(grip(math.sqrt(max(v * v - 2 * GENTLY * i * STEP, 0.0))), 1.0)", "q = k")], "TC-TRN-15"),
     Bug("The first lap has the speeds of Race Car 17", "race_driver.py", [("WARM = 38.0, 60.0", "WARM = 34.0, 54.0")], "TC-DRV-27"),
+    Bug("Before a turn that does not fit the path presses itself against the line, as until Race Car 17", "race_driver.py", [("least=TIGHT_LEAST if (way.out > OUT).any() else 0.0", "least=0.0")], "TC-TRN-13"),
 ]
 
 # =====================================================================

@@ -133,6 +133,9 @@ TIGHT_ROOM = 0.5                            # and there the way stays so much fu
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
 LATE_CM = 20.0                              # the dashes leave the picture in a tight turn: for so many cm more the place where it was last sure of itself still counts (0 = only while it is sure)
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
+# but what it believes about its place and the line can be 2 to 3 cm wrong next to such a turn (the lens beside the middle of the car, an inner line that never was in a picture, the edge of the ink). Hand-drawn white board, simulation of 28 Dec:
+# the way pressed itself against the line before the turn (down to 2.2 cm) to make the turn wider, and in the turn it stopped when it was 1.5 cm from the outer line: there it was over the line already. So on a road with such a turn
+TIGHT_LEAST = 3.5         # the way of the middle of the car never comes nearer to a line than this (cm)
 GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
 RAIL_S, RAIL_CM, RAIL_LAG = 0.25, (2.5, 7.0), 0.10     # first lap, the solid lines beside the car: seen so lately (s); after so many cm more as the road wants it the car must still be able to turn away, and once it turns away: after so many; the wheels need so long (s)
 RAIL_SHARE, RAIL_ROOM, RAIL_OVER = 0.8, 0.4, 1.0       # with so much of its tightest bend; so far inside the line the middle of the car has to stay (cm); further over it than this: another rule
@@ -1212,7 +1215,7 @@ class RaceDriver:
         tight = self.too_tight(way)
         if tight.any():                                                              # once more with more room to the lines around that turn: only there it pays, elsewhere it costs laps
             left, right = (np.maximum(q - TIGHT_ROOM * tight, np.minimum(q, NEAR + 0.5)) for q in facts[3:5])
-            answer = yield from self.calculate(WAY_N, fastest, (*facts[:3], left, right, *facts[5:]), more, WAY_MORE)
+            answer = yield from self.calculate(WAY_N, fastest, (*facts[:3], left, right, *facts[5:]), dict(more, least=TIGHT_LEAST if (way.out > OUT).any() else 0.0), WAY_MORE)      # a turn that just fits when the road is used up to the line stays as it is: the floor would make a turn of it where it has to back up
             way = answer[0] or way
             tight |= self.too_tight(way)
         hard = way.out > OUT                                                         # here the car has to back up in every gear: that says nothing about the speed
