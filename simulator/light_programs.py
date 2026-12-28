@@ -117,6 +117,8 @@ uniform float brakes, lampsOn;
 uniform sampler2D picture; uniform vec3 roomMean, bakedMean; uniform float fade, now;
 uniform vec3 wallPaint, wallBand, wallLine, glowTint; uniform float wallHow;     // the paint of the walls, how much it covers; glowTint: for what is seen outside
 
+float rough2(vec2 p){ return (noise(p)*.62+noise(mat2(1.6,1.2,-1.2,1.6)*p)*.32); }      // like cloud(), with half of the work
+
 vec3 roomBehind(vec2 at, vec2 size, vec3 ray, float seed, float glow){      // what stands behind a window: a room with a back wall, sides, floor and ceiling, worked out from the way one looks in (no shapes needed)
   float deep = size.y*1.25; vec3 r = vec3(abs(ray.x)<1e-4?1e-4:ray.x, abs(ray.y)<1e-4?1e-4:ray.y, max(ray.z,1e-3)); vec3 t = vec3((r.x>0.?size.x-at.x:-at.x)/r.x, (r.y>0.?size.y-at.y:-at.y)/r.y, deep/r.z);
   float d = min(t.x,min(t.y,t.z)); vec3 q = vec3(at,0.)+r*d; vec3 wall = mix(vec3(.55,.42,.28), vec3(.30,.42,.45), hash(vec2(seed,3.)))*(.7+.5*hash(vec2(seed,8.)));
@@ -204,15 +206,15 @@ void main(){
     else if (id == 2) { float land = smoothstep(.50,.54,cloud(q.xy*2.6+q.z*1.7+9.)); c = mix(vec3(.015,.10,.30), mix(vec3(.05,.18,.05),vec3(.28,.20,.09),w), land); c = mix(c, vec3(.75), smoothstep(.52,.74,cloud(q.xz*3.2+q.y*2.+4.))); c = mix(c, vec3(.8), smoothstep(.86,.93,abs(q.z))); }
     else c *= .45+1.1*w; }
   else if (pattern == 30) {                                                        // black rock with lava. The colour is a message: r how red the rock is, g how far the lava is (.5 = its edge), b how green it is. id 0 near, 1 the volcano, 2 far land
-    float s = id == 0 ? 1. : 6., r_, w1 = cloud((P.xy+P.zz*vec2(.8,1.2))*.045/s), w2 = cloud((P.xy-P.zz*vec2(1.1,.6))*.013/s+5.), k = clamp(1.4-far/(s*700.),.25,1.); vec3 q = P*.13/s;
+    float s = id == 0 ? 1. : 6., r_, w1 = cloud((P.xy+P.zz*vec2(.8,1.2))*.045/s), w2 = rough2((P.xy-P.zz*vec2(1.1,.6))*.013/s+5.), k = clamp(1.4-far/(s*700.),.25,1.); vec3 q = P*.13/s;
     vec2 o = id == 1 ? P.xy-vec2(-2000.,281.) : -P.xy; r_ = length(o); float d = (C.g-.5)*(id == 0 ? 60. : 260.)+(w1-.47)*(id == 0 ? 13. : 46.);
     float red = clamp(C.r*.85+(w2-.47)*1.0,0.,1.), flat_ = smoothstep(.72,.97,n.z);
     c = mix(vec3(.052,.052,.060), vec3(.185,.066,.036), red); c = mix(c, vec3(.36,.215,.075), smoothstep(.56,.72,w2)*.32*flat_); c *= (.42+1.15*w1)*(id == 1 ? .50 : mix(.62,1.,flat_)); c = mix(c, c*1.7+.02, flat_*.35);
     c = mix(c, vec3(.085,.150,.030)*(.5+w1), C.b*flat_*smoothstep(.36,.5,w1+.1));
     vec3 cut = cross(dFdx(P),dFdy(P)); cut *= sign(dot(cut,n))/max(length(cut),1e-9); n = normalize(mix(n, cut, .62*(1.-flat_))); float rib = abs(noise(vec2(dot(P.xy,normalize(vec2(-N.y,N.x)+1e-4))*.17, P.z*.05)/s)-.5)*2.; c *= mix(1., .70+.45*smoothstep(.0,.6,rib), (1.-flat_)*k);
-    if (mirrors > .5) n = normalize(n+.95*k*(vec3(cloud(q.yz),cloud(q.xz),cloud(q.xy))-.47));
+    if (mirrors > .5) n = normalize(n+.95*k*(vec3(rough2(q.yz),rough2(q.xz),rough2(q.xy))-.47));
     if (d < (id == 0 ? 27. : 60.) && id != 2) {
-    vec2 f = vec2(atan(o.y,o.x)*(id == 0 ? 330. : 700.), r_+(id == 0 ? 5.5 : -26.)*now)/s; float bend = cloud(f*vec2(.05,.03)+9.);
+    vec2 f = vec2(atan(o.y,o.x)*(id == 0 ? 330. : 700.), r_+(id == 0 ? 5.5 : -26.)*now)/s; float bend = rough2(f*vec2(.05,.03)+9.);
     float plate = cloud(f*vec2(.085,.045)+bend*1.6), vein = abs(noise(f*vec2(.16,.085)+bend*3.)-.5)*2., middle = smoothstep(0.,-13.*s,d);
     float hot = clamp(.36+(id == 0 ? .30 : .48)*middle+(plate-.47)*1.9-.55*smoothstep(.10,.50,vein)*(1.-.55*middle),0.,1.), wet = 1.-smoothstep(-1.2*s,1.2*s,d);
     vec3 fire = mix(vec3(.16,.010,.0), vec3(2.5,.36,.022), smoothstep(.08,.46,hot)); fire = mix(fire, vec3(4.8,2.0,.30), smoothstep(.55,.98,hot));

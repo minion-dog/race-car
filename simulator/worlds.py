@@ -37,12 +37,20 @@ def usable(world):
         return WORLDS[0]
 
 
+def near_first(v, i, size):
+    """The car always looks from the middle outward: with the inner triangles first, the card need not paint what stands hidden behind them"""
+    p = v["pos"][:, :2].astype(np.float32)
+    q = i.reshape(-1, 3)
+    far = (p[q] ** 2).sum(2).max(1)
+    return v, q[np.argsort(far, kind="stable")].reshape(i.shape), size
+
+
 @lru_cache(None)
 def built(name, night):
     """Read from the file that bake.py has made"""
     vertex = np.dtype([("pos", "<i2", 4), ("normal", "i1", 4), ("color", "u1", 4), ("stuff", "u1", 4), ("light", "<f2", 4)])
     with np.load(Path(__file__).resolve().parent / "places" / (name + ("_night" if night else "") + ".npz"), allow_pickle=False) as d:
-        mesh = lambda k: (d[k + "_v"].view(vertex).reshape(-1), d[k + "_i"], float(d[k + "_size"]))
+        mesh = lambda k: near_first(d[k + "_v"].view(vertex).reshape(-1), d[k + "_i"], float(d[k + "_size"]))
         return dict(near=mesh("near"), far=mesh("far"), light=d["light"], pools=[(*q[:3], q[3:]) for q in d["pools"].astype(float)])
 
 
