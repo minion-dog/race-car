@@ -32,6 +32,7 @@ SIGHT_CM = 60.0                     # further away the eyes find no car (cm)
 NOW = 1000.0                        # the clock of the made-up drives (s)
 SLOW_V, FAST_V = 20.0, 44.0         # so fast the other car drives (cm/s). Ours drives with 40 to 60 on this board
 MIDDLE_V = 25.0                     # and in between (cm/s)
+NO_CAR_CM, CALM_V = 12.0, 25.0        # what is no car seems to be so far in front of the nose (cm), and so fast our car drives on all the same (cm/s)
 ROOM_CM = 2.0                       # so far inside the solid line the middle of our car stays beside a car that drives (cm)
 
 # =====================================================================
@@ -89,10 +90,21 @@ class RivalTest(unittest.TestCase):
 
     def test_tc_riv_5_in_the_first_lap(self) -> None:
         """TC-RIV-5: in the first lap there is no plan yet, so our car does not pass anybody. It gets slower behind a car that stands, and 14 cm behind it it stands, too."""
-        speeds = [first_lap(gap) for gap in (60.0, 30.0, 20.0, 10.0)]
+        speeds = [first_lap(gap)[-1] for gap in (60.0, 30.0, 20.0, 10.0)]
         self.assertEqual(sorted(speeds, reverse=True), speeds, "nearer, but not slower")
         self.assertGreater(speeds[0], 30.0)
         self.assertLess(speeds[-1], 2.0)
+
+    def test_tc_riv_7_two_wrong_looks(self) -> None:
+        """TC-RIV-7: in the first lap the eyes find something in two pictures only, 12 cm in front of our car, and then never again. Our car gets slower for it, but it does not stop, and a moment later it drives as if nothing had been there. What it sees in eight pictures stops it as before.
+
+        On 28 Dec Race Car 23 stopped before its first turn for two such looks, and then it did not get round that turn (drive 142720). Only a bottle stood there, behind the board.
+        """
+        speeds, free = first_lap(NO_CAR_CM, looks=2, after=8), first_lap(NO_CAR_CM, looks=0, after=10)
+        self.assertLess(speeds[1], free[1], "it did not get slower")
+        self.assertGreater(min(speeds), CALM_V)
+        self.assertEqual(free[-1], speeds[-1])
+        self.assertLess(first_lap(NO_CAR_CM)[-1], 2.0)
 
 
 # =====================================================================
@@ -185,19 +197,22 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken
     return out
 
 
-def first_lap(gap: float, side: float = 0.0) -> float:
-    """In the first lap a car stands on the straight road, so many cm in front of the nose of ours and `side` cm to the left of its middle. Returns the speed that our car wants then (cm/s)."""
+def first_lap(gap: float, side: float = 0.0, looks: int = 8, after: int = 0) -> list[float]:
+    """In the first lap a car stands on the straight road, so many cm in front of the nose of ours and `side` cm to the left of its middle. It is seen in so many pictures (looks), and then in so many it is not (after).
+    Returns the speed that our car wants at every picture (cm/s)."""
     driver, at, t = race_driver.RaceDriver(auto=True), np.arange(1.0, 100.0, GAP_CM), NOW
     remembers(driver.lane, np.stack([at, np.zeros(len(at))], 1), at, 10.0)
     driver.running = True
     driver.lane.X[:5] = 10.0, 0.0, 0.0, 30.0, 0.0
-    for k in range(8):                                              # it stands there in eight pictures, and our car does not come nearer
+    speeds = []
+    for k in range(looks + after):                                  # our car does not come nearer in this time
         t = NOW + k * LOOK_S
         driver.lane.car.t, driver.road = t, None
         driver.lane.where()
-        driver.things = seen(dict(x=10.0, y=0.0, th=0.0), rectangle(10.0 + 5.4 + gap + LONG_CM / 2, side, 0.0))
+        driver.things = seen(dict(x=10.0, y=0.0, th=0.0), rectangle(10.0 + 5.4 + gap + LONG_CM / 2, side, 0.0)) if k < looks else []
         driver.follow(t, t)
-    return driver.note[3]
+        speeds.append(float(driver.note[3]))
+    return speeds
 
 
 if __name__ == "__main__":

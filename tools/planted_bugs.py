@@ -256,6 +256,7 @@ BUGS = [
     Bug("After it backed up it creeps for 45 cm, as until Race Car 22", "race_driver.py", [("SLOW_CM, SLOW = 25.0, 0.72", "SLOW_CM, SLOW = 45.0, 0.72")], "TC-DRV-30"),
     Bug("Beside its planned way it gets slower, however far the lines are, as until Race Car 23", "race_driver.py", [("return float(np.interp(min(left - max(side, soon), right + min(side, soon)), FREE_CM, (1.0, 0.0)))", "return 1.0")], "TC-DRV-31"),
     Bug("Beside its planned way it never gets slower, not even near a line", "race_driver.py", [("return float(np.interp(min(left - max(side, soon), right + min(side, soon)), FREE_CM, (1.0, 0.0)))", "return 0.0")], "TC-DRV-31"),
+    Bug("Two looks at something stop the first lap, as in Race Car 23", "rival.py", [("FIRST_SIGHT = 4, 9.0, 0.13", "FIRST_SIGHT = 0, 9.0, 0.13")], "TC-RIV-7"),
     Bug("Past another car it plans only 0.8 cm of room to the line, as until Race Car 22", "rival.py", [("APART, LINE = 0.6, 2.1", "APART, LINE = 0.6, 0.8")], "TC-RIV-6"),
     Bug("It stays in gear 6 after a lap that came too near to a line", "race_driver.py", [('leg["least"] <= CLEAN and not self.down:', 'leg["least"] <= -9.0 and not self.down:')], "TC-TRN-20"),
     Bug("It stays in gear 6 although it came over a line", "race_driver.py", [("if self.auto and self.gear > self.top and not self.down:", "if self.auto and self.gear > 9 and not self.down:")], "TC-TRN-20"),

@@ -117,6 +117,7 @@ MET_S, SIGHT_V = 30.0, 66.0                                   # so long after an
 CLEAR_S = 2.0                                                 # so long after another car was beside us (or behind us) our car does not back up on purpose: that one still comes
 # what it will do (foresee.py)
 NEW_LOOKS = 3                                                     # so many looks at a new thing say nothing about its habits
+FIRST_SIGHT = 4, 9.0, 0.13                                    # first lap: a thing that was seen in fewer pictures than this may be a bottle behind the board: our car only gets slower for it and does not stop, except when it is nearer than so many cm. Not seen again for so long (s): it is nothing (28 Dec, 142720: it stopped before the first turn for two looks)
 EARLY = 1                                                     # from when on the forecast counts, before that everything stays as it was. 0: after about one lap of the other car's driving was seen; 1: or as soon as its forecasts of this very car were better than "it goes on as now" for 3 s; 2: after a moment, with what is known about cars in general
 FORE = 0.4, 0.6                                               # so much of the doubt of the forecast is kept clear: along the road, sideways (margin.py: about as much room as before, and a half to a third of the bad surprises)
 ADVICE, SOON = 0.0, 4.0                                       # so much more room (cm) a pass must have to begin while it says that a better place comes in less than so many seconds (0 = it is not asked)
@@ -536,6 +537,8 @@ class Rival:
             if q.n >= STOOD and not q.speed and self.ring is not None and (not q.known or q.way < 0.5 * LOOK_CM and q.laps < 2):      # seen in this lap, or else nobody could look there
                 self.stood = [z for z in self.stood if abs((z[0] - q.s + self.ring / 2) % self.ring - self.ring / 2) > 2 * LONG][-3:] + [(q.s % self.ring, q.d, q.half, q.laps if q.known else 0)]
             return False
+        if road["ring"] is None and q.n < FIRST_SIGHT[0] and t - q.t_seen > FIRST_SIGHT[2] and far - 0.5 * LONG - NOSE > FIRST_SIGHT[1]:
+            return False
         inside = self.in_sight(q, lane, road)
         if q.known and not inside:                                                   # it is known from the last lap: nobody can say yet that it is gone
             q.t_seen = t
@@ -620,6 +623,8 @@ class Rival:
             return None
         gap = q.at(then) - 0.5 * LONG - s - NOSE
         self.word = "CAR AHEAD" if gap < FAR else ""
+        if q.n < FIRST_SIGHT[0] and gap > FIRST_SIGHT[1]:
+            return max(self.follow(gap, q.slowest, GAP_LEARN[int(q.slowest < CRAWL)]), CALM_V)
         self.t_first = None if q.speed > CRAWL or gap > GAP_STANDS + 8.0 else then if self.t_first is None and v < CRAWL else self.t_first
         if q.speed < CRAWL and plan is not None:                                     # it leaves enough room beside our way: slowly past it
             room, side = self.leaves(q, plan)
@@ -654,7 +659,7 @@ class Rival:
         at, side = where our car is (cm along the road, cm left of its middle)"""
         was, self.first = self.first, 0
         q = self.next_one(then, at)
-        if q is None or q.speed > CRAWL or q.sure < SURE:
+        if q is None or q.speed > CRAWL or q.sure < SURE or q.n < FIRST_SIGHT[0]:
             return None
         a, b = (int(math.floor((q.s + z - MIDDLE - s0) / STEP)) for z in (-LONG - FIRST_CM, LONG + FIRST_CM))
         if b < 0 or a >= len(sides[0]) - 1:
