@@ -1,11 +1,13 @@
-"""The driver of the race program, and it obeys traffic signs. No line of the race program is changed: this is its own class with some things added, and only race_with_signs.py uses it. It goes with Race Car 17, 18 and 19.
+"""The driver of the race program, and it obeys traffic signs. No line of the race program is changed: this is its own class with some things added, and only race_with_signs.py uses it. It goes with Race Car 17 and later; somebody beside a sign is only seen from Race Car 26 on.
 
 1. see(): before the race driver gets a picture, the signs in it are read, their place along the road is worked out (rules.py says what follows), and they are painted over: the race driver
    shall not take a sign for a line, or for another car that stands on the road.
+   On a phone a sign can have any size, and one picture does not say if it is small and near or big and far away. The drive says it: what is near gets big quickly (Card.measure).
 2. note: what the race driver decides after every picture passes through here on its way to the throttle. At a sign it gets slower; without a sign it is the very same note.
 3. act(): Race Car 19 knows how to stand (behind another car). For the versions before it the throttle goes off here.
 4. info: the screen and drive.csv also say which sign it is."""
 import math
+from collections import deque
 
 import numpy as np
 import race_driver
@@ -14,14 +16,32 @@ from race_driver import AHEAD, HALF, RaceDriver
 
 from cards import CARD, pixel
 from places import beside_road, paint_over, road_ahead
-from rules import CRAWL, Rules
+from rules import CRAWL, LIMITS, STAND, Places, Rules
 from signs import Reader
+
+try:                                                       # the eyes of the race program for people, from Race Car 26 on
+    import small
+    from other import near_road, on_road
+    from rival import Further
+except ImportError:
+    small = None
 
 NEAR = 70.0                                                # signs further away than this are not asked yet (cm)
 BESIDE = 16.0                                              # the middle of a sign stands at most so far beside the line of our road (cm), or on the road: others belong to another road
-KEPT_S, SAME = 0.8, 9.0                                    # a sign that was read so long ago (s) still stands there, even if this picture is smeared or only half of the sign is in it; two looks at one sign are at most so far apart (cm)
+KEPT_S = 0.8                                               # a sign that was read so long ago (s) still stands there, even if this picture is smeared or only half of the sign is in it
+SAME_WAY, SAME_BIG = 0.16, 1.45                            # two looks at one sign: the direction differs by less than this (rad), and one is at most so many times as big as the other
+EVERY, LOOKS_KEPT = 0.8, 14                                # its real size: a look every so many cm of our drive, the last so many of them
+ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.015           # how wrong a look is: its height (a share of it, and pixels), its direction (rad)
+KNOWN = 0.16                                               # its size is known when it is not more unsure than this (a share of it)
+SIZES, TALLEST = (0.7, 12.0), 14.0                         # a sign for our car is so big (cm), and its middle is at most so high above the floor (cm): else it hangs on a wall far away
+SMALLEST = 1.5                                             # smaller than this (cm) no sign is that the car remembers: then this is another one, further away
+STEEP, HIGHEST = 0.30, 42.0                                # so steep the way from the lens to the upper edge of a sign may be where the car stands: steeper it leaves the picture. But it never stands further away than this (cm)
 WIDE, HIGH = 8.6, 1.0                                      # a phone is so wide (cm), and so much of it (and more) is above the sign: this is painted over
 IN_THE_WAY, LOOKS = -1.5, 0.2                              # the middle of the sign is so far inside the lines (cm): it stands on the road, in the way. That is believed after 4 looks (each one counts so much)
+LOOK_V = 45.0                                              # while a sign is in sight whose real size is not known yet: at most so fast (cm/s), so that it can still stop at a small one
+CROSS = 48.0                                               # so near (cm along the road) the sign PEOPLE CROSS HERE has to be before we look for somebody beside it
+PERSON = 14.0, 0.6, 13.0                                   # somebody waits there: at most so far from the sign (cm along the road), and so far beside the line of the road (cm, from ... to ...)
+PERSON_LOOKS = 3, 6                                        # seen in so many of the last so many pictures
 STANDS = hasattr(race_driver, "CUT_BEHIND")                # this race program can stand behind a car by itself (from 19 on)
 TOO_FAST = 7.0                                             # and the older ones: so much faster than it shall be (cm/s), then the throttle goes off, that is the brake
 HANDS_OFF = "STOPPING", "MAP READY", "WRONG WAY"           # here the car stands anyway
@@ -30,50 +50,126 @@ HANDS_OFF = "STOPPING", "MAP READY", "WRONG WAY"           # here the car stands
 class Card:
     """The paper or the phone with a sign on it, seen from our rear axle. It is remembered for a moment"""
 
+    count = 0
+
     def __init__(self, x, y):
         self.x, self.y, self.up, self.slim, self.t, self.on = x, y, 0.0, 1.0, 0.0, 0.0      # cm ahead, cm to the left, its middle above the floor, how narrow it looks from the side, read when, 1 = it stands on the road
+        self.far, self.big, self.size, self.looks = 1.0, 1.0, None, deque(maxlen=LOOKS_KEPT)      # so many times its own height away from the lens; how high it is in the picture (pixels); its real height (cm), None = not known yet; the looks for that
+        Card.count += 1
+        self.n, self.name = Card.count, ""
 
     def move(self, gone, turn):
         x, y, c, s = self.x - gone * math.cos(0.5 * turn), self.y - gone * math.sin(0.5 * turn), math.cos(turn), math.sin(turn)
         self.x, self.y = c * x + s * y, c * y - s * x
+
+    def look(self, seen, t, pose):
+        """One more look at it. pose = where our rear axle is in the frame in which it adds up its own drive: x, y (cm), heading (rad)"""
+        away = math.hypot(seen.ahead, seen.left)
+        self.far, self.big, self.t, self.name, way = away / seen.card, float(seen.box[3]), t, seen.name, math.atan2(seen.left, seen.ahead)
+        lens = pose[0] + AHEAD * math.cos(pose[2]), pose[1] + AHEAD * math.sin(pose[2])
+        if not self.looks or math.hypot(lens[0] - self.looks[-1][0], lens[1] - self.looks[-1][1]) > EVERY:
+            self.looks.append((*lens, pose[2] + way, self.far, self.big))
+            self.measure()
+        self.lay(seen)
+        self.slim = min(max(seen.box[2] / max(seen.box[3], 1), 0.6), 1.0)
+
+    def lay(self, seen):
+        """Where it stands, from this look and its size"""
+        k = (self.size or seen.card) / seen.card           # so many times as far away as the reader thought
+        self.x, self.y, self.up = k * seen.ahead + AHEAD, k * seen.left, LENS[6] + k * (seen.up - LENS[6])
+
+    def known(self, seen, along):
+        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend"""
+        size = seen.card * (along - AHEAD) / seen.ahead
+        if SMALLEST < size < SIZES[1]:
+            self.size = size
+            self.lay(seen)
+
+    def measure(self):
+        """How big is it really? Every look says: the sign is (its size) x (so many times its height) away in this direction. Its place and its size are the same in all looks: three numbers that fit all of them best (least squares)"""
+        if len(self.looks) < 3:
+            return
+        rows, right = [], []
+        for x, y, way, far, big in self.looks:
+            c, s = math.cos(way), math.sin(way)
+            along, across = 1 / (far * (ERR_BIG + ERR_BIG_PX / big)), 1 / (far * ERR_WAY)
+            rows += [(along * c, along * s, -along * far), (-across * s, across * c, 0.0)]
+            right += [along * (c * x + s * y), across * (c * y - s * x)]
+        A, b = np.array(rows), np.array(right)
+        try:
+            doubt = np.linalg.inv(A.T @ A)
+        except np.linalg.LinAlgError:
+            return
+        size = float((doubt @ (A.T @ b))[2])
+        if size > 0 and math.sqrt(max(float(doubt[2, 2]), 0.0)) < KNOWN:
+            self.size = size
+        elif size <= 0 and math.sqrt(max(float(doubt[2, 2]), 0.0)) < KNOWN / 2:
+            self.size = 99.0                               # it does not come nearer at all: it is far away
+
+    def counts(self, seen):
+        """May the car obey it? Our own cards of 6 cm at once, everything else when its real size is known. What hangs on a wall never"""
+        if self.size is None:
+            return seen.card == CARD
+        return SIZES[0] < self.size < SIZES[1] and self.up < TALLEST
+
+    def stand(self):
+        """So many cm before it our rear axle stands, so that it stays in the picture"""
+        return min(max(STAND, AHEAD + (self.up + 0.5 * (self.size or CARD) - LENS[6]) / STEEP), HIGHEST)
 
     def box(self):
         """What it covers in the picture, from the floor up to a bit above the sign: left, top, right, low"""
         x, y = self.x - AHEAD, self.y                      # from the lens
         out = WIDE / 2 * self.slim / math.hypot(x, y)
         x, y = np.array([x + y * out, x - y * out]), np.array([y - x * out, y + x * out])      # its right and its left edge
-        u, v = pixel(LENS, np.r_[x, x], np.r_[y, y], np.r_[0.0, 0.0, [self.up + CARD / 2 + HIGH] * 2])
+        u, v = pixel(LENS, np.r_[x, x], np.r_[y, y], np.r_[0.0, 0.0, [self.up + (self.size or CARD) / 2 + HIGH] * 2])
         return u.min(), v.min(), u.max(), v.max()
 
 
 class SignDriver(RaceDriver):
     def __init__(self, *args, **more):
-        self.rules, self.signs, self.cards = Rules(), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
+        self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
+        self.people = small.Small() if small else None
+        self.pose = 0.0, 0.0, 0.0                          # our own drive, added up: x, y (cm), heading (rad)
+        self.places = Places()                             # where signs stood in the last lap
+        self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
         super().__init__(*args, **more)
         self.reader = Reader(LENS)
         self.reader.lens = LENS                            # not a copy: the driver finds out during the first lap how the camera sits today
 
     def forget(self, road=True):
-        self.rules, self.signs, self.cards = Rules(), [], []
+        self.places = Places() if road else self.places.again(self.cm)       # the road stays known: so do the places of the signs, also from the warm-up lap into the race
+        self.rules, self.signs, self.cards = Rules(self.places), [], []
         super().forget(road)
 
     def see(self, img, t, n=None):
         if not self.circles:
             img = self.obey(img, t)
         super().see(img, t, n)
+        if self.people_card is not None:
+            self.beside_sign(t)
 
     def obey(self, img, t):
         """Reads the signs in this picture and asks the rules. Returns the picture without them"""
         X, found = self.lane.X, self.reader.read(img)
         gone = 0.0 if self.t_seen is None else float(X[3]) * min(max(t - self.t_seen, 0.0), 0.2)
         turn = float(X[4]) * gone
-        beside = self.beside_the_road(found, turn, gone) if found else []
-        self.signs = [(q.name, *z, q.box) for q, z in zip(found, beside) if z and z[1] < BESIDE]
-        self.rules.see(t, self.cm + gone, float(X[3]), [q[:2] for q in self.signs] if self.back is None else [])
+        x, y, way = self.pose
+        self.pose = x + gone * math.cos(way + turn / 2), y + gone * math.sin(way + turn / 2), way + turn
         for q in self.cards:
             q.move(gone, turn)
-        for q, z in zip(found, beside):
-            self.remember(q, z, t)
+        mine, stood = [self.remember(q, t) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
+        for q, k in zip(found, mine):
+            if stood is not None and k.size is None and q.name not in LIMITS:
+                k.known(q, stood)
+        beside = self.beside_the_road(mine, turn, gone) if found else []
+        self.signs = [(q.name, *z, q.box) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)]
+        self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, k.stand()) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)] if self.back is None else [], self.lane.ring)
+        if any(z and z[1] < BESIDE and k.size is None and not k.counts(q) for q, k, z in zip(found, mine, beside)) and (self.rules.most is None or self.rules.most > LOOK_V):
+            self.rules.most, self.rules.word = LOOK_V, self.rules.word or "A SIGN: slower, to read it"
+        for k, z in zip(mine, beside):
+            if z:
+                k.on += LOOKS * ((z[1] < IN_THE_WAY) - k.on)
+        self.people_card = next((q for q in self.cards if q.name == "people" and AHEAD + 2 < q.x < CROSS and q.size is not None), None)
         self.cards = [q for q in self.cards if t - q.t < KEPT_S and q.x > AHEAD + 2]
         hide = [q.box() for q in self.cards if q.on < 0.5 or self.rules.stops]       # a sign in the middle of the road is an obstacle for the race driver, but not while we stand at it
         hide = [q for q in hide if np.isfinite(q).all() and q[2] > 0 and q[0] < 639]
@@ -82,22 +178,45 @@ class SignDriver(RaceDriver):
             paint_over(img, q)
         return img
 
-    def remember(self, seen, beside, t):
-        """One more look at a sign: is it one that we know?"""
-        x, y = seen.ahead + AHEAD, seen.left
-        near = min(self.cards, key=lambda q: math.hypot(q.x - x, q.y - y), default=None)
-        if near is None or math.hypot(near.x - x, near.y - y) > SAME + 0.1 * x:
-            near = Card(x, y)
-            self.cards.append(near)
-        near.x, near.y, near.up, near.t = x, y, seen.up, t
-        near.slim = min(max(seen.box[2] / max(seen.box[3], 1), 0.6), 1.0)
-        if beside:
-            near.on += LOOKS * ((beside[1] < IN_THE_WAY) - near.on)
+    def beside_sign(self, t):
+        """Does somebody stand beside the sign PEOPLE CROSS HERE, on its side of the road? The eyes of the race program for people look once more into the same picture, this time beside the road. (Who stands on the road stops the car anyway)"""
+        eyes, card = self.others, self.people_card
+        if self.people is None or eyes is None or not eyes.clear:
+            return
+        known = near_road(Further(self), 0.0, 0.0, HALF)
+        if known is None:
+            return
+        usual, small.INSIDE["human"] = small.INSIDE["human"], PERSON[2] + 2.0
+        try:
+            found = self.people.people(eyes, eyes.view, known, small.vivid(eyes))
+        finally:
+            small.INSIDE["human"] = usual
+        at, side, _ = (float(np.ravel(q)[0]) for q in on_road(np.array([[card.x, card.y]]), known, 0.0))
+        near = [q for q in found if abs(q["along"] - at) < PERSON[0] and q["beside"] * side > 0 and PERSON[1] < self.over_line(q, known) < PERSON[2]]
+        self.there.append(bool(near))
+        if sum(self.there) >= PERSON_LOOKS[0]:
+            self.rules.somebody(t)
 
-    def beside_the_road(self, found, turn, gone):
-        """For every sign: how far along our own road it stands and how far beside its line (cm, less than 0: on the road). None = too far away, or no road is known"""
+    @staticmethod
+    def over_line(q, known):
+        """So far beside the line of our road (cm) somebody stands"""
+        k = min(max(int(round((q["along"] - known["start"]) / known["step"])), 0), len(known["mid"]) - 1)
+        return abs(q["beside"]) - float(np.hypot(*(known["left" if q["beside"] > 0 else "right"][k] - known["mid"][k])))
+
+    def remember(self, seen, t):
+        """One more look at a sign: is it one that we know? Returns its card"""
+        way, big = math.atan2(seen.left, seen.ahead), float(seen.box[3])
+        near = min((q for q in self.cards if q.t < t), key=lambda q: abs(math.atan2(q.y, q.x - AHEAD) - way), default=None)
+        if near is None or abs(math.atan2(near.y, near.x - AHEAD) - way) > SAME_WAY or not 1 / SAME_BIG < big / near.big < SAME_BIG:
+            near = Card(seen.ahead + AHEAD, seen.left)
+            self.cards.append(near)
+        near.look(seen, t, self.pose)
+        return near
+
+    def beside_the_road(self, cards, turn, gone):
+        """For every card: how far along our own road it stands and how far beside its line (cm, less than 0: on the road). None = too far away, or no road is known"""
         road = road_ahead(self, turn, gone, HALF)
-        return [None if road is None or math.hypot(q.ahead, q.left) > NEAR else beside_road(road, q.ahead + AHEAD, q.left) for q in found]
+        return [None if road is None or math.hypot(q.x - AHEAD, q.y) > NEAR else beside_road(road, q.x, q.y) for q in cards]
 
     @property
     def note(self):

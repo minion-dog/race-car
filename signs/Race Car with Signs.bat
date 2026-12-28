@@ -10,6 +10,9 @@ if not defined PY python -c "import sys" >nul 2>&1 && set "PY=python"
 if not defined PY if exist "%LOCALAPPDATA%\Programs\Python\Python312\python.exe" set "PY="%LOCALAPPDATA%\Programs\Python\Python312\python.exe""
 if not defined PY echo Python was not found. & pause & exit /b 1
 %PY% -c "import cv2, numpy" >nul 2>&1 || (echo OpenCV is missing. Start the race program once, it installs it. & pause & exit /b 1)
+rem It also looks for other cars, small things and people on the road, and for somebody who waits beside the sign PEOPLE CROSS HERE
+set RACE_OTHERS=1
+set RACE_SMALL=1
 %PY% race_with_signs.py %*
 echo.
 pause

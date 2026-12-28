@@ -17,6 +17,7 @@ if PROGRAM is None:
 sys.path[:0] = [str(q) for q in (PROGRAM, SIGNS, SIGNS / "tests") if str(q) not in sys.path]
 import places  # noqa: E402
 import race_driver  # noqa: E402
+import rules  # noqa: E402
 import sign_driver  # noqa: E402
 import test_signs  # noqa: E402
 
@@ -32,6 +33,12 @@ def road(n=200):
     """A straight road along x as the driver keeps it in the first lap: a point every half cm, and how much of it is known (cm)"""
     x = np.arange(n) * 0.5
     return dict(x=x, y=0 * x, th=0 * x, k=0 * x, s0=0.0, way=Straight(), ring=None, at=0.0, known=95.0), 50.0, 95.0, 50.0
+
+
+def straight(half):
+    """What places.road_ahead gives for a straight road"""
+    x = np.arange(places.FIRST, 90.0, places.STEP)
+    return [np.stack([x, 0 * x + d], 1) for d in (0.0, half, -half)]
 
 
 class OnTheRoad(sign_driver.SignDriver):
@@ -55,6 +62,37 @@ class Driver(unittest.TestCase):
                 self.assertFalse(mine & set(names), "%s loads %s" % (file.name, names))
         self.assertIsNot(race_driver.RaceDriver, sign_driver.SignDriver)
         self.assertNotIsInstance(race_driver.RaceDriver.__dict__.get("note"), property)
+
+    def test_tc_sgn_47_places_stay(self):
+        """TC-SGN-47: where signs stood in the warm-up lap is still known in the race that begins after it, although the race counts its way from 0. With a new road it is forgotten."""
+        D = OnTheRoad()
+        D.places.see(300.0, [("light_red", 30.0)])
+        D.cm = 420.0
+        D.forget(road=False)
+        self.assertEqual((D.cm, D.places.at), (0.0, [-90.0]))
+        self.assertIs(D.rules.places, D.places)
+        for cm, most in ((280.0, rules.READY), (200.0, None), (320.0, None)):          # one lap is 400 cm: it comes again after 310
+            D.rules.see(0.0, cm, 50.0, [], 400.0)
+            self.assertEqual(D.rules.most, most, "after %.0f cm" % cm)
+        D.forget()
+        self.assertEqual(D.places.at, [])
+
+    def test_tc_sgn_48_known_place(self):
+        """TC-SGN-48: a small red light just behind a bend is in the picture for only 0.3 s, too short to measure how big it is. In the first lap it does not count yet. Where the car remembers a sign it knows how far away it is: it counts after three looks,
+        at the right place, and the car stands. A light that would have to be as big as a house for that place is another one."""
+        rng, light = np.random.default_rng(5), test_signs.cards.sign("light_red", 36 + sign_driver.AHEAD, 11.0, math.pi, 4.2, back="phone")
+        img = test_signs.film(test_signs.EYE.put(test_signs.room(rng), (0.0, 0.0, 0.0), [light])[0], rng)
+        for at, stands in (([], False), ([43.0], True), ([250.0], False), ([11.5], False)):
+            D = OnTheRoad()
+            D.lane.ring, D.places.at, D.lane.X[3] = 400.0, list(at), 0.0
+            with mock.patch.object(sign_driver, "road_ahead", lambda driver, turn, gone, half: straight(half)):
+                for i in range(4):
+                    D.obey(img, 1.0 + i / 30)
+            self.assertEqual(D.rules.stops, stands, at)
+            self.assertEqual([q[0] for q in D.signs], ["light_red"] * stands, at)
+            if stands:
+                self.assertLess(abs(D.signs[0][1] - 43.0), 2.0)
+                self.assertLess(abs(D.cards[0].size - 4.2), 0.6)
 
     def test_tc_sgn_22_no_sign_no_change(self):
         """TC-SGN-22: without a sign the note for the throttle is the very same object, and the picture too."""

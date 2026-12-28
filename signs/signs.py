@@ -10,6 +10,9 @@ How it works, without any network:
 4. Two signs can look alike (30 and 60, or from afar STOP and NO ENTRY). So look once more only at the places where the two drawings differ: which of the two is it there? If that is not clear, nothing is read. The same with a card that is upside down or half covered.
 5. Its inside must fit by itself: a red ring without the number is no speed limit.
 6. The traffic light: which of its three lamps shines, the top, the middle or the bottom one? The place says it. The colour only may not contradict.
+7. A traffic light as in the street has no blue frame. There the lamp that shines is found first, by its colour. Then the rest has to fit: two dark lamps at the right places, a dark box around all three, and something lighter around the box.
+8. On a phone a sign can be much smaller than our cards of 6 cm. One picture does not say if it is small and near or big and far away. So it is taken for the biggest size with which it would
+   stand beside the road. sign_driver.py finds out the real size while the car drives: what is near gets big quickly.
 One look can still be wrong: rules.py waits until several pictures agree.
 A sign that is not read costs a second. A sign that is not there and is read stops the car in the middle of a race: in doubt nothing is read."""
 import math
@@ -20,27 +23,36 @@ import numpy as np
 
 import cards
 
-Seen = namedtuple("Seen", "name sure clear box ahead left up")      # sure = how well it fits, clear = how clearly it is this one and not another one; box = column, row, width, height in the picture; ahead, left = cm from the lens; up = its middle above the floor (cm)
+Seen = namedtuple("Seen", "name sure clear box ahead left up card")      # sure = how well it fits, clear = how clearly it is this one and not another one; box = column, row, width, height in the picture; ahead, left = cm from the lens; card = as big as a sign of so many cm it was taken for; up = its middle above the floor (cm)
 N, MARGIN = 36, 0.08                                       # a patch is compared in so many pixels a side; so much around it belongs to it
 LEVELS = 0.28, 0.42, 0.56                                  # so red or so blue is an edge of a sign: a pale one 0.3, a good one 0.6 and more. The pink boards have up to 0.42: a sign in front of them is found with the last one
-TOP, LOW = 84, 330                                         # rows of the picture in which signs can stand
-LEAST = 13                                                 # a sign of fewer pixels cannot be read
+TOP, LOW = 60, 330                                         # rows of the picture in which signs can stand
+LEAST = 12                                                 # a sign of fewer pixels cannot be read
 SHAPE = 0.55, 1.35                                         # width : height of a round sign seen from the side, and from the front
 UP = 1.5, 8.5                                              # the middle of a sign is so high above the floor (cm)
 FARTHEST = 85.0                                            # and it stands at most so far away (cm)
-SURE = dict(stop=0.76, no_entry=0.76, limit_30=0.72, limit_60=0.72, end=0.74, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
+CARDS, HIGHEST = (cards.CARD, 4.5, 3.4, 2.5, 1.8, 1.3), 13.0           # so big can a sign be (cm), and so high can the middle of a small one be: on the screen of a phone that stands on the floor
+SURE = dict(stop=0.76, stop_hand=0.83, no_entry=0.76, limit_30=0.72, limit_60=0.72, end=0.74, people=0.74, bump=0.74, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
 LEAST_FIT = 0.34                                           # a patch that fits worse than this at the first look is not looked at again
 CLEAR = 0.20                                               # and so clearly it must be this sign and not another one (1 = as clear as the drawings, 0 = in the middle between both)
+CORNER = 0.28                                              # a red box with something white in it looks like the STOP sign with the hand. But all red signs are round, have eight sides or a tip: the corners of their box are not so red (the mean; 1 = as red as the edge). Drawn signs: 98 % below 0.24, red boxes: 0.31 and more
 INSIDE = 0.50                                              # the middle of the sign alone (number, letters, bar) has to fit so well. Drawn signs: nearly always 0.6 and more. Red rings and blue frames with nothing in them: up to 0.37, with other things in them: up to 0.44
+LIGHT_CARDS = 9.0, 6.5, 4.8, 3.5, 2.6, 1.9                  # so high can a traffic light without a frame be (cm)
 LAMP, OFF = 90, 0.62                                       # the lamp that shines is at least so bright (of 255), and the others have at most this part of it
-SIZES = 24, 36, 60                                         # the drawings as they look from far, from the middle and from near (pixels in the picture)
+SIZES = 16, 24, 36, 60                                         # the drawings as they look from far, from the middle and from near (pixels in the picture)
 MOVES = (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0), (0, 0, 1, 0), (0, 0, -1, 0), (0, 0, 0, 1), (0, 0, 0, -1)      # to the side, up and down, wider and narrower, higher and lower
 STEPS = 0.06, 0.03                                         # by such a part of the box, first more, then less
 CLOSE = np.ones((5, 3), np.uint8)                          # white letters or a white bar can cut a small sign into an upper and a lower half: such a gap is closed (pixels of the half-size picture)
 ROUND, INNER = (np.hypot(*(np.mgrid[0:N, 0:N] - (N - 1) / 2)) < q * N for q in (0.44, 0.267))       # a patch without its corners; what lies inside the coloured ring
-RED, BLUE = ("stop", "no_entry", "limit_30", "limit_60"), ("end", "light")
+RED, BLUE = ("stop", "stop_hand", "no_entry", "limit_30", "limit_60", "people", "bump"), ("end", "light")
+MEANS = dict(stop_hand="stop")                             # two drawings, one meaning
+STANDS, BLURRED = ("stop", "stop_hand", "no_entry"), 24    # at all of these the car has to stand. When a sign of fewer pixels is one of them, and only not clear which one, it counts as STOP
 LIGHTS = "light_red", "light_yellow", "light_green"        # the top, the middle, the bottom lamp
 ODD = dict(limit_60=("turned_30",))                         # what looks like this sign and is not: a 30 upside down
+LIT = 0.45, 0.40, 0.35                                     # so red, yellow or green is a lamp that shines
+LAMP_LEAST, LAMP_FULL = 5.0, (0.58, 0.97)                   # its least width in the picture (pixels), and so much of the square around it is lamp: a round one 0.79
+GAPS = 1.05, 1.15, 1.25, 1.35, 1.45, 1.55                  # from the middle of one lamp to the next (1 = as wide as a lamp)
+DARK, LIGHTER = 125, 38                                    # the dark lamps and the box around them are at most so bright (of 255), and what is around the box is so much lighter
 WIDEST = 0.82                                              # width : height of the frame of a whole traffic light is 0.69, seen from the side less. If something stands before its lower part it seems wider, and its yellow lamp is where the green one should be
 
 
@@ -152,7 +164,20 @@ def drawing(name, size):
     box = exact(img, max(boxes(img, is_red, LEVELS[1]), key=lambda q: q[4])[:4], is_red)
     part, at, _ = piece(img, box)
     p, there = look(square(part, at), is_red), square(there, box) > 128
-    return p, there, box[3] / size, ready(p, there), ready(p, INNER)
+    return p, there, box[3] / size, ready(p, there), ready(p, INNER), corners(there)
+
+
+def corners(there):
+    """The four corners of the box that do not belong to the sign (a triangle has only two such corners)"""
+    m, k = cv2.erode((~there).astype(np.uint8), np.ones((3, 3), np.uint8), borderValue=1) > 0, int(round(N * MARGIN / (1 + 2 * MARGIN)))
+    out = []
+    for rows in (slice(k, N // 2), slice(N // 2, N - k)):
+        for columns in (slice(k, N // 2), slice(N // 2, N - k)):
+            q = np.zeros_like(m)
+            q[rows, columns] = m[rows, columns]
+            if q.sum() >= 6:
+                out.append(np.flatnonzero(q))
+    return out
 
 
 class Reader:
@@ -161,6 +186,77 @@ class Reader:
         self.known = {size: {name: drawing(name, size) for name in (*RED, *BLUE, *sum(ODD.values(), ()))} for size in SIZES}
         x0, y0, x1, y1 = cards.FRAME
         self.lamp_at = [((0.5 - x0) / (x1 - x0), (y - y0) / (y1 - y0)) for y in cards.LAMP_AT]                        # the middles of the lamps in the box of the blue frame
+
+    def card(self, box, part=0.95, sizes=CARDS):
+        """As big as which sign (cm) is what fills this box? The biggest size with which it stands beside the road, not under the floor and not high up. None = with no size"""
+        for size in sizes:
+            ahead, left, up = self.place(box, part * size)
+            if math.hypot(ahead, left) < FARTHEST and min(UP[0], 0.4 * size) < up < (UP[1] if size == cards.CARD else HIGHEST):
+                return size
+        return None
+
+    def street_lights(self, img):
+        """Traffic lights without a frame, as they are in the street: [(name, how clearly, box, size in cm)]"""
+        out, part = [], img[TOP:LOW]
+        small = cv2.resize(part, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        bright = None
+        for k in range(3):
+            more, most = self.lamp_color(small, k)
+            mask = cv2.bitwise_and(cv2.compare(more, cv2.addWeighted(most, LIT[k], most, 0, 12 * LIT[k]), cv2.CMP_GT), cv2.compare(most, LAMP, cv2.CMP_GT))
+            if not cv2.countNonZero(mask):
+                continue
+            n, _, facts, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+            for a, b, w, h, area in facts[1:n]:
+                if min(w, h) < LAMP_LEAST / 2 - 0.5 or max(w, h) > 45 or not 0.55 < w / h < 1.8 or area < 0.5 * w * h:
+                    continue
+                x0, y0 = max(2 * a - 3, 0), max(2 * b - 3, 0)
+                more, most = self.lamp_color(part[y0:2 * (b + h) + 3, x0:2 * (a + w) + 3], k)                    # once more, with all pixels
+                on = (more > LIT[k] * (most.astype(np.float32) + 12)) & (most > max(LAMP, 0.6 * float(most.max())))      # without the pale edge around it
+                rows, columns = np.nonzero(on)
+                if len(rows) < 10:
+                    continue
+                wide = math.sqrt(4 * len(rows) / math.pi)
+                full = len(rows) / ((np.ptp(rows) + 1) * (np.ptp(columns) + 1))
+                if wide < LAMP_LEAST or not LAMP_FULL[0] < full < LAMP_FULL[1]:
+                    continue
+                if bright is None:
+                    bright = cv2.max(cv2.max(part[..., 0], part[..., 1]), part[..., 2])
+                got = self.box_around(bright, k, x0 + float(columns.mean()), y0 + float(rows.mean()), wide, float(most[on].mean()))
+                if got:
+                    clear, gap = got
+                    high = (2 * gap + 1.5) * wide
+                    box = x0 + float(columns.mean()) - 0.7 * wide, TOP + y0 + float(rows.mean()) - (k * gap + 0.75) * wide, 1.4 * wide, high
+                    size = self.card(box, 1.0, LIGHT_CARDS)
+                    if size:
+                        out.append((LIGHTS[k], clear, box, size))
+        return out
+
+    @staticmethod
+    def lamp_color(img, k):
+        """How red, yellow or green (k = 0, 1, 2) every pixel is, and how bright"""
+        b, g, r = cv2.split(img)
+        return (cv2.subtract(r, cv2.max(g, b)), cv2.subtract(cv2.min(r, g), b), cv2.subtract(cv2.min(g, cv2.addWeighted(g, 2.0, b, -1.0, 0)), r))[k], cv2.max(cv2.max(b, g), r)
+
+    @staticmethod
+    def box_around(bright, k, x, y, wide, shines):
+        """Is there a traffic light around this lamp, which is the k-th from the top? (how much lighter it is around the box, how far the lamps are apart), or None"""
+        n = max(int(0.3 * wide) | 1, 1)
+        high, broad, r = *bright.shape, n // 2
+
+        def at(dx, dy):                                    # the mean of a small square; outside the picture nothing is known
+            c, q = int(round(x + dx * wide)), int(round(y + dy * wide))
+            return float(bright[q - r:q + r + 1, c - r:c + r + 1].mean()) if r <= c < broad - r and r <= q < high - r else None
+        best = None
+        for gap in GAPS:
+            rows = [(j - k) * gap for j in range(3)]
+            inside = [at(0, q) for j, q in enumerate(rows) if j != k] + [at(0, q) for q in (rows[0] + gap / 2, rows[1] + gap / 2)] + [at(s, q) for s in (-0.42, 0.42) for q in (rows[0] + gap / 2, rows[1] + gap / 2)]
+            around = [at(s, q) for s in (-1.3, 1.3) for q in rows] + [at(0, rows[0] - 1.35)]
+            if None in inside or None in around:
+                continue
+            dark, light = max(inside), sorted(around)[1]   # one place around it may be dark: a pole, or something behind it
+            if dark < min(DARK, 0.62 * shines) and light - dark > LIGHTER and (best is None or light - dark > best[0]):
+                best = light - dark, gap
+        return best
 
     def place(self, box, high):
         """Where a sign stands whose coloured edge fills this box and is so high (cm): ahead, left and up from the lens and the floor (cm)"""
@@ -197,8 +293,7 @@ class Reader:
                         continue
                     if any(red == is_red and max(abs(u - v) for u, v in zip(box, q)) < 1.5 for red, q in out):     # we have it already
                         continue
-                    ahead, left, high = self.place(box, 0.95 * cards.CARD)
-                    if math.hypot(ahead, left) < FARTHEST and UP[0] < high < UP[1]:
+                    if self.card(box):
                         out.append((is_red, box))
         return out
 
@@ -217,8 +312,15 @@ class Reader:
             got = self.which(img, box, is_red, known)
             if got:
                 name, sure, clear, box = got
-                ahead, left, up = self.place(box, cards.CARD * known["light" if name in LIGHTS else name][2])
-                out.append(Seen(name, round(sure, 2), round(clear, 2), tuple(int(round(v)) for v in box), round(ahead, 1), round(left, 1), round(up, 1)))
+                part = known["light" if name in LIGHTS else name][2]
+                card = self.card(box, part) or cards.CARD
+                ahead, left, up = self.place(box, card * part)
+                out.append(Seen(MEANS.get(name, name), round(sure, 2), round(clear, 2), tuple(int(round(v)) for v in box), round(ahead, 1), round(left, 1), round(up, 1), card))
+        for name, clear, box, card in self.street_lights(img):
+            if any(q.box[0] < box[0] + box[2] and box[0] < q.box[0] + q.box[2] for q in out):
+                continue
+            ahead, left, up = self.place(box, card)
+            out.append(Seen(name, 1.0, round(clear / 255, 2), tuple(int(round(v)) for v in box), round(ahead, 1), round(left, 1), round(up, 1), card))
         return sorted(out, key=lambda q: math.hypot(q.ahead, q.left))
 
     def which(self, img, box, is_red, known):
@@ -239,9 +341,14 @@ class Reader:
                     best = fit, cut, near, p
         sure, cut, box, p = best
         name = max(names, key=lambda k: alike(p, known[k][3]))
-        clear = min(rather(p, known[name], known[other]) for other in (*names, *ODD.get(name, ())) if other != name)
+        others = [q for q in (*names, *ODD.get(name, ())) if MEANS.get(q, q) != MEANS.get(name, name)]
+        clear = min(rather(p, known[name], known[other]) for other in others)
         if sure < SURE[name] or clear < CLEAR or name != "light" and alike(p, known[name][4]) < INSIDE:
             return None
+        if is_red:
+            red = p[..., 0].ravel()
+            if known[name][5] and sum(float(red[q].mean()) for q in known[name][5]) > CORNER * len(known[name][5]):
+                return None
         if name == "light":
             name = self.lamp(cut) if wide < WIDEST else None
         return name and (name, sure, clear, back(box))
