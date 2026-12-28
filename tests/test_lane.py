@@ -38,6 +38,7 @@ OTHER_ROW = (12.0, 16.5, 21.0), 3.0 # another row of dashes: so far ahead of the
 DRIVES = 25                         # the car drives 1 cm from picture to picture, for so many pictures
 ASTRAY = 8.0, 0.9                   # then everything that it believes more than so far ahead turns away to the left by this angle (cm, rad)
 LOOKS_CM = 24                       # so far ahead of the rear axle the test looks (cm). There the wrong road lies 12 cm beside the right one, and the solid line is 6 cm beside it
+SECOND_ROW_CM = 9.0                 # a road with three lanes: so far to the left of the first row of dashes the second one lies (cm)
 FAR_LINE_CM, FURTHER = 15.0, 35     # a road with more room on the left: there its line lies so far from the dashes (cm). Until the car knows that it has to drive so far (cm)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
@@ -157,6 +158,14 @@ class WideRoadTest(unittest.TestCase):
                 self.assertEqual([line > HALF_CM, False], [q is not None for q in driver.lane.open], "a side with more room")
                 left, right = (float(q[0]) for q in driver.lane.width(np.array([driver.lane.at + 5.0]), HALF_CM))
                 self.assertLess(max(abs(left - line), abs(right - HALF_CM)), NEAR_CM, f"cm to the left {left:.1f}, to the right {right:.1f}")
+
+    def test_tc_lan_8_a_second_row_of_dashes(self) -> None:
+        """TC-LAN-8: a road with three lanes: 9 cm to the left of the dashes that the car follows there is a second row of them, and then the line. The car knows where the second row lies, and not one of its dashes comes into its own row."""
+        own = goes_straight_on(FURTHER, left=FAR_LINE_CM, others=SECOND_ROW_CM, measured=False)[0].lane
+        self.assertIsNotNone(own.rows[LEFT], "it does not know the second row")
+        self.assertLess(abs(own.rows[LEFT] - SECOND_ROW_CM), NEAR_CM, "cm to the left")
+        self.assertIsNone(own.rows[RIGHT])
+        self.assertLess(np.abs(own.p[:, 1]).max(), NEAR_CM, f"cm: {own.p.round(1).tolist()}")
 
 
 class MemoryTest(unittest.TestCase):
