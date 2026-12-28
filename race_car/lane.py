@@ -1276,7 +1276,7 @@ class Lane:
             look = WIDER and (self.half[k] or OPEN) > OPEN - 0.3
             if go is None or look:                                                   # the first ink beside the middle is the line of this lane
                 if beside is None:
-                    g = np.arange(self.at + 5.0, S[-1] + 0.5 if len(S) > 1 else 0.0, 1.0)
+                    g = np.arange(self.at + 5.0, S[-1] + 0.5 if len(S) > 1 else self.at, 1.0)      # no road there: nothing to look beside
                     beside = self.to_car((np.interp(g, S, P[:, 0]), np.interp(g, S, P[:, 1]))) if len(g) > 2 else ()
                 if beside and look:
                     self.look_out(k, sign, beside[0] - AHEAD, beside[1])

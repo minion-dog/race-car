@@ -41,6 +41,7 @@ LOOKS_CM = 24                       # so far ahead of the rear axle the test loo
 SECOND_ROW_CM = 9.0                 # a road with three lanes: so far to the left of the first row of dashes the second one lies (cm)
 FAR_LINE_CM, FURTHER = 15.0, 35     # a road with more room on the left: there its line lies so far from the dashes (cm). Until the car knows that it has to drive so far (cm)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
+NOWHERE_CM = -60.0                  # so far before its first dash the car believes to be (cm)
 
 # =====================================================================
 # PUBLIC
@@ -109,6 +110,18 @@ class SolidLineTest(unittest.TestCase):
         self.assertIsNone(sides[0][RIGHT], f"cm to the left of the dashes: {sides}")
         self.assertAlmostEqual(-HALF_CM, sides[1][RIGHT], delta=0.5)
         self.assertAlmostEqual(HALF_CM, sides[1][LEFT], delta=0.5)
+
+    def test_tc_lan_9_no_road_there(self) -> None:
+        """TC-LAN-9: the car believes to be 60 cm before its first dash, where it knows nothing of the road. Then there is no middle beside which a line could lie: it looks for none, and the program goes on.
+
+        Until Race Car 25 it ended with an error there (simulation, 28 Dec): "array of sample points is empty".
+        """
+        at = np.arange(8) * GAP_CM
+        own = seen(np.stack([at, np.zeros(len(at))], 1), NOWHERE_CM)
+        x = np.arange(5.0, 25.0, GAP_CM)
+        own.look_down(two_lines(), np.zeros((len(x), 5)), x, 0 * x, True)
+        own.follow_lines(two_lines(), x, 0 * x, x, np.arange(len(x)), NOW + FRAME_S)
+        self.assertEqual([None, None], own.rim)
 
     def test_tc_lan_4_a_line_that_ends_near(self) -> None:
         """TC-LAN-4: the car already knows that the road turns to the left in 10 cm. Now, three pictures long, it can follow the right line only as far as the line itself turns, and up to there it is straight. The road ahead stays a turn.
