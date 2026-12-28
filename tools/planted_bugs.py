@@ -246,6 +246,8 @@ BUGS = [
     Bug("What another car covers counts as floor", "moved.py", [("if free is not None:", "if False:")], "TC-MOV-3"),
     Bug("Another car is taken for free road", "rival.py", [("        return bool(self.things) or self.z is not None\n", "        return False\n")], "TC-RIV-2"),
     Bug("The habits of the car in front are not used", "foresee.py", [("        return self.ring is not None and self.cm > ENOUGH * self.ring and self.net is not None\n", "        return False\n")], "TC-FOR-1"),
+    Bug("What stands beside the road counts, too", "other.py", [("(beside < L + more) & (beside > -R - more)", "(beside < 99.0) & (beside > -99.0)")], "TC-OTH-2"),
+    Bug("The eyes for other cars are always on", "race_driver.py", [('Others() if Others is not None and os.environ.get("RACE_OTHERS") == "1" else None', "Others() if Others is not None else None")], "TC-OTH-4"),
 ]
 
 # =====================================================================
