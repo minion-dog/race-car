@@ -308,6 +308,10 @@ flowchart TD
 | `hand_steering/` | תוספת: `hand_eyes.py` מוצא את הידיים בתמונה של המחשב, `hand_stick.py` עושה מהן הגה והילוך, ו-`hand_car.py` נותן אותן ל-`manual_car.py` במקום המקשים | `manual_car/`, `race_car/`, OpenCV, numpy |
 | `virtual_car/` | רכב שקיים רק במחשב ומדבר ברשת כמו הרכב האמיתי. `radio.py` הוא הרשת, `game.py` הרכבים והשופט, `car_view.py` ו-`toy.py` מה שהמצלמה רואה, `join.py` מפעיל תוכנה בלי לשנות אותה, ו-`virtual_car.py` הוא החלון. `phone_car.py` עם `phone_page/` הוא `manual_car` שמקבל טלפון במקום מקשים | `sim/`, OpenCV, numpy. לתמרורים, ל-QR וללילה גם `signs/`, `qr_bridges/` ו-`dark/`. לטלפון גם `manual_car/`, השרת הקטן של `phone/`, והאגודלים והמחוגים של `web/` |
 | `web/` | דף לדפדפן, ב-JavaScript ובלי ספריות. `car.js` הוא הרכב, השופט והמרוץ, והוא לא מכיר את המסך. `scene.js` רק מצייר, ו-`app.js` מחבר ביניהם ומקבל את המקשים והאגודלים | כלום בזמן הנסיעה. את הלוחות והרוחות עושה `tools/make_web.py` מתוך `sim/` ומתוך כל גרסה |
+| `menu/` | תוספת: `settings.py` הוא החלון עם המתגים. `race_with_extras.py` מרכיב נהג אחד מהתוספות שדולקות, ו-`pack.py` עושה מהכל תיקייה אחת. `direction.py` ו-`freeze.py` כותבים בחלון לאיזה כיוון נוסעים, ושהתמונה נעצרה | `race_car/`, `signs/`, `names/`, `dark/`, `overlay/`, OpenCV, numpy |
+| `names/` | תוספת: `race_with_names.py` שולח לחלון מה הנהג רואה, ו-`names.py` מצייר קו ושם | `race_car/`, `signs/`, OpenCV, numpy |
+| `overlay/` | תוספת: מצייר מעל התמונה את הדרך, הקירות והמחוגים. הוא מקבל מהנהג רק מידע, ולא מחליט כלום | `race_car/look.py`, OpenCV, numpy |
+| `simulator/` | סימולטור תלת ממדי עם מפות, לנהיגה ולצפייה בנסיעות. ההסבר: [`RACE_SIMULATOR.md`](RACE_SIMULATOR.md) | `race_car/`, `sim/`, OpenGL, OpenCV, numpy |
 
 **הרכב הווירטואלי, בזמן שהוא נוסע.** כל קופסה גדולה היא תהליך של Windows. תוכנה שנוהגת לא יודעת שהרכב לא אמיתי: היא מקבלת רק תמונות. רק השופט יודע איפה כל רכב נמצא:
 
