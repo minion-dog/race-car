@@ -5,6 +5,7 @@ Run only this file:  python -m unittest discover -s tests -p test_lane.py -v
 
 import unittest
 
+import cv2
 import numpy as np
 
 import helpers  # noqa: F401  # sets the paths
@@ -28,6 +29,9 @@ FLICKERS = 3                        # it is in every third picture only
 PICTURES = 15                       # after so many pictures, half a second, the road must be right
 NEAR_CM = 1.0                       # that well a place must be right (cm)
 LINE_CM = 0.35                      # half the width of a solid line (cm)
+STRAIGHT_CM, BEND_CM = 10.0, 9.0    # the road goes on straight for so long and then turns to the left, radius of its middle (cm)
+LINE_ENDS_CM = 17.0                 # so far ahead of the rear axle the right line can be followed: there it turns, too (cm)
+TURNED = 0.5                        # 18 cm further on the road has turned by 0.9. At least so much of it must be left in what the car believes (rad)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
 # =====================================================================
@@ -97,6 +101,25 @@ class SolidLineTest(unittest.TestCase):
         self.assertAlmostEqual(-HALF_CM, sides[1][RIGHT], delta=0.5)
         self.assertAlmostEqual(HALF_CM, sides[1][LEFT], delta=0.5)
 
+    def test_tc_lan_4_a_line_that_ends_near(self) -> None:
+        """TC-LAN-4: the car already knows that the road turns to the left in 10 cm. Now, three pictures long, it can follow the right line only as far as the line itself turns, and up to there it is straight. The road ahead stays a turn.
+
+        Until Race Car 17 the straight piece of the line said that the road goes on straight up to its end, and the turn was forgotten just before the car came to it.
+        """
+        at = np.arange(-6, 3) * GAP_CM + 1.0                        # the dashes on the straight piece
+        own = seen(np.stack([at, np.zeros(len(at))], 1), -at[0])
+        cm = np.arange(STRAIGHT_CM, STRAIGHT_CM + 20.0)
+        way = (cm - STRAIGHT_CM) / BEND_CM
+        places = np.stack([STRAIGHT_CM + BEND_CM * np.sin(way), BEND_CM * (1 - np.cos(way))], 1)
+        along = (cm - at[0]).round()
+        own.fore[along.astype(int) % lane.FORE_N] = np.column_stack([places, np.full((len(cm), 1), 3.0), np.full((len(cm), 1), NOW), along])      # what it saw of the turn until now
+        right = np.stack([np.arange(4.0, LINE_ENDS_CM, 0.5) - lane.AHEAD, np.full(26, -HALF_CM)], 1)
+        near = np.stack([at, np.zeros(len(at))], 1)[at > 6.0]
+        for k in range(1, 4):
+            own.see(NOW + k * FRAME_S, in_the_picture(near), (), ink_of(right), None, 0.0, 0.0)
+        (_, _, direction, _), _ = own.path(0.0, 30.0)               # a point every half centimetre
+        self.assertGreater(direction[2 * 18], TURNED, "rad to the left, 18 cm ahead")
+
 
 # =====================================================================
 # HELPERS
@@ -116,6 +139,17 @@ def in_the_picture(dashes: np.ndarray) -> np.ndarray:
     column, row = lane.picture(dashes[:, 0] - lane.AHEAD, dashes[:, 1])
     nothing = np.zeros(len(dashes))
     return np.stack([column, row, nothing, nothing, nothing], 1)
+
+
+def ink_of(*lines: np.ndarray) -> np.ndarray:
+    """Returns the ink in the picture of the camera when these solid lines lie on the floor. A line = its points: cm ahead of the camera, cm to the left."""
+    ink = np.zeros((HEIGHT, WIDTH), np.uint8)
+    for points in lines:
+        along = np.gradient(points[:, 0] + 1j * points[:, 1])
+        beside = 1j * along / np.abs(along) * LINE_CM
+        sides = [np.stack(lane.picture(points[:, 0] + q.real, points[:, 1] + q.imag), 1) for q in (beside, -beside)]
+        cv2.fillPoly(ink, [np.vstack([sides[0], sides[1][::-1]]).round().astype(np.int32)], 255)
+    return ink
 
 
 def two_lines() -> np.ndarray:

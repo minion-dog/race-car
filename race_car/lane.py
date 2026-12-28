@@ -65,6 +65,7 @@ WELL = 0.8                                                                      
 NEIGHBOUR = 11.0                                                                    # dashes nearer to each other than this need no solid line to show the road between them (cm)
 TIGHTEST = 7.5                                                                      # radius of the tightest bend the middle of a road has (cm)
 WIDEST = 14.5                                                                       # in a corner a solid line may run so far beside the dashes (cm)
+ENDS = 20.0                                                                         # a solid line that goes on is seen at least so far ahead of the camera (cm)
 FAN = (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)
 ZIG = np.array(FAN)                                                                    # cells across a line, the nearest first
 
@@ -1162,8 +1163,14 @@ class Lane:
             q = np.hypot(np.interp(b, z, M[:, 0]), np.interp(b, z, M[:, 1]))
             v = 1.0 / ((0.3 + 0.0012 * q * q) ** 2 + (0.02 * np.maximum(b - self.s[-1], 0.0)) ** 2 + 0.04)
             F = self.fore[b % FORE_N]
-            old = np.where((np.abs(F[:, 4] - b) < 0.5) & (t - F[:, 3] < FORE_S) & (np.hypot(F[:, 0] - mx, F[:, 1] - my) < 1.5), F[:, 2] * 0.7, 0.0)
-            self.fore[b % FORE_N] = np.stack([(F[:, 0] * old + mx * v) / (old + v), (F[:, 1] * old + my * v) / (old + v), old + v, np.full(len(b), t), b], 1)
+            was, apart = (np.abs(F[:, 4] - b) < 0.5) & (t - F[:, 3] < FORE_S), np.hypot(F[:, 0] - mx, F[:, 1] - my)
+            old = np.where(was & (apart < 1.5), F[:, 2] * 0.7, 0.0)
+            new = np.stack([(F[:, 0] * old + mx * v) / (old + v), (F[:, 1] * old + my * v) / (old + v), old + v, np.full(len(b), t), b], 1)
+            if math.hypot(*T[-1]) < ENDS and abs(T[-1, 1]) < 0.7 * T[-1, 0]:         # it ends near, in the middle of the picture: it turns there, and the road half a lane before that. Here it says nothing against a bend that was known
+                turns = was & (apart >= 1.5) & (F[:, 2] > 0) & (b > z[-1] - h[-1])
+                if turns.any() and apart[turns].max() > 2.0:
+                    new[turns], mx[turns], my[turns] = F[turns], F[turns, 0], F[turns, 1]
+            self.fore[b % FORE_N] = new
             q = np.arange(b[-1] + 1, b[-1] + 60)                                     # what was believed further on only counts if it still fits
             F = self.fore[q[0] % FORE_N]
             if F[4] == q[0] and math.hypot(F[0] - mx[-1], F[1] - my[-1]) > 2.0:
