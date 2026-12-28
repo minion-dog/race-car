@@ -38,6 +38,7 @@ OTHER_ROW = (12.0, 16.5, 21.0), 3.0 # another row of dashes: so far ahead of the
 DRIVES = 25                         # the car drives 1 cm from picture to picture, for so many pictures
 ASTRAY = 8.0, 0.9                   # then everything that it believes more than so far ahead turns away to the left by this angle (cm, rad)
 LOOKS_CM = 24                       # so far ahead of the rear axle the test looks (cm). There the wrong road lies 12 cm beside the right one, and the solid line is 6 cm beside it
+FAR_LINE_CM, FURTHER = 15.0, 35     # a road with more room on the left: there its line lies so far from the dashes (cm). Until the car knows that it has to drive so far (cm)
 LEFT, RIGHT = 0, 1                  # the two solid lines, as lane.py counts them
 
 # =====================================================================
@@ -142,6 +143,22 @@ class SolidLineTest(unittest.TestCase):
         self.assertGreater(own.p[:, 1].min(), -HALF_CM, f"cm to the left of its road: {own.p.round(1).tolist()}")
 
 
+class WideRoadTest(unittest.TestCase):
+    """Not every road is as wide on both sides of its dashes (R3, R4)."""
+
+    def test_tc_lan_7_a_line_further_away(self) -> None:
+        """TC-LAN-7: on the left side the solid line lies 15 cm from the dashes, on the right side 6 cm. After the first 35 cm the car knows both. On a usual road it finds nothing like that.
+
+        Until Race Car 19 it took a line so far away for that of another lane, never followed it, and believed that the road ends 6 cm to the left, too.
+        """
+        for name, line in (("wide on the left", FAR_LINE_CM), ("usual", HALF_CM)):
+            with self.subTest(name):
+                driver, _ = goes_straight_on(FURTHER, left=line, measured=False)
+                self.assertEqual([line > HALF_CM, False], [q is not None for q in driver.lane.open], "a side with more room")
+                left, right = (float(q[0]) for q in driver.lane.width(np.array([driver.lane.at + 5.0]), HALF_CM))
+                self.assertLess(max(abs(left - line), abs(right - HALF_CM)), NEAR_CM, f"cm to the left {left:.1f}, to the right {right:.1f}")
+
+
 class MemoryTest(unittest.TestCase):
     """The map from above of the last half metre, scan.py, against what the car believes at this moment (R2, R5)."""
 
@@ -173,16 +190,20 @@ def seen(dashes: np.ndarray, at: float) -> lane.Lane:
     return own
 
 
-def goes_straight_on() -> tuple[race_driver.RaceDriver, float]:
-    """The car drives on a straight road in its first lap, and every picture shows the dashes and both lines. Returns the driver and the time (s)."""
+def goes_straight_on(cm: int = DRIVES, left: float = HALF_CM, others: float | None = None, measured: bool = True) -> tuple[race_driver.RaceDriver, float]:
+    """The car drives on a straight road in its first lap, and every picture shows the dashes and both lines. left: so far from the dashes the left line lies (cm). others: so far to the left lies a second row of
+    dashes (cm). measured: it knows already how far away the left line is. Returns the driver and the time (s)."""
     driver = race_driver.RaceDriver()
     own, driver.running = driver.lane, True
     at = np.arange(-6, 20) * GAP_CM
     remembers(own, np.stack([at[:8], np.zeros(8)], 1), at[:8] - at[0], -at[0])
-    own.car.t, own.X[3], ink = NOW, 1 / FRAME_S, two_lines()
-    for k in range(1, DRIVES + 1):
+    own.half[LEFT] = HALF_CM if measured else None
+    ahead = np.arange(4.0, 60.0, 0.5)
+    own.car.t, own.X[3], ink = NOW, 1 / FRAME_S, two_lines() if left == HALF_CM else ink_of(*(np.stack([ahead, np.full(len(ahead), y)], 1) for y in (left, -HALF_CM)))
+    for k in range(1, cm + 1):
         t, near = NOW + k * FRAME_S, at[(at - k > 7.0) & (at - k < 40.0)] - k
-        own.see(t, in_the_picture(np.stack([near, np.zeros(len(near))], 1)), (), ink, None, 0.0, 1.0)
+        rows = [np.stack([near, np.full(len(near), y)], 1) for y in (0.0, others) if y is not None]
+        own.see(t, in_the_picture(np.vstack(rows)), (), ink, None, 0.0, 1.0)
         driver.road = None
         driver.follow(t, t)
     return driver, t

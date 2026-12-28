@@ -241,6 +241,7 @@ BUGS = [
     Bug("Backwards the wheels stay at the stop when a line holds them, as until Race Car 18", "race_driver.py", [('held = back["stuck"] or self.t_move is not None and t - self.t_move > HANGS_S', 'held = back["stuck"]')], "TC-INS-17"),
     Bug("A corrected tilt wipes the road ahead that the lines have shown, as until Race Car 19", "lane.py", [("        self.keep_fore(move, *before)\n", "        self.fore[:] = 0.0\n")], "TC-TLT-8"),
     Bug("The first lap is fast, however little of the road is known, as until Race Car 19", "race_driver.py", [("SEEN = (3.0, 6.0, 26.0) ", "SEEN = (3.0, 6.0, 90.0) ")], "TC-DRV-28"),
+    Bug("A line further away is never followed, as until Race Car 19", "lane.py", [("WIDER = True ", "WIDER = False")], "TC-LAN-7"),
 ]
 
 # =====================================================================

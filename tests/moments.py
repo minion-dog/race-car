@@ -42,7 +42,7 @@ def knows(name: str) -> tuple[race_driver.RaceDriver, sim.Board]:
         for cell in np.unique(cells):
             wide[side, cell] = np.median(half[side][cells == cell]), 40.0
     driver.lane.know(dict(q=dashes, size=size, S=board.lap, ghost=np.zeros(len(size), bool), gap=float(np.median(np.diff(size))),
-                          half=[float(np.median(q)) for q in half], wide=wide, z=middle, th=way, k=bend))
+                          half=[float(np.median(q)) for q in half], open=[None, None], wide=wide, z=middle, th=way, k=bend))
     return driver, board
 
 

@@ -40,8 +40,9 @@ POWER_D, POWER_L, FULL = 0.45, 0.16, 6.0                                        
 
 
 class Ring:
-    def __init__(self, q, size, S, line, left, right, ghost=None):
+    def __init__(self, q, size, S, line, left, right, ghost=None, wide=False):
         self.q = q = np.asarray(q, complex)
+        self.wider = wide                                                            # a road with more room than usual on a side
         real = np.ones(len(q), bool) if ghost is None or np.sum(~np.asarray(ghost, bool)) < 8 else ~np.asarray(ghost, bool)
         self.size, self.line, self.S = np.r_[0.0, size], np.r_[line, line[:1]], float(S)          # cm 0 is the last dash
         self.gap, self.n = float(np.median(np.diff(self.size))), len(q)
@@ -89,9 +90,14 @@ class Ring:
         back = lambda a: np.r_[a[-2::-1], a[-1:]]                                    # the last dash is cm 0 both ways round
         return back(q), np.r_[S - size[-2::-1], S], S, np.roll(line[::-1], 1), right[::-1], left[::-1], back(ghost)
 
+    def room(self, d, i):
+        """So far beside the middle, at piece i of the ring, the car may be (cm; d > 0: on the left side): 7, and on a side with more room than usual so much more"""
+        return 7.0 + self.more[np.where(np.asarray(d) > 0, 0, 1), i]
+
     def lines(self, left, right):
         """The solid lines (again): distance from the middle at equal steps along the lap, nan = not seen there"""
         g, z, dim = np.arange(self.m) / self.m, np.full((self.h, self.w), 255, np.uint8), np.zeros((self.h, self.w), np.uint8)
+        self.more = np.zeros((2, self.m))                                            # for room(): 0 on every usual road
         for d, sign in ((left, 1j), (right, -1j)):
             d = np.asarray(d, float)
             c = np.arange(len(d)) / len(d)
@@ -99,6 +105,8 @@ class Ring:
             if ok.sum() < 2:
                 continue
             v = np.interp(g, np.r_[c[ok][-1] - 1, c[ok], c[ok][0] + 1], np.r_[d[ok][-1], d[ok], d[ok][0]])
+            if self.wider:
+                self.more[int(sign == -1j)] = np.maximum(v - ln.USUAL, 0.0)
             k = ok[np.minimum((g * len(d)).round().astype(int), len(d) - 1) % len(d)]
             k = k | (np.convolve(np.r_[k[-10:], k, k[:10]], np.ones(21), "valid") > 9)              # small holes are filled
             P = self._cells(self.mid + sign * self.head * v)
@@ -321,7 +329,7 @@ class Place:
             fit = f + (np.minimum(BETA * L, L + (1 - BETA) * KNEE) - L)[g]
         self.W = self.W + fit
         a = ln.wrap(self.th - np.angle(self.ring.head[i]))
-        self.W -= 0.3 * np.maximum(np.abs(d) - 7.0, 0.0) + 1.0 * np.maximum(np.abs(a) - 0.9, 0.0)
+        self.W -= 0.3 * np.maximum(np.abs(d) - self.ring.room(d, i), 0.0) + 1.0 * np.maximum(np.abs(a) - 0.9, 0.0)
         self.W -= self.W.max()
         w = np.exp(self.W)
         w /= w.sum()
@@ -375,7 +383,8 @@ class Place:
         X = self.X
         th = X[2] + ln.wrap(th - X[2])
         X[:3] = z.real, z.imag, th
-        at, off, _ = R.lane(np.array([z]))
+        at, off, i = R.lane(np.array([z]))
+        gone = GONE + float(R.room(off, i)[0]) - 7.0
         if way is None and self.found and dt > 0.01:                                 # the floor could not be read: then the dashes say whether the car is faster or slower
             X[3] = max(X[3] + max(-3.0, min(3.0, 0.15 * R.S / (2 * math.pi) * ln.wrap((float(at[0]) - self.at - self.gone) * 2 * math.pi / R.S) / dt)), 0.0)
         self.at, self.off, self.share = float(at[0]), float(off[0]), share
@@ -389,8 +398,8 @@ class Place:
             self._test(f, Q, near, z, th)
             real, out = self.cells[0][near] < HOLE, int((self.cells[0][near] == OUTSIDE).sum())
             f = float((f & real).sum() / max(real.sum() + 0.1 * out, 0.5))               # what lies where the road has never been fits nothing: a place far outside must not look good
-            f = min(f, 0.3) if abs(self.off) > GONE else f
-            self.quality += (f - self.quality) * min(1.0, dt / (0.2 if real.any() or abs(self.off) > GONE else 0.6))
+            f = min(f, 0.3) if abs(self.off) > gone else f
+            self.quality += (f - self.quality) * min(1.0, dt / (0.2 if real.any() or abs(self.off) > gone else 0.6))
         self.sure = share * min(1.0, max(self.quality - 0.25, 0.0) / 0.4) * min(1.0, 2.5 / max(self.wide, 1e-3))
         if not self.found:
             self.good = self.good + dt if share > 0.9 and self.quality > 0.6 else 0.0
@@ -425,7 +434,7 @@ class Place:
         th = X[2] + r.uniform(-REACH[2], REACH[2], k)
         fit = self.score(z, th, Q) @ Q[:, 4].astype(np.float32)
         _, d, i = self.ring.lane(z)
-        fit = fit - 0.3 * np.maximum(np.abs(d) - 7.0, 0.0) - 1.0 * np.maximum(np.abs(ln.wrap(th - np.angle(self.ring.head[i]))) - 0.9, 0.0)
+        fit = fit - 0.3 * np.maximum(np.abs(d) - self.ring.room(d, i), 0.0) - 1.0 * np.maximum(np.abs(ln.wrap(th - np.angle(self.ring.head[i]))) - 0.9, 0.0)
         c = np.cumsum(np.exp(fit - fit.max()))
         j = np.minimum(np.searchsorted(c, (np.arange(N_AROUND) + r.random()) / N_AROUND * c[-1]), k - 1)
         self.z, self.th = np.r_[self.z, z[j]], np.r_[self.th, th[j]]

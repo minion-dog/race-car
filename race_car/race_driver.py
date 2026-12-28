@@ -65,6 +65,7 @@ EASE_S, EASE_MOST = (0.15, 0.40), 0.5       # a hole in the WiFi (0.25 to 0.35 s
                                             # (Until version 10 the throttle went off after 0.30 s: that is braking, it nearly stood when the pictures came back)
 STOP_S, NEVER_S, CREEP_S = 4.0, 2.5, 9.0     # NO LINE for this long: stop; sooner when it never saw a road; later when it never saw one but solid lines show the way: it was put down in or right before a tight turn
 DOUBT, DOUBT_SLOW = (0.3, 0.75), 0.65         # how sure it is of its place (0 to 1). 5 good real races: 0.93 and more in 99 of 100 pictures; 3 with a lost place: under 0.7 in 4 to 6 of 100. Then slower gently, down to this share, until it knows again
+STAYS = 8.5                                 # a road with more room than usual: in the warm-up lap it uses only so much of it to each side (cm), there it has to see the dashes
 CHECK_CM = 15.0                             # so far it drives slowly after it found its place on the known road, until the pictures have proved it
 GONE_S = 0.7                                # no road for so long in the warm-up lap: forget it and begin again
 LOST_S = 0.8                                # the pictures do not fit the known road for this long: look for the place anew
@@ -149,7 +150,7 @@ FITS = 2.5                                  # it goes forward again when the tur
 # how tightly it really turns with the wheels at the stop: the table and what the filter learns are up to 8 % off there (27 Dec: 17.5 to 18.3 cm to the left, 16.5 believed), and in a U-turn that is 4 cm too far out
 STOPPED, STOP_V, STOP_R = (0x33, 0xF0), 11.0, (0.040, 0.13)      # steering bytes with the wheels at the left, right stop; slower than this (cm/s) the way over the floor is read too short; bends that can be (1/cm)
 STOP_CM, STOP_MOST = 8.0, 6.0               # a piece of the circle is measured from its two ends, at least so far from each other (cm); so many pieces count at most, then newer ones push out the old
-CHAIN = "p L n s hit sure miss gap at off way edge half wide now fore rim maybe".split()      # what lane.py knows about the road in front and behind
+CHAIN = "p L n s hit sure miss gap at off way edge half wide now fore rim maybe open looks rows others".split()      # what lane.py knows about the road in front and behind
 
 # the turning test (key T): four circles
 CIRCLES = [("LEFT normal", 0x40), ("LEFT more", 0x00), ("RIGHT normal", 0xC0), ("RIGHT more", 0xFF)]
@@ -277,9 +278,9 @@ def whole_road(lens, V, same):
             c = ((np.arange(n) + 0.5) * r["S"] / n / WIDE_STEP).astype(int)
             facts = r["q"], r["size"], r["S"], r["z"], *(np.where(w[c, 1] > 1.0, w[c, 0], np.nan) for w in r["wide"]), r["ghost"]
             yield
-            ring = Ring(*facts)
+            ring = Ring(*facts, wide=any(V.open))
             yield
-            ring.against = Ring(*Ring.turned_round(*facts))                          # the same road for a car that somebody put down the wrong way round
+            ring.against = Ring(*Ring.turned_round(*facts), wide=any(V.open))        # the same road for a car that somebody put down the wrong way round
         return dict(tilt=LENS[4], roll=LENS[5], yaw=LENS[7], road=r, like=V.like, ring=ring, end=tuple(V.P[-1]), t=V.t[-1], went=(np.array(V.t), V.P), hole=road.unseen(r) if ring is not None else (0.0, 0.0))
     finally:
         LENS[:] = mine
@@ -773,6 +774,7 @@ class RaceDriver:
                 V.back_to(self.kept[2], t)
             self.undo, self.asked = False, False
         if self.closing is None:
+            V.open = tuple(q or v for q, v in zip(lane.open, V.open))                # a side that was wide only on one piece as well
             V.add(t, lane.car.gone, lane.car.bent, self.marks, lines, turn is not None, self.doubt(t), self.in_front())
             self.n_new += 1
             if self.asked and self.asked != self.core.job:                           # something else was asked since then, that answer would not be this one: it asks again soon
@@ -1084,7 +1086,8 @@ class RaceDriver:
 
     def half(self, n, s0=0.0, scale=1.0):
         """Distance to the solid lines left and right, every STEP cm of road"""
-        return self.lane.width(s0 + (np.arange(n) + 0.5) * STEP / scale, HALF)
+        wide = self.lane.width(s0 + (np.arange(n) + 0.5) * STEP / scale, HALF)
+        return [np.minimum(q, STAYS) for q in wide] if any(self.lane.open) else wide
 
     def narrow(self):
         """Share of the usual speed for a road as narrow as this one"""
