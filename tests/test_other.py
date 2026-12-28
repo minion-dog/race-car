@@ -50,8 +50,8 @@ class OthersTest(unittest.TestCase):
 
     def test_tc_oth_2_an_empty_road(self) -> None:
         """TC-OTH-2: on an empty road there is nothing, and a car that stands beside the road, behind the solid line, is not on it."""
-        for name, place in (("empty", None), ("beside it on the left", (24.0, 10.5)), ("beside it on the right", (24.0, -10.5))):
-            with self.subTest(name):
+        for place in (None, *BESIDE):
+            with self.subTest(place=place):
                 self.assertEqual([], looked_at(picture(place))[1])
 
     def test_tc_oth_3_paints_it_over(self) -> None:
@@ -76,6 +76,8 @@ class OthersTest(unittest.TestCase):
 # =====================================================================
 # HELPERS
 # =====================================================================
+
+BESIDE = [(ahead, side * aside) for ahead, aside in ((24.0, 10.5), (26.0, 15.0), (30.0, 9.0)) for side in (1, -1)]       # a car beside the road: cm ahead, cm to the left of the dashes
 
 
 def picture(car: tuple[float, float] | None) -> np.ndarray:
