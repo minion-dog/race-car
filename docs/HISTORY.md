@@ -50,8 +50,8 @@ We compared the packages that were sent for versions 7, 8, 10.1, 10.2, 11, 13-18
 | Car Test | 24 Dec, 19:42 | Commands only, no video | See `TESTING_HISTORY.md`, part 1 |
 | Line Car 1 | 24 Dec, evening | New from zero: finds dark marks in a row | REAL, 20:22 pink: drove, did not turn, followed a printed road sign. REAL, 20:36 white: followed the dashes at about 2 cm/s, no lap |
 | Line Car 2, 3 and Race Car 1-5 | 25 Dec | See the README and `AI_USAGE.md` | See the table in the README |
-| Race Car 6-13 | 25-27 Dec | Tags `race-car-6` to `race-car-13` | See the table in the README |
-| Race Car 14-17 | 27 Dec | No tags yet | See part 5 |
+| Race Car 6-14 | 25-27 Dec | Tags `race-car-6` to `race-car-14` | See the table in the README. Race Car 14: part 5 |
+| Race Car 15-17 | 27 Dec | No tags yet: commits `fd9c4d6`, `5e47085` and `d20e5d1` | See part 5 |
 
 The five missing versions were added on 26 December 2026, with the tags `race-app-7.1`, `race-app-9`, `race-app-10`, `race-app-12` and `race-app-19`. Each stands beside the main line, on top of the version before it, so nothing old moved. That is why they are found under the tags on GitHub and not in the list of commits of `main`. Installer files were left out and a first name was replaced, as in the other versions.
 
@@ -86,7 +86,7 @@ All of them were made on 27 December 2026, the day of the semifinal. "Made" is t
 | Version | Made | Why | What was new | REAL |
 |---|---|---|---|---|
 | Race Car 13 | 13:45 | Here for comparison: until now the documents said that it had not driven | D29 to D33 in [`DESIGN.md`](DESIGN.md) | Long white board 12.1 laps. White board 1: 5.1 and 6.6. Camel board 8.0 |
-| **Race Car 14** | 15:49 | In a U-turn that is too tight for it the car crept at 20 cm/s, although it has to back up there anyway | It takes such a turn at 26 cm/s (D34) | Camel board 8.7 and 8.85 laps, the best on this board. Easy pink ring 12.10, off the road once |
+| **Race Car 14** | 15:49 | In a U-turn that is too tight for it the car crept at 20 cm/s, although it has to back up there anyway | It takes such a turn at 26 cm/s (D34) | Camel board 8.7 to 8.85 laps, the best on this board. Easy pink ring 12.10, off the road once |
 | **Race Car 15** | 17:47 | Repairs after the semifinal. The program reads from the floor how far it drove, and at full speed the light of the lamps on the paper made the floor seem to stand still | The light of the lamps is not floor. Where the floor says almost nothing, the expected way stays (D35) | White board drawn by hand 12.20 laps, never off the road. New white board 12.25, once 1.4 cm over a line. Pink board 7.03 in its third try: two starts before it failed |
 | Race Car 16 | 17:52 | The real car left the road twice in the middle of a tight turn of its first lap, once with Race Car 13 and once with 14: it saw hardly a dash there, and the wheels went to the other side | The wheels stay on their side there (D36) | Not driven. It was a step between two repairs |
 | **Race Car 17** | 18:37, last change 23:39 | Race Car 15 is fast, but it can still go over a line. In the final a car that somebody has to put back loses more than a slower lap | It looks at the lines before it is there: it steers away from them, or it stops, backs up a few cm and takes the bend again. In the race and in the first lap (D37 to D45) | **Not driven yet** |
