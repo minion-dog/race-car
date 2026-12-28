@@ -245,6 +245,7 @@ BUGS = [
     Bug("A second row of dashes is not known", "lane.py", [("ROWS = True ", "ROWS = False")], "TC-LAN-8"),
     Bug("What another car covers counts as floor", "moved.py", [("if free is not None:", "if False:")], "TC-MOV-3"),
     Bug("Another car is taken for free road", "rival.py", [("        return bool(self.things) or self.z is not None\n", "        return False\n")], "TC-RIV-2"),
+    Bug("The habits of the car in front are not used", "foresee.py", [("        return self.ring is not None and self.cm > ENOUGH * self.ring and self.net is not None\n", "        return False\n")], "TC-FOR-1"),
 ]
 
 # =====================================================================
