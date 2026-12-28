@@ -16,7 +16,7 @@ from helpers import MOST_BACK, MOST_GAS, OLD_S, PROGRAM, STOP
 from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, half_circle, remembers
 from real_look import INK_BESIDE
 from runs import KNOCKED, LAB, NEW, NIGHT_LANE, PEN_RUNS_ON, USUAL_SIGHT
-from simulations import (FLAT_V, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_lap, first_look, held_before_bends, planned_speeds,
+from simulations import (FLAT_V, ROOMS_CM, background, camera_pause, drive_from_the_side, drive_without_a_road, drive_without_pictures, first_lap, first_look, held_before_bends, planned_speeds,
                          throw_off)
 
 # =====================================================================
@@ -169,6 +169,18 @@ class CarefulTest(unittest.TestCase):
         self.assertAlmostEqual(1.0, drive["sure"] / FLAT_V, delta=0.01)
         self.assertLess(drive["unsure"] / FLAT_V, LEAST_SURE)
         self.assertGreater(drive["unsure"] / FLAT_V, SLOWEST)
+
+    def test_tc_drv_31_beside_its_way(self) -> None:
+        """TC-DRV-31: in the race the car is 4 cm beside its planned way. With a line near it wants less speed until it is back on its way. With plenty of room to both lines it stays as fast as planned.
+
+        Until Race Car 23 it got slower everywhere. On the printed white board (drive 145057, 28 Dec) it drove the left turn and the way out of it with 22 to 30 instead of 30 to 55 cm/s, 5 to 8 cm away from the lines.
+        """
+        drive = SPEEDS.result()
+        self.assertTrue(drive["raced"], drive["before"])
+        near, far = (drive["beside"][room] / FLAT_V for room in ROOMS_CM)
+        self.assertLess(near, LEAST_SURE)
+        self.assertGreater(near, SLOWEST)
+        self.assertAlmostEqual(1.0, far, delta=0.02)
 
     def test_tc_drv_21_bright_or_dark_ink(self) -> None:
         """TC-DRV-21: while the car stood the driver has taken the road for ink and the ink for road, or it had no time to look. After G it finds that out by itself, before it gives up, and drives."""

@@ -48,6 +48,7 @@ HANGS_AT = 0x30                     # hang_in_a_turn: the standing car does not 
 FREE_CM = 3.0                       # it is free again when it has driven so far (cm)
 FLAT_V = 40.0                       # planned_speeds: the plan is this speed everywhere (cm/s)
 UNSURE = 0.3                        # and so sure the driver is of its place, from 0 to 1. In good drives it is 0.9 and more
+AWAY_CM, ROOMS_CM = 4.0, (2.0, 8.0)    # its planned way lies so far beside the car, and it has so much room to the nearer line: little, and much (cm)
 TOUCHED_S = 1.0                     # two_keys: so long it has stood when somebody pushes it (s). In the first 10 pictures after it stopped the program still learns how its place looks
 STRAIGHT_CM = 20.0                  # two_keys: the direction of the road is looked at on so many cm before the car
 
@@ -313,9 +314,10 @@ def first_look(seed: int, shape: str, sight: float, stand: float, misled: bool =
 
 
 def planned_speeds(seed: int, shape: str, seconds: float) -> dict:
-    """In the race the plan is made flat, FLAT_V everywhere. So it shows at once when the driver wants less than its plan: first it is not sure of its place, later no picture comes for so many seconds.
+    """In the race the plan is made flat, FLAT_V everywhere. So it shows at once when the driver wants less than its plan: first it is not sure of its place, then its planned way lies AWAY_CM beside it,
+    later no picture comes for so many seconds.
 
-    Returns the speeds that it wanted: when all was well, while it was unsure, and (how old the newest picture was, speed, throttle) while no picture came.
+    Returns the speeds that it wanted: when all was well, while it was unsure, beside its way with so much room to the nearer line, and (how old the newest picture was, speed, throttle) while no picture came.
     """
     race = new_race(seed, shape)
     race.start()
@@ -335,6 +337,14 @@ def planned_speeds(seed: int, shape: str, seconds: float) -> dict:
         place.see = see
         race.run(0.2)
         out["unsure"], place.see = driver.goal, look
+        race.run(0.2)
+        track, out["beside"] = driver.track, {}
+        side, wide = track["side"], track["wide"]
+        for room in ROOMS_CM:
+            track["side"], track["wide"] = side + AWAY_CM, np.stack([np.abs(side) + room] * 2)
+            race.run(0.2)
+            out["beside"][room] = driver.goal
+        track["side"], track["wide"] = side, wide
         race.run(0.2)
         race.view, out["old"] = "none", []
         race.run(0.05)                                              # the pictures that are on their way still come

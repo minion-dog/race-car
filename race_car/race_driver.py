@@ -147,6 +147,7 @@ TIGHT_ROOM = 0.5                            # and there the way stays so much fu
 SAVE, SAVE_LAST, SAVE_AGAIN = -1.2, 6.0, 0.35         # the same in every other bend of the race: with the wheels at the stop the middle of the car would still come so near to the line (cm, minus = before it): it stops at the latest so many cm before that place, backs up and takes the bend again; again not sooner than so many s after the last time. 10 real races, 105 laps: it would have done that 8 times, 7 times just before a side or the middle of the car really came over a line, and not once in the four clean races
 SLIDES, SLIDE_GOAL, SLIDE_CM = (34.0, 45.0), 26.0, 14.0      # faster than this (cm/s; second number: in a turn where it has to back up in any case) it does not stop and back up there: from 52 cm/s, wheels at the stop, that turned the real car round by 82 and 107 degrees in 0.35 s, and two of three times the race was over
                                             # (28 Dec, road #1). Instead the throttle is off for one command (in the real drives that took 65 cm/s down to 38, and it lost its place once in 20 times), then it goes on with at most so many cm/s for so many cm: the slower, the more tightly it turns
+FREE_CM, FREE_S = (3.5, 5.5), 0.2           # in the race, more than 2 cm beside its planned way it gets slower: fully if the middle of the car is so near to a line (cm), not at all if it is so far away from both, also so many s later. Before it got slower everywhere: on the printed white board (28 Dec, 3 minutes) the left turn and the way out of it were driven at 22 to 30 instead of 30 to 55 cm/s, with 5 to 8 cm of room
 HARD_TOP = 4                                # on a road with a turn that is tighter than the car can: no higher gear than this
 LATE_CM = 20.0                              # the dashes leave the picture in a tight turn: for so many cm more the place where it was last sure of itself still counts (0 = only while it is sure)
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
@@ -1467,8 +1468,8 @@ class RaceDriver:
             road = self.rival.on_sight(road)
             goal, soon = (min(q, SIGHT_V, float(road["v"][int(j) % len(road["v"])])) for q, j in ((goal, i), (soon, i + LEAD_S * X[3] / STEP)))
         off = abs(side - road["side"][int(s * road["scale"] / STEP) % len(road["v"])])
-        if off > 2.0:                                                                # beside the planned way: slower until it is back
-            goal = max(min(goal, self.g["learn"][0]), goal * (1 - 0.15 * (off - 2.0)))
+        if off > 2.0:                                                                # beside the planned way: slower until it is back, if a line is near
+            goal = max(min(goal, self.g["learn"][0]), goal * (1 - 0.15 * self.near_line(road, s, side, X[3] * math.sin(a)) * (off - 2.0)))
         goal = max(min(goal, self.g["learn"][0]), goal * float(np.interp(self.place.sure, DOUBT, (DOUBT_SLOW, 1.0))))
         word = "RACE"
         if self.lane.since < CHECK_CM or self.lane.since < 100 and self.lane.quality < 0.5:
@@ -1483,6 +1484,14 @@ class RaceDriver:
             self.stands = self.stands or self.still > STILL_N or t - self.t_stop > READY_S       # once it stands it stands: the measured speed trembles a little
             word, goal = "MAP READY" if self.stands else "STOPPING", 0.0
         self.note = (t, self.lane.X.copy(), road, goal, word, min(soon, goal), goal / plan if word == "RACE" else None)
+
+    def near_line(self, road, s, side, drift):
+        """How much does it matter that the car is beside its planned way? 1 = a line is near, or another car is; 0 = plenty of room to both lines, also a moment later (drift: cm/s to the left)"""
+        if road is not self.track or road.get("wide") is None:
+            return 1.0
+        left, right = (float(q[int(s * road["scale"] / STEP) % len(q)]) for q in road["wide"])
+        soon = side + drift * FREE_S
+        return float(np.interp(min(left - max(side, soon), right + min(side, soon)), FREE_CM, (1.0, 0.0)))
 
     def way_back(self, road, s, x, y, th):
         """How it bends while it rolls back (1/cm, every STEP cm): as it came, or first and then so much more to one side that it stays between the lines and ends straight on its way. And how far it can roll like that (cm)"""
