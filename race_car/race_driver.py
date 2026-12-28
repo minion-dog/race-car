@@ -128,6 +128,10 @@ TIGHT_CM = 30.0                             # on the learned road: so many cm be
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
 OVER, LAST = -1.5, 4.0                      # the same two numbers (CROSSES, LAST_CM) in the race, on the road that it has learned: there it is not the middle of the car that has to stay inside but its wheels
 GUARD_CM, GUARD_ROOM, GUARD_OFF, GUARD_HOLD = 16.0, 0.4, 1.2, 6.0      # in the race: so far ahead the way of the middle of the car is worked out; so much inside the lines it has to stay; only when it is so far beside its planned way; a stronger steering is tried for so many cm (all cm)
+RAIL_S, RAIL_CM, RAIL_LAG = 0.25, (2.5, 7.0), 0.10     # first lap, the solid lines beside the car: seen so lately (s); after so many cm more as the road wants it the car must still be able to turn away, and once it turns away: after so many; the wheels need so long (s)
+RAIL_SHARE, RAIL_ROOM, RAIL_OVER = 0.8, 0.4, 1.0       # with so much of its tightest bend; so far inside the line the middle of the car has to stay (cm); further over it than this: another rule
+RAIL_IN, RAIL_SEEN, RAIL_GAP = 4.0, 2, 0.2             # only a line that stays so far beside the road that is known from the dashes (cm), in so many pictures one after the other, with no longer pause between them (s)
+RAIL_TRY = (0.5, 0.75, 1.0)                            # these shares of the steering that is left are tried, the smallest one that is enough is taken
 GUARD_TRY = (0.35, 0.7, 1.0)                     # these shares of the steering that is left are tried, the smallest one that is enough is taken
 FITS = 1.8                                  # it goes forward again when the turn fits from there with so much room (cm): the wheels need a cm or two to come round
 # how tightly it really turns with the wheels at the stop: the table and what the filter learns are up to 8 % off there (27 Dec: 17.5 to 18.3 cm to the left, 16.5 believed), and in a U-turn that is 4 cm too far out
@@ -320,6 +324,7 @@ class RaceDriver:
         self.turned, self.moved, self.beat, self.throttle = Turned(), Moved(), Beat(), Throttle(self.push)
         self.note, self.t_way, self.t_first, self.t_none, self.goal, self.word = None, -9.0, None, None, 0.0, "STOP"
         self.bent, self.blind, self.k_now, self.t_go = 0.0, 0.0, None, None
+        self.railed, self.rail_n = None, [(-9.0, 0), (-9.0, 0)]                      # it turns away from this solid line now: 0 = left, 1 = right; the last picture in which it wanted to, how many one after the other
         self.known_cm, self.keep = 99.0, None                                        # so much of the road ahead is known; it keeps the wheels on this side: side, since which cm, the bend
         self.n_see, self.road, self.job, self.steer, self.sides = 0, None, None, 0x80, None
         self.place, self.t_lost, self.walls, self.t_seen, self.t_gone = None, None, None, None, None
@@ -1120,7 +1125,7 @@ class RaceDriver:
         tight = np.clip((np.abs(bend) - 0.03) / 0.035, 0, 1) * np.sign(bend)         # nobody knows yet how the bend goes on: rather stay outside, from there also a tighter one can be driven
         aim = -self.outer * np.convolve(np.r_[[tight[0]] * 3, tight, [tight[-1]] * 3], np.ones(7) / 7, "valid")
         way = Way(bend, *self.half(n, s0), self.limits(), aim=aim, **dict(dict(middle=self.hug), **self.price))
-        road = dict(x=x, y=y, th=th, k=k, s0=s0, way=way, ring=None, at=lane.at)
+        road = dict(x=x, y=y, th=th, k=k, s0=s0, way=way, ring=None, at=lane.at, known=known)
         X = self.ahead((t, lane.X.copy()), t)
         s, side, a = self.on(road, X[0], X[1], X[2])
         roll = way.roll(s - s0, side, a, max(ahead - (s - lane.at), 8.0), 4.0)
@@ -1409,7 +1414,7 @@ class RaceDriver:
             scale = road.get("scale", 1.0)
             at = (s - road["s0"]) * scale, side, a
             k = road["way"].steer(at[0] / STEP, x, y, th, self.k_now, self.aside(road, at[0] / STEP)) if isinstance(road["way"], Line) else road["way"].steer(*at, self.k_now)
-            k = self.keeps(k) if road["ring"] is None else self.guard(road, x, y, th, k)
+            k = self.rails(road, t, x, y, th, v, self.keeps(k)) if road["ring"] is None else self.guard(road, x, y, th, k)
             self.k_now = k
             T = self.turning(v)
             steer = int(min(max(round(64 + 1.28 * float(np.interp(-k, -T, WHEEL))), 0), 255))
@@ -1429,6 +1434,8 @@ class RaceDriver:
                 self.goal, soon = (max(note[6] * q, min(q, self.g["learn"][0])) for q in (float(road["v"][i]), float(road["v"][int(i + LEAD_S * v / STEP) % len(road["v"])])))
             elif self.cm < self.slow_to:                                             # it was pulled back: the same bend once more
                 self.goal = min(self.goal, SLOW * self.g["learn"][0]); soon = min(soon, self.goal)
+            if self.railed is not None and road["ring"] is None:                         # what it believes of the road is wrong here: slowly
+                self.goal = min(self.goal, self.g["learn"][0]); soon = min(soon, self.goal)
             ease = float(np.interp(t - note[0], EASE_S, (1.0, EASE_MOST)))
             self.goal, soon = self.goal * ease, soon * ease
             if self.t_none is None or t - self.t_none < STOP_S:                      # there was a road
@@ -1482,6 +1489,68 @@ class RaceDriver:
             k = hold if hold is not None and d < GUARD_HOLD else way.steer(i, x, y, th)
             x, y, th = x + math.cos(th + 0.5 * k), y + math.sin(th + 0.5 * k), th + k
         return bad, first
+
+    def rails(self, road, t, x, y, th, v, k):
+        """First lap: the road ahead may be a wrong guess, but a solid line that the camera is following right now is really there. If the car, after a few more cm as the road wants it, could not turn away from that
+        line any more, it turns away now, as much as it takes (27 Dec, Race Car 15, pink board: dashes lost in a sharp turn, the guess went on across the outer line, and the car with it)"""
+        most = self.tightest()
+        for i, sign in ((0, 1.0), (1, -1.0)):
+            q = self.lane.rim[i]
+            if q is None or t - q[1] > RAIL_S or len(q[0]) < 6 or sign * k <= -RAIL_SHARE * abs(most[i ^ 1]):       # no line, or it turns away from it already
+                if self.railed == i:
+                    self.railed = None
+                continue
+            T, away = np.asarray(q[0], float), -sign * abs(most[i ^ 1])
+            over = self.over(T, sign, x, y, th, v, k, RAIL_CM[self.railed == i], RAIL_SHARE * away)
+            if over is None or over < -RAIL_ROOM or not self.own_line(road, T, sign):
+                self.rail_n[i] = -9.0, 0
+                if self.railed == i:
+                    self.railed = None
+                continue
+            seen, n = self.rail_n[i]
+            if q[1] != seen:                                                         # a new picture says the same
+                self.rail_n[i] = seen, n = q[1], n + 1 if q[1] - seen < RAIL_GAP else 1
+            if n < RAIL_SEEN:
+                continue
+            self.railed = i
+            for share in RAIL_TRY:                                                   # the smallest bend that is enough
+                want = k + share * (away - k)
+                over = self.over(T, sign, x, y, th, v, want, 99.0, want)
+                if over is None or over < -RAIL_ROOM:
+                    break
+            return want
+        return k
+
+    def over(self, T, sign, x, y, th, v, first, cm, then):
+        """So many cm with the bend first, from there on with the bend then: how far does the middle of the car come over the line T (cm, minus = it stays inside)? None = that way does not come near the piece of line that is seen"""
+        d = np.arange(1, 53) * 0.5; k = np.where(d <= cm, first, then); k0 = self.k_now if self.k_now is not None else first
+        a = np.exp(-0.5 / max(v * RAIL_LAG, 1.0)); w = np.empty(len(d)); q = k0
+        for i in range(len(d)):                                                      # the wheels need a moment
+            q = k[i] + (q - k[i]) * a; w[i] = q
+        h = th + np.cumsum(w) * 0.5
+        side, ends = self.past_line(T, sign, x + np.cumsum(np.cos(h)) * 0.5 + MIDDLE * np.cos(h), y + np.cumsum(np.sin(h)) * 0.5 + MIDDLE * np.sin(h))
+        ends |= np.abs(h - th) > 2.2
+        if ends.all() or not ends[0] and side[0] > RAIL_OVER:                        # over it already: other rules bring it back
+            return None
+        return float(side[~ends].max())
+
+    def own_line(self, road, T, sign):
+        """Is it the line of this lane? The road that is known from the dashes stays well inside it. A line that crosses the dashes further on went over to the line of another lane (51 real first laps: that was wrong 5 of 6 times when the guard wanted to steer away from such a line)"""
+        e = max(2 * int(road["at"] - road["s0"] + road["known"]) + 1, 0)
+        side, ends = self.past_line(T, sign, road["x"][:e:2], road["y"][:e:2])
+        if ends.all() or side[~ends].max() >= -RAIL_IN:
+            return False
+        a, b = np.flatnonzero(~ends)[[0, -1]]; P = np.stack([road["x"][:e:2][[a, b]], road["y"][:e:2][[a, b]]], 1)
+        i, j = np.hypot(T[:, None, 0] - P[None, :, 0], T[:, None, 1] - P[None, :, 1]).argmin(0)
+        return j > i                                                                 # it runs the way the road runs. Backwards = the line of the other side, followed the wrong way round
+
+    @staticmethod
+    def past_line(T, sign, px, py):
+        """For each of these places: cm beyond the line T (minus = inside); is it past one of its ends?"""
+        g = np.diff(T, axis=0); L = np.maximum(np.hypot(g[:, 0], g[:, 1]), 1e-6); u = g / L[:, None]
+        X, Y = px[:, None] - T[None, :-1, 0], py[:, None] - T[None, :-1, 1]
+        s = np.clip(X * u[:, 0] + Y * u[:, 1], 0.0, L); X, Y = X - s * u[:, 0], Y - s * u[:, 1]; r = np.hypot(X, Y); j = r.argmin(1); i = np.arange(len(px))
+        return sign * np.sign(u[j, 0] * Y[i, j] - u[j, 1] * X[i, j]) * r[i, j], (j == 0) & (s[i, j] <= 0.0) | (j == len(L) - 1) & (s[i, j] >= L[j])
 
     def keeps(self, k):
         """In the middle of a tight turn the camera sees hardly a dash for a moment. A road drawn from those few goes straight on, and the wheels went to the other side in the middle of the turn

@@ -1,4 +1,4 @@
-"""The car stays inside the solid lines (TC-INS): R1. race_driver.py: guard(), crossing(). Moments made up without pictures, and SIMULATION: nothing here is a result of the real car.
+"""The car stays inside the solid lines (TC-INS): R1. race_driver.py: guard(), crossing(), rails(). Moments made up without pictures, and SIMULATION: nothing here is a result of the real car.
 
 On 27 Dec Race Car 15 drove the best races so far. Once it came 1.4 cm over a line all the same: the race began in the middle of a sharp S-turn, 7 cm beside the planned way, and the car came back to that
 way without a look at the line.
@@ -13,9 +13,10 @@ import numpy as np
 
 import helpers  # noqa: F401  (sets the paths for the next three)
 import car_model
+import lane
 import race_driver
 import sim
-from moments import knows
+from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle, knows, remembers
 
 # =====================================================================
 # CONSTANTS
@@ -25,6 +26,15 @@ BESIDE_CM, TURNED = -3.0, -0.15     # the race goes on 3 cm to the right of the 
 PLACES = range(150, 175, 5)         # there on white board 1 (cm along the road)
 FASTEST = 40.0                      # and not faster than this (cm/s)
 DRIVE_S, LOOK_S = 1.2, 0.035        # it drives so long (s), and gets a new command so often
+TURNS_CM = 16.0, 18.0               # the first lap: radius of a turn to the left (cm)
+STARTS_CM = 6.0, 9.0, 12.0          # so far behind the beginning of the turn the car is (cm)
+KNOWN_CM, READ_WRONG_CM = 16.0, 2.0 # so much of the road ahead it has seen (cm); its last dash was read so far on the outer side (cm)
+FIRST_LAP_V = 20.0                  # (cm/s)
+SEES, SEES_CM = 3, (4.0, 26.0)      # so many dashes are still in the picture; so far ahead of the camera it sees the solid line (cm)
+SHORT_OF_DASHES = 16.0, 6.0, 12.0   # radius, cm into the turn, cm of the road ahead that it has seen: here it has to turn away at once
+MORE_LEFT = 0x20                    # that is so much more steering at least
+NOT_ITS_LINE_CM = 3.0               # a line so near to the dashes is not the line of this lane: no lane is so narrow (cm)
+NOW = 1000.0                        # the clock of the made-up drives (s)
 
 # =====================================================================
 # PUBLIC
@@ -44,6 +54,30 @@ class GuardTest(unittest.TestCase):
                 self.assertLess(over_a_line(driver, board, begin), 0.0, "cm over the line")
 
 
+class RailsTest(unittest.TestCase):
+    """In the first lap the road ahead is partly a guess, but a solid line in the picture is really there."""
+
+    def test_tc_ins_2_turns_away_from_the_line(self) -> None:
+        """TC-INS-2: in the middle of a turn to the left the last dash was read 2 cm too far out, and then there are no more dashes. The road that the car guesses goes on across the outer line. The camera follows this line: the car turns away from it in time, its middle stays inside.
+
+        So Race Car 15 left the pink board in its first lap on 27 Dec, on the real car.
+        """
+        for radius in TURNS_CM:
+            for start in STARTS_CM:
+                with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
+                    self.assertLess(over_the_outer_line(radius, start), 0.0, "cm over the line")
+
+    def test_tc_ins_3_not_from_every_line(self) -> None:
+        """TC-INS-3: what looks like a solid line can be a spot on the floor or the line of another lane. The car turns away only when two pictures one after the other show the line, and never from a line that runs 3 cm beside the dashes.
+
+        In 51 real first laps it was wrong 5 of 6 times to turn away from a line that came near to the dashes.
+        """
+        usual = second_look(None)
+        self.assertLess(second_look(HALF_CM), usual - MORE_LEFT, "it does not turn away here, so this shows nothing")
+        self.assertEqual(usual, second_look(HALF_CM, new_picture=False), "one picture was enough")
+        self.assertEqual(usual, second_look(NOT_ITS_LINE_CM), "it turned away from a line that is not its own")
+
+
 # =====================================================================
 # HELPERS
 # =====================================================================
@@ -54,13 +88,13 @@ def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int) ->
     plan = driver.plans[4]
     i = int(begin / race_driver.STEP)
     x, y, way = (float(plan[q][i]) for q in ("x", "y", "th"))
-    v, t, most = min(float(plan["v"][i]), FASTEST), 1000.0, -math.inf
+    v, t, most = min(float(plan["v"][i]), FASTEST), NOW, -math.inf
     car = car_model.new(x - BESIDE_CM * math.sin(way), y + BESIDE_CM * math.cos(way), way + TURNED, v=v)
     driver.running, driver.steer, driver.k_now, driver.back = True, helpers.STOP, 0.0, None                          # nothing is left of the last place
     driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
-    while t < 1000.0 + DRIVE_S:
+    while t < NOW + DRIVE_S:
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
         driver.lane.at = driver.on(plan, *place[:3])[0] % plan["ring"] if most > -math.inf else float(begin)
         driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, v, "RACE", v, None)
@@ -73,6 +107,61 @@ def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int) ->
         left = float((middle - board.mid[k]) @ board.normal[k])
         most = max(most, left - float(board.half_left[k]), -left - float(board.half_right[k]))
     return most
+
+
+def in_a_left_turn(radius: float, start: float, known: float) -> tuple[race_driver.RaceDriver, dict, tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """The real driver in the warm-up lap, `start` cm into a turn to the left. It has seen the dashes of the next `known` cm, and read the last one READ_WRONG_CM too far out. Returns the driver, its car as in car_model.py,
+    and the true middle of the road (x, y, direction)."""
+    x, y, way = half_circle(radius, 1)
+    along, driver = np.arange(1.0, BEFORE_CM + start + known, GAP_CM), race_driver.RaceDriver()
+    dashes, begin, last = dashes_of(x, y, along), int((BEFORE_CM + start) / STEP_CM), way[int(along[-1] / STEP_CM)]
+    dashes[-1] += READ_WRONG_CM * np.array([math.sin(last), -math.cos(last)])
+    driver.running, driver.k_now, driver.cm, driver.marks = True, 1 / radius, 100.0, [None] * SEES
+    driver.turns.extend((NOW - k / 25, FIRST_LAP_V / 25 / radius, FIRST_LAP_V) for k in range(20, -1, -1))             # so it has turned until now
+    remembers(driver.lane, dashes, along, BEFORE_CM + start)
+    return driver, dict(car_model.new(x[begin], y[begin], way[begin], v=FIRST_LAP_V), k=1 / radius), (x, y, way)
+
+
+def looks(driver: race_driver.RaceDriver, car: dict, t: float, line: np.ndarray | None, seen: float) -> tuple[int, int]:
+    """The driver knows where its car is and sees no new dash, only this solid line to its right (points of it, cm), in a picture of the moment `seen`. Returns its command: steering, throttle."""
+    own = driver.lane
+    own.X[:5], own.car.t = [car[q] for q in ("x", "y", "th", "v", "k")], t
+    own.where()
+    if line is not None:
+        there = ((line[:, 0] - car["x"]) + 1j * (line[:, 1] - car["y"])) * np.exp(-1j * car["th"]) - lane.AHEAD         # cm ahead of the camera, cm to the left
+        there = np.flatnonzero((there.real > SEES_CM[0]) & (there.real < SEES_CM[1]) & (np.abs(there.imag) < there.real))
+        line = line[there[0]:there[-1] + 1:10] if len(there) else None
+    own.rim[1], driver.road = None if line is None else (line, seen), None
+    driver.follow(t, t)
+    return driver.act(t)[:2]
+
+
+def over_the_outer_line(radius: float, start: float) -> float:
+    """From this place in the turn on the driver sees no new dash, but the solid line on the outer side. Returns how far the middle of the car comes over that line in the next second (cm), less than 0 = it stays inside."""
+    driver, car, (x, y, way) = in_a_left_turn(radius, start, KNOWN_CM)
+    t, most, line = NOW, -math.inf, beside(x, y, way, HALF_CM)
+    while t < NOW + 1.0:
+        steer, gas = looks(driver, car, t, line, t)
+        for _ in range(round(LOOK_S / sim.STEP)):
+            car = car_model.step(car, steer, gas, sim.STEP)
+        t += LOOK_S
+        middle = car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])
+        k = int(np.hypot(x - middle[0], y - middle[1]).argmin())
+        most = max(most, math.sin(way[k]) * (middle[0] - x[k]) - math.cos(way[k]) * (middle[1] - y[k]) - HALF_CM)
+    return most
+
+
+def beside(x: np.ndarray, y: np.ndarray, way: np.ndarray, cm: float) -> np.ndarray:
+    """Returns the line that runs so many cm to the right of the middle of the road."""
+    return np.stack([x + cm * np.sin(way), y - cm * np.cos(way)], 1)
+
+
+def second_look(line_cm: float | None, new_picture: bool = True) -> int:
+    """The car is where the road that it guesses leads over the outer line. It sees that line, so many cm to the right of the middle of the road, in two pictures one after the other or twice in the same picture. Returns the steering."""
+    driver, car, road = in_a_left_turn(*SHORT_OF_DASHES)
+    line = None if line_cm is None else beside(*road, line_cm)
+    looks(driver, car, NOW, line, NOW)
+    return looks(driver, car, NOW + LOOK_S, line, NOW + LOOK_S * new_picture)[0]
 
 
 if __name__ == "__main__":

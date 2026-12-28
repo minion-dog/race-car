@@ -192,6 +192,9 @@ BUGS = [
     Bug("The line of the other side, followed the wrong way round, stays the line of this side", "lane.py", [("if self.backwards(T, u, v, S, P):", "if False:")], "TC-LAN-2"),
     Bug("A place that lies a few cm aside never finds back", "place.py", [("if self.found and self.quality < LOOK and len(Q) >= 4:", "if False:")], "TC-MEM-11"),
     Bug("Beside its planned way the car does not look at the lines", "race_driver.py", [("if bad > 0.0:", "if False:")], "TC-INS-1"),
+    Bug("In the first lap the guess of the road may lead across a solid line that the camera sees", "race_driver.py", [("self.rails(road, t, x, y, th, v, self.keeps(k))", "self.keeps(k)")], "TC-INS-2"),
+    Bug("One picture of a line is enough to turn away from it", "race_driver.py", [("if n < RAIL_SEEN:", "if False:")], "TC-INS-3"),
+    Bug("The car turns away from the line of another lane", "race_driver.py", [(" or not self.own_line(road, T, sign):", ":")], "TC-INS-3"),
 ]
 
 # =====================================================================
