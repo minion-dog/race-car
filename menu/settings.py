@@ -13,7 +13,8 @@ import ui
 HERE = Path(__file__).resolve().parent
 ROOT, FILE, TITLE = HERE.parent, HERE / "settings.json", "Race Car extras"
 EXTRAS = (("cars", "TWO CARS", "looks for another car, stays behind it or passes it"),
-          ("signs", "OBEY SIGNS", "STOP, NO ENTRY, SPEED 30 / 60, traffic light"),
+          ("small", "CONES AND PEOPLE", "drives past small things, stops for a person"),
+          ("signs", "OBEY SIGNS", "STOP, lights, speed, no entry, people, bump"),
           ("names", "OUTLINES AND NAMES", "shows cars, objects, signs and their names"),
           ("night", "NIGHT EYES", "for a dark room; in normal light nothing changes"),
           ("look", "RACING LOOK", "the window looks like a racing game"))
@@ -32,6 +33,8 @@ def clean(q):
     on = [k for k, *_ in EXTRAS if k in on]
     if "names" in on and "look" not in on:
         on.append("look")
+    if "small" in on and "cars" not in on:                           # small things are found by the eyes for cars
+        on.insert(0, "cars")
     return dict(driver=q.get("driver") if q.get("driver") in [k for k, *_ in DRIVERS] else "program", on=on, seconds=q.get("seconds") if q.get("seconds") in SECONDS else 60)
 
 
@@ -52,7 +55,7 @@ def save(q, file=FILE):
 def command(q, more=()):
     """What START runs: the words of the command, its folder, its environment"""
     file = ROOT / next(f for k, _, _, f in DRIVERS if k == q["driver"])
-    env = {k: v for k, v in os.environ.items() if k not in ("RACE_EXTRAS", "RACE_SECONDS", "RACE_OTHERS", "RACE_LOOK")}
+    env = {k: v for k, v in os.environ.items() if k not in ("RACE_EXTRAS", "RACE_SECONDS", "RACE_OTHERS", "RACE_SMALL", "RACE_LOOK")}
     if q["driver"] == "program":
         env.update(RACE_EXTRAS=",".join(q["on"]), RACE_SECONDS=str(q["seconds"]))
     return [sys.executable, str(file), *more], str(file.parent), env
@@ -62,19 +65,21 @@ class Page:
     def __init__(self, choice, say="", leave="QUIT", floor=None):
         """leave: the word on the way out; floor: draws the ground (the simulator has a moving one)"""
         self.q, self.say, self.at, self.done, self.leave, self.floor = choice, say, (0, 0), None, leave, floor or (lambda: ui.floor().copy())
-        self.rows = [ui.Button("", 60, 196 + 82 * i, 620, 70) for i in range(len(EXTRAS))]
+        self.rows = [ui.Button("", 60, 196 + 76 * i, 620, 66) for i in range(len(EXTRAS))]
         self.who = [ui.Button(words, 740, 196 + 60 * i, 480, 48, size=21) for i, (_, words, _, _) in enumerate(DRIVERS)]
         self.time = [ui.Button("%d s" % s, 740 + 163 * i, 492, 154, 44, size=20) for i, s in enumerate(SECONDS)]
         self.start, self.bye = ui.Button("START", 740, 560, 480, 74, ui.YELLOW, 40), ui.Button(leave, 60, 34, 104, 40, size=19)
 
     def flip(self, i):
-        """One extra on or off. The names are painted into the racing look: one does not go without the other"""
+        """One extra on or off. The names are painted into the racing look, and small things are found by the eyes for cars: one does not go without the other"""
         if self.q["driver"] != "program":
             return
         k, on = EXTRAS[i][0], self.q["on"]
         on = [q for q in on if q != k] if k in on else [*on, k]
         if k == "look" and k not in on:
             on = [q for q in on if q != "names"]
+        if k == "cars" and k not in on:
+            on = [q for q in on if q != "small"]
         self.q = clean(dict(self.q, on=on))
 
     def draw(self):
@@ -82,7 +87,7 @@ class Page:
         self.bye.draw(img, self.at)
         ui.italic(img, "EXTRAS", 190, 72, 46)
         ui.text(img, "The race uses only what is ON. Everything that is OFF is not even loaded: it cannot confuse the car.", 62, 122, 20, ui.SOFT, 500)
-        ui.text(img, "WHICH EXTRAS?   1 to 5", 62, 178, 19, ui.BLUE, 650)
+        ui.text(img, "WHICH EXTRAS?   1 to 6", 62, 178, 19, ui.BLUE, 650)
         for i, ((k, words, what), b) in enumerate(zip(EXTRAS, self.rows)):
             on, near = mine and k in self.q["on"], mine and b.inside(*self.at)
             ui.sheet(img, b.x, b.y, b.w, b.h, ui.EDGE if near else ui.PAPER, 4)
@@ -102,14 +107,14 @@ class Page:
             b.on = mine
             b.draw(img, self.at, mine and self.q["seconds"] == s)
         self.start.draw(img, self.at)
-        ui.text(img, "The five extras belong to THE PROGRAM. The others drive without them." if not mine else "ENTER = start     ESC = " + self.leave.lower() + "     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
+        ui.text(img, "The six extras belong to THE PROGRAM. The others drive without them." if not mine else "ENTER = start     ESC = " + self.leave.lower() + "     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
         if self.say:
             ui.text(img, self.say[:110], 640, 700, 17, ui.ALERT, 650, "center")
         return img
 
     def key(self, k):
         who, i, j = [q[0] for q in DRIVERS], [q[0] for q in DRIVERS].index(self.q["driver"]), SECONDS.index(self.q["seconds"])
-        if ord("1") <= k <= ord("5"):
+        if ord("1") <= k <= ord("6"):
             self.flip(k - ord("1"))
         elif k in (ui.UP, ui.DOWN):
             self.q["driver"] = who[(i + (1 if k == ui.DOWN else -1)) % len(who)]

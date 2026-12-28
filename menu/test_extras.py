@@ -1,4 +1,4 @@
-"""Tests of the settings and of the combined start (TC-SET-1 to 8): python -B test_extras.py. Run it inside a packed folder (pack.py) or with race_car 22 or newer beside menu/"""
+"""Tests of the settings and of the combined start (TC-SET-1 to 9): python -B test_extras.py. Run it inside a packed folder (pack.py) or with race_car 22 or newer beside menu/"""
 import json
 import os
 import subprocess
@@ -20,7 +20,7 @@ import sys, json; sys.path.insert(0, %r)
 import race_with_extras as E, race_driver
 D = E.race_car.RaceDriver
 d = D(auto=True)
-print(json.dumps(dict(on=E.ON, chain=[c.__name__ for c in D.__mro__], eyes=d.others is not None, title=E.race_car.TITLE, s=E.race_car.RACE_S, loaded=[q for q in ("signs", "sign_driver", "night", "names", "race_with_names", "look") if q in sys.modules], info=type(d.info).__name__)))
+print(json.dumps(dict(on=E.ON, chain=[c.__name__ for c in D.__mro__], eyes=d.others is not None, small=d.others is not None and d.others.small is not None, title=E.race_car.TITLE, s=E.race_car.RACE_S, loaded=[q for q in ("signs", "sign_driver", "night", "names", "race_with_names", "look") if q in sys.modules], info=type(d.info).__name__)))
 """ % str(HERE)
 
 
@@ -41,7 +41,7 @@ class SettingsTest(unittest.TestCase):
         """Every one alone, and all together"""
         for on in (*[[k] for k, *_ in S.EXTRAS], [k for k, *_ in S.EXTRAS]):
             q = start(on)
-            self.assertEqual(q["eyes"], "cars" in on, on)
+            self.assertEqual((q["eyes"], q["small"]), (bool({"cars", "small", "signs"} & set(on)), bool({"small", "signs"} & set(on))), on)
             self.assertEqual("SignDriver" in q["chain"], "signs" in on, on)
             self.assertEqual("NightEyes" in q["chain"], "night" in on, on)
             self.assertEqual("Tells" in q["chain"], "names" in on, on)
@@ -76,8 +76,12 @@ class SettingsTest(unittest.TestCase):
                 self.assertIn(S.EXTRAS[i][0], p.q["on"])
             p.draw()
         p.q["on"] = ["look", "names"]
-        p.key(ord("5"))
+        p.key(ord("6"))
         self.assertEqual(p.q["on"], [])                              # no names without the look
+        p.key(ord("2"))
+        self.assertEqual(p.q["on"], ["cars", "small"])               # small things are found by the eyes for cars
+        p.key(ord("1"))
+        self.assertEqual(p.q["on"], [])
         p.key(ord("1"))
         self.assertEqual(p.q["on"], ["cars"])
         for k, *_ in S.DRIVERS[1:]:
@@ -93,6 +97,13 @@ class SettingsTest(unittest.TestCase):
             words, folder, env = S.command(dict(driver=k, on=["cars"], seconds=120))
             self.assertTrue(Path(words[1]).exists(), file)
             self.assertEqual(env.get("RACE_EXTRAS"), "cars" if k == "program" else None)
+
+    def test_9_signs_know_people(self):
+        """The sign PEOPLE CROSS HERE needs the eyes for people, also when nothing else is ticked. They are the same as in the start file of the signs"""
+        q = start(["signs"])
+        self.assertEqual((q["eyes"], q["small"], q["on"]), (True, True, ["signs"]))
+        words = (HERE.parent / "signs" / "Race Car with Signs.bat").read_text(encoding="utf-8")
+        self.assertTrue("RACE_OTHERS=1" in words and "RACE_SMALL=1" in words)
 
     def test_8_the_race_program_is_not_changed(self):
         for q in (HERE.parent / "race_car").glob("*.py"):
