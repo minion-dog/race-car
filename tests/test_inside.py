@@ -22,8 +22,9 @@ from moments import BEFORE_CM, GAP_CM, HALF_CM, STEP_CM, dashes_of, half_circle,
 # CONSTANTS
 # =====================================================================
 
-BESIDE_CM, TURNED = -3.0, -0.15     # the race goes on 3 cm to the right of the middle of the road, and the car looks 9 degrees to the right (cm, rad)
-PLACES = range(150, 175, 5)         # there on white board 1 (cm along the road)
+BESIDE_CM, TURNED = -3.0, -0.25     # the race goes on 3 cm to the right of the middle of the road, and the car looks 14 degrees to the right (cm, rad)
+PLACES = 35, 220, 225, 305, 310, 315                # there on white board 1 (cm along the road)
+POINT_CM = 0.5                      # so far from each other are the points of a planned race. Its speeds: race_driver.STEP
 FASTEST = 40.0                      # and not faster than this (cm/s)
 DRIVE_S, LOOK_S = 1.2, 0.035        # it drives so long (s), and gets a new command so often
 TURNS_CM = 16.0, 18.0               # the first lap: radius of a turn to the left (cm)
@@ -45,7 +46,7 @@ class GuardTest(unittest.TestCase):
     """In the race the car knows its road and follows its planned way."""
 
     def test_tc_ins_1_comes_back_without_crossing(self) -> None:
-        """TC-INS-1: the car is on the wrong side of the road and looks to the line there. On its way back to the planned way its middle stays inside the line, at five places of white board 1."""
+        """TC-INS-1: the car is on the wrong side of the road and looks to the line there. On its way back to the planned way its middle stays inside the line, at six places of white board 1."""
         driver, board = knows("white1")
         for _ in driver.best_way(4, driver.g):
             pass
@@ -86,17 +87,17 @@ class RailsTest(unittest.TestCase):
 def over_a_line(driver: race_driver.RaceDriver, board: sim.Board, begin: int) -> float:
     """The real driver and the car of the simulator go on from this place for DRIVE_S. The driver knows where it is, it needs no pictures. Returns how far its middle comes over a line (cm), less than 0 = it stays inside."""
     plan = driver.plans[4]
-    i = int(begin / race_driver.STEP)
-    x, y, way = (float(plan[q][i]) for q in ("x", "y", "th"))
-    v, t, most = min(float(plan["v"][i]), FASTEST), NOW, -math.inf
+    x, y, way = (float(plan[q][int(begin / POINT_CM)]) for q in ("x", "y", "th"))
+    v, t, most = min(float(plan["v"][int(begin * plan["scale"] / race_driver.STEP)]), FASTEST), NOW, -math.inf
     car = car_model.new(x - BESIDE_CM * math.sin(way), y + BESIDE_CM * math.cos(way), way + TURNED, v=v)
     driver.running, driver.steer, driver.k_now, driver.back = True, helpers.STOP, 0.0, None                          # nothing is left of the last place
     driver.last_turn, driver.throttle = (0.0, 0.0), race_driver.Throttle(driver.throttle.push)
     driver.lane.car.cmd.clear()
     driver.lane.command(0.0, helpers.STOP, helpers.STOP)
+    driver.lane.at = float(begin)
     while t < NOW + DRIVE_S:
         place = car["x"], car["y"], car["th"], car["v"], car["k"], 1.0, 1.0, 0.0
-        driver.lane.at = driver.on(plan, *place[:3])[0] % plan["ring"] if most > -math.inf else float(begin)
+        driver.lane.at = driver.on(plan, *place[:3])[0] % plan["ring"]
         driver.lane.X[:], driver.lane.car.t, driver.note = place, t, (t, place, plan, v, "RACE", v, None)
         steer, gas, _ = driver.act(t)
         for _ in range(round(LOOK_S / sim.STEP)):
