@@ -360,13 +360,14 @@ class Lane:
             y = y * (1 + (scale - 1) * np.minimum(-back / 10, 1.0)) + back * (LENS[7] - old[7])
             return np.stack(self.car.world(np.minimum(x, 90.0) + back * scale, y), 1)
 
-        p, s = move(self.p), np.r_[0.0, np.diff(self.s)]
+        before, p, s = (self.p, self.s), move(self.p), np.r_[0.0, np.diff(self.s)]
         s[1:] *= np.hypot(*np.diff(p, axis=0).T) / np.maximum(np.hypot(*np.diff(self.p, axis=0).T), 0.1)
         self.trail = [(float(a), float(b)) for a, b in move(self.trail)] if self.trail else []
         self.rim = [None if q is None else (move(q[0]), q[1]) for q in self.rim]
         self.p, self.s, self.L = p, self.s[0] * scale + np.cumsum(s), 0.3 * self.L
         self.gap = float(np.clip(np.median(np.hypot(*np.diff(p, axis=0).T)), 2.0, 11.0))
-        self.maybe, self.wide[:], self.fore[:] = [], 0.0, 0.0
+        self.maybe, self.wide[:] = [], 0.0
+        self.keep_fore(move, *before)
         self.edge = [[(s * scale, d * scale) for s, d in q[-400:]] for q in self.edge]                                  # how wide the road is stays known: without that it believed in a wide one for half a second
         self.half, self.now = ([q and q * scale for q in z] for z in (self.half, self.now))
         X, P = self.car.X, self.car.P
@@ -377,6 +378,24 @@ class Lane:
             P[5:8], P[:, 5:8] = 0.0, 0.0
             P[range(5, 8), range(5, 8)] = UNSURE
         self.where()
+
+    def keep_fore(self, move, p, s):
+        """The lens changed: the middle of the road as the solid lines say it goes along with the dashes (p, s = their places and cm before). In a tight turn no dash is in the picture: without this the car knew nothing of the road ahead there, and guessed"""
+        F = self.fore[(self.fore[:, 2] > 0) & (self.car.t - self.fore[:, 3] < FORE_S) & (self.fore[:, 4] >= s[0])]
+        self.fore[:] = 0.0
+        if len(F) < 2:
+            return
+        F = F[np.argsort(F[:, 4])]
+        q, P = F[:, 4], move(F[:, :2])
+        c, past = np.interp(q, s, self.s), q > s[-1]
+        if past.any():                                                               # past the last dash: as much longer as the road itself became
+            a, b = (np.hypot(*np.diff(np.vstack([z[-1:], w[past]]), axis=0).T) for z, w in ((p, F[:, :2]), (self.p, P)))
+            c[past] = self.s[-1] + np.cumsum(np.diff(np.r_[s[-1], q[past]]) * np.clip(b / np.maximum(a, 0.1), 0.5, 2.0))
+        c = np.maximum.accumulate(c) + 1e-6 * np.arange(len(c))
+        g = np.arange(int(math.ceil(c[0])), int(c[-1]) + 1)
+        j = np.clip(np.searchsorted(c, g), 1, len(c) - 1)
+        g = g[c[j] - c[j - 1] < 3.5]                                                 # a hole stays a hole
+        self.fore[g % FORE_N] = np.stack([np.interp(g, c, z) for z in (P[:, 0], P[:, 1], 0.3 * F[:, 2], F[:, 3])] + [g], 1)
 
     def reset(self):
         self.car.reset()
