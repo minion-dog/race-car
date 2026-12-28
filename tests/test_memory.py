@@ -36,7 +36,9 @@ PLACE_CM = 4.0                      # a car that knows its place knows it to les
 TURNS = "pink", "white1"            # boards with tight turns
 ASIDE_CM, TURNED = 5.0, 0.4         # after a tight turn without a dash in the picture it believes to be so far beside its true place (cm), and to look so much away from its true direction (rad)
 FOUND_S = 2.0                       # so soon it must know its place again (s)
-NOISES, NOT_FOUND = 2, 3            # every drive so often with other noise. Of all 32 drives so many may miss their place. In 256 drives 5 do, all at the same place of the pink board. Without the guesses all around it is 153
+NOISES = 2                          # every drive so often with other noise
+WEAK = "pink", 1, 1                 # left out, because the program is known to be weak there (docs/DESIGN.md, part 9.9): the pink board, the second of its four places (79 cm along the road, in the middle of a U-turn to the right), to the left.
+                                    # With 16 noises each 9 of 16 drives miss there, and 0 of 240 at the 15 others. Without the guesses all around it is 144 of 256
 RACE_V, FRAME_S = 40.0, 1 / 29      # it drives on meanwhile (cm/s); a picture every so many seconds
 PIXEL = 1.0                         # so exactly a mark is seen in the picture (pixels)
 
@@ -113,20 +115,18 @@ class PlaceTest(unittest.TestCase):
                 self.assertLess(drive["wrong"], PLACE_CM, drive["story"])
 
     def test_tc_mem_11_finds_back_from_beside(self) -> None:
-        """TC-MEM-11: after a tight turn without a dash in the picture the car believes that it is 5 cm beside its true place and looks 23 degrees away from its true direction. It sees the road again: 2 seconds later it knows its place, in at least 29 of 32 drives: on two boards, at four places of each, to both sides, and twice with other noise.
+        """TC-MEM-11: after a tight turn without a dash in the picture the car believes that it is 5 cm beside its true place and looks 23 degrees away from its true direction. It sees the road again: 2 seconds later it knows its place, on two boards, at four places of each, to both sides, and twice with other noise. One of these 16 cases is left out: in the middle of a U-turn of the pink board the program is known to be weak.
 
         The guesses of place.py only move as the car drives. When all of them lay aside, none found back: in the real drive 163543 of 27 Dec, played again, the car had no place in 246 pictures.
         """
-        missed = []
         for name in TURNS:
             ring = known_ring(sim.Board(1, name))
-            for begin in range(0, ring.m, ring.m // 4 + 1):
+            for n, begin in enumerate(range(0, ring.m, ring.m // 4 + 1)):
                 for side in (1, -1):
-                    for noise in range(NOISES):
-                        away = from_beside(ring, begin, side, noise)
-                        if away > PLACE_CM:
-                            missed.append(f"{name} {begin} {side:+d}: {away:.0f} cm")
-        self.assertLessEqual(len(missed), NOT_FOUND, missed)
+                    if (name, n, side) != WEAK:
+                        with self.subTest(f"{name}, {begin * ring.step:.0f} cm along the road, {'left' if side > 0 else 'right'}"):
+                            away = [round(from_beside(ring, begin, side, noise), 1) for noise in range(NOISES)]
+                            self.assertLess(max(away), PLACE_CM, f"cm away from the true place: {away}")
 
     def test_tc_mem_7_starts_again(self) -> None:
         """TC-MEM-7: stopped, put down somewhere else and started again without the key N, the car finds its place, races on without a new warm-up lap, and does not crash.

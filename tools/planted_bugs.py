@@ -215,6 +215,7 @@ BUGS = [
     Bug("In the race it stops before the line only while it is sure of its place", "race_driver.py", [("LATE_CM = 20.0 ", "LATE_CM = 0.0 ")], "TC-INS-11"),
     Bug("It backs up for a line although it has lost its place", "race_driver.py", [(" and not self.place.lost) and t - self.t_back > SAVE_AGAIN", ") and t - self.t_back > SAVE_AGAIN")], "TC-INS-11"),
     Bug("It rolls backwards for half a second without a picture, as until Race Car 16", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "OLD_S:")], "TC-INS-12"),
+    Bug("The place is looked for all around, but turned by 17 degrees at most", "place.py", [("0.01, (9.0, 7.0, 0.6)", "0.01, (9.0, 7.0, 0.3)")], "TC-MEM-11"),
     Bug("The report of an extra runs the tests of the race program", "../tools/test_report.py", [("part, inside if inside.is_dir() else ROOT / part, arguments[1:]", "part, ROOT / \"tests\", arguments[1:]")], "TC-COD-7"),
 ]
 
