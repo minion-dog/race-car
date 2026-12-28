@@ -1,7 +1,8 @@
 """Do the tests find mistakes? Puts typical bugs into a copy of the program, one at a time, and runs the test that should find each of them.
 
-Run:  python tools/planted_bugs.py            all bugs, more than 10 minutes
+Run:  python tools/planted_bugs.py            all bugs of the race program and of manual_car/, more than 10 minutes
       python tools/planted_bugs.py 2 5        only bug 2 and bug 5
+      python tools/planted_bugs.py signs      the bugs of an extra: signs, qr_bridges, dark or hand_steering (planted_extras.py). signs 2 5 = only two of them
 
 The program in race_car/ is never changed: every bug goes into a copy in a temporary folder. The same tests run first without any bug: a
 test that is red there finds nothing. At the end comes a table for docs/TESTING.md. The exit code is 1 when a bug was not caught or could
@@ -18,13 +19,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
+from planted_extras import EXTRAS
+
 # =====================================================================
 # CONSTANTS
 # =====================================================================
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ("race_car", "sim", "tests", "tools", "manual_car")         # what the tests need
-OWN_FOLDER = {"TC-MAN": "manual_car"}                               # the tests that do not lie in tests/
+PARTS = ("race_car", "sim", "tests", "tools", "manual_car", "phone", *EXTRAS)                                  # what the tests need
+OWN_FOLDER = {"TC-MAN": "manual_car", "TC-SGN": "signs/tests", "TC-QRB": "qr_bridges/tests", "TC-DRK": "dark/tests", "TC-HND": "hand_steering"}      # the tests that do not lie in tests/
 LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it
 AT_ONCE, DRIVES = 2, 2              # so many bugs are tried at the same time, each with so many simulated drives: together 4 processes that compute
 WINDOW = bool(os.environ.get("EX4_WINDOW"))
@@ -212,6 +215,7 @@ BUGS = [
     Bug("In the race it stops before the line only while it is sure of its place", "race_driver.py", [("LATE_CM = 20.0 ", "LATE_CM = 0.0 ")], "TC-INS-11"),
     Bug("It backs up for a line although it has lost its place", "race_driver.py", [(" and not self.place.lost) and t - self.t_back > SAVE_AGAIN", ") and t - self.t_back > SAVE_AGAIN")], "TC-INS-11"),
     Bug("It rolls backwards for half a second without a picture, as until Race Car 16", "race_driver.py", [("(OLD_BACK if word == \"BACK\" else OLD_S):", "OLD_S:")], "TC-INS-12"),
+    Bug("The report of an extra runs the tests of the race program", "../tools/test_report.py", [("part, inside if inside.is_dir() else ROOT / part, arguments[1:]", "part, ROOT / \"tests\", arguments[1:]")], "TC-COD-7"),
 ]
 
 # =====================================================================
@@ -256,7 +260,7 @@ def red_tests(wanted: set[str], bug: Bug | None) -> set[str]:
 
 
 def lies_in(test: str) -> str:
-    """TC-MAN-3 -> manual_car, TC-LNK-2 -> tests"""
+    """TC-MAN-3 -> manual_car, TC-SGN-1 -> signs/tests, TC-LNK-2 -> tests"""
     return OWN_FOLDER.get(test.rsplit("-", 1)[0], "tests")
 
 
@@ -278,13 +282,15 @@ def short(name: str) -> str:
 
 def main() -> int:
     """Tries the bugs whose numbers are given, or all of them. Returns the exit code."""
-    chosen = [int(q) for q in sys.argv[1:]] or list(range(1, len(BUGS) + 1))
-    red_before = red_tests({BUGS[k - 1].finder for k in chosen if WINDOW or not BUGS[k - 1].finder.startswith(WINDOW_TESTS)}, None)
+    words = sys.argv[1:]
+    bugs = [Bug(*q) for q in EXTRAS[words.pop(0)]] if words and words[0] in EXTRAS else BUGS
+    chosen = [int(q) for q in words] or list(range(1, len(bugs) + 1))
+    red_before = red_tests({bugs[k - 1].finder for k in chosen if WINDOW or not bugs[k - 1].finder.startswith(WINDOW_TESTS)}, None)
     print(f"without a bug these tests are red: {', '.join(sorted(red_before)) or 'none'}", flush=True)
     table, all_caught = ["| # | Bug | Planted in | Found by |", "|---|---|---|---|"], True
     with ThreadPoolExecutor(AT_ONCE) as several:
-        for k, found in zip(chosen, several.map(lambda k: try_bug(BUGS[k - 1], red_before), chosen)):
-            bug = BUGS[k - 1]
+        for k, found in zip(chosen, several.map(lambda k: try_bug(bugs[k - 1], red_before), chosen)):
+            bug = bugs[k - 1]
             all_caught &= "**" not in found
             print(f"bug {k}: {bug.name}: {found}", flush=True)
             table.append(f"| {k} | {bug.name} | `{bug.file.split('/')[-1]}` | {found} |")
