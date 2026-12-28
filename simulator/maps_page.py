@@ -7,6 +7,7 @@ import numpy as np
 
 import boards
 import drive_page
+import motion
 import ui
 
 GROUPS = [("real", "REAL BOARDS"), ("mine", "MY MAPS"), ("practice", "PRACTICE")]
@@ -74,7 +75,8 @@ class Page:
             self.tiles[i] = self.tile(m, m.picture(WIDE, PIC))
             self.todo.remove(i)
         self.scroll += (self.goal - self.scroll) * 0.3
-        img, a = ui.floor().copy(), int(round(self.scroll))
+        ground, a = motion.floor(), int(round(self.scroll))
+        img = ground.copy()
         over = self.under(*self.app.at) if self.sure is None else None
         for (group, words) in GROUPS:
             if group in self.heads and -HEAD < self.heads[group] - a < SHOWN:
@@ -87,7 +89,7 @@ class Page:
                 if i == self.chosen or i == over:                   # the chosen one has a thick frame, the one under the mouse lies higher
                     k = 4 if i == self.chosen else 1
                     cv2.rectangle(img, (x - k + 1, y - k + 1), (x + WIDE + k - 2, y + HIGH + k - 2), ui.YELLOW if i == self.chosen else ui.WHITE, k)
-        img[:TOP] = ui.floor()[:TOP]
+        img[:TOP] = ground[:TOP]
         ui.stripe(img, 0, TOP - 3, 1280)
         self.back.draw(img, self.app.at)
         ui.italic(img, "CHOOSE A MAP", 164, 70, 42)

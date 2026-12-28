@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 
 import library
+import motion
 import ui
 from play_page import date, instruments, last_drive, minutes, open_film
 
@@ -158,6 +159,7 @@ class Page:
         self.before = now
         if abs(self.to - self.scroll) < 0.6:
             self.scroll = self.to
+        self.back = motion.floor()
         out, up, new = self.back.copy(), TOP - int(round(self.scroll)), 0
         for name, small, y in self.names:
             if TOP - HEAD < y + up < H:
