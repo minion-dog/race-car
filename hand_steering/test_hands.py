@@ -1,4 +1,4 @@
-"""Steering with the hands (TC-HND): hand_eyes.py and hand_stick.py. No window opens and no camera is opened.
+"""Steering with the hands (TC-HND): hand_eyes.py, hand_stick.py and hand_car.py. No window opens, no camera is opened, and nothing is ever sent to a real car.
 
 The hands are drawn (drawn.py): a person with a face, arms and a shirt, in good and in bad light, with the noise of a cheap camera. Where the hands are is known, so it can be measured
 how well they are found. THESE ARE NOT REAL HANDS: a real person in a real room is still to be tried.
@@ -10,23 +10,34 @@ import copy
 import math
 import re
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import cv2
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE)]
+sys.path[:0] = [str(HERE), str(HERE.parent / "tests")]
+import helpers  # noqa: E402     comes first: from here on race_car.py knows only this laptop and never the real car
 import drawn  # noqa: E402
+import hand_car as hc  # noqa: E402
 import hand_eyes as he  # noqa: E402
 import hand_stick as hs  # noqa: E402
+
+mc = hc.mc
 
 # =====================================================================
 # CONSTANTS
 # =====================================================================
 
 FPS = 20.0                          # so many pictures a second the played camera gives. A real one gives 15 to 30
+OFF = helpers.STOP                  # throttle off, wheels straight
+LEFT_END, RIGHT_END = 0x00, 0xFF    # the steering byte when the wheels are all the way left, all the way right
+STRAIGHT = 8                        # so far from 0x80 "straight" may be: the program knows how this car drives straight on
 WHEEL, STICK = drawn.WHEEL, drawn.STICK
 FORWARD, BACK = -11.0, 13.0         # so far (cm) a person pushes the stick forward and pulls it back
 PLACES = {1: (-7, FORWARD), 2: (-7, BACK), 3: (0, FORWARD), 4: (0, BACK), 5: (7, FORWARD), 6: (7, BACK)}       # where the stick hand goes for every gear: cm to the right, cm away from the camera
@@ -207,6 +218,235 @@ class StickTest(unittest.TestCase):
         self.assertEqual(3, stick.gear)
         self.assertEqual(0.0, wheel.turn)
 
+    def test_tc_hnd_13_wheel(self) -> None:
+        """TC-HND-13: 8 cm to the left = wheels all the way left at the car, 8 cm to the right = all the way right. Half the way is about half. A little beside the middle is still straight on."""
+        for side, turn, low, high in ((-8.5, 1.0, LEFT_END, LEFT_END), (8.5, -1.0, RIGHT_END, RIGHT_END), (0.6, 0.0, OFF - STRAIGHT, OFF + STRAIGHT), (-4.0, 0.45, 0x20, 0x70), (4.0, -0.45, 0x90, 0xE0)):
+            with self.subTest(side):
+                you = Driver()
+                you.hold(0.5)
+                you.hold(1.0, side=side)
+                self.assertAlmostEqual(turn, you.driver.wheel, delta=0.06)
+                self.assertLessEqual(low, you.driver.steer)
+                self.assertLessEqual(you.driver.steer, high)
+
+
+class SafeTest(unittest.TestCase):
+    """The car must stop, whatever happens. Here the real thread of Manual Car gets its keys from the hands, and the test moves the clock."""
+
+    def test_tc_hnd_14_hands_not_seen(self) -> None:
+        """TC-HND-14: the hands are not seen any more: 0.3 s later throttle off and wheels straight. Until then the car goes on, so one bad picture does not brake it."""
+        you = Driver().drives()
+        you.hold(0.25, seen=False, side=-6.0, gear=3)
+        self.assertGreater(you.driver.gas, 0x88)
+        you.hold(0.06, seen=False)
+        self.assertEqual(OFF, you.driver.gas)
+        you.hold(0.2, seen=False)
+        self.assertAlmostEqual(OFF, you.driver.steer, delta=STRAIGHT)
+
+    def test_tc_hnd_15_n_first(self) -> None:
+        """TC-HND-15: at the start, and after the hands were gone, the car stands until the stick was in N once. A hand that comes back in a gear does not make it jump off."""
+        you = Driver()
+        you.hold(1.0, gear=3)
+        self.assertEqual(OFF, you.driver.gas, "it drives off although the stick was never in N")
+        you.drives()
+        you.hold(0.5, seen=False)
+        you.hold(1.0, gear=3)
+        self.assertEqual(OFF, you.driver.gas, "it jumped off when the hand came back")
+        you.drives()
+
+    def test_tc_hnd_16_keys_win(self) -> None:
+        """TC-HND-16: a real key always wins: "arrow down" while the hands drive forwards drives backwards at once. After the key was let go the car stands, until the stick was in N."""
+        you = Driver().drives()
+        you.hold(0.02, mc.DOWN, gear=3)
+        self.assertLess(you.driver.gas, 0x78)
+        you.hold(0.02, mc.RIGHT, gear=3, side=-8.0)
+        self.assertGreater(you.driver.steer, 0x50, "the hand steers against the key")
+        self.assertEqual(OFF, you.driver.gas)
+        you.hold(1.0, gear=3)
+        self.assertEqual(OFF, you.driver.gas, "nobody presses a key any more, and it drives on")
+        you.drives()
+
+    def test_tc_hnd_17_space(self) -> None:
+        """TC-HND-17: SPACE stops at the next look at the keys (0.01 s), also while the stick is in a gear, and the car stays where it is until the stick was in N."""
+        you = Driver().drives()
+        you.hold(0.01, mc.SPACE, gear=3)
+        self.assertEqual((OFF, 1), (you.driver.gas, you.driver.stops))
+        you.hold(1.5, gear=3)
+        self.assertEqual(OFF, you.driver.gas)
+        you.drives()
+
+    def test_tc_hnd_18_nobody_looks(self) -> None:
+        """TC-HND-18: another window lies in front, or the car's picture is older than 0.45 s: the hands do not drive. Then N first again."""
+        for name, how in (("another window", dict(front=False)), ("no picture from the car", dict(road=False))):
+            with self.subTest(name):
+                you = Driver().drives()
+                you.hold(0.48, gear=3, **how)
+                self.assertEqual(OFF, you.driver.gas)
+                you.hold(1.0, gear=3)
+                self.assertEqual(OFF, you.driver.gas)
+                you.drives()
+
+    def test_tc_hnd_19_mistake_in_the_program(self) -> None:
+        """TC-HND-19: the part that looks for the hands makes a mistake in the middle of a drive: no hands are seen any more, so the car stops. The mistake stands in the window, and the keys still drive."""
+        play = Play(PERSONS["long sleeves"])
+        camera, film = hc.HandCamera("a film"), Camera(play, 40)
+        with mock.patch.object(hc.cv2, "VideoCapture", return_value=film), mock.patch.object(camera.eyes, "see", side_effect=[True] * 5 + [ValueError("broken")]):
+            camera.switch()
+            self.assertTrue(wait(lambda: not camera.on), "it does not notice the mistake")
+        self.assertIn("ValueError: broken", camera.word)
+        self.assertIsNone(camera.order(time.perf_counter()))
+        self.assertTrue(film.closed)
+        camera.alive = False
+
+    def test_tc_hnd_24_hands_go_somewhere_else(self) -> None:
+        """TC-HND-24: in the middle of a drive both hands go down, only one goes down, or both go to the head: 0.5 s later the car stands, and it does not drive off again while they are away. At the head the
+        camera still sees them, but a hand that is more than 10 cm higher has let go of the wheel."""
+        for name, person, left, right in (("both down", "bare arms", None, None), ("one down", "dark skin", WHEEL, None), ("to the head", "long sleeves", (-6.0, -8.0, 50.0), (6.0, -8.0, 50.0))):
+            with self.subTest(name):
+                play, camera = Play(PERSONS[person]).learned(), quiet_camera()
+                camera.eyes, camera.on = play.eyes, True
+                you, drives = Driver(camera), []
+                play.eyes = SimpleNamespace(see=camera.take)
+
+                def look(play=play, you=you, drives=drives) -> None:
+                    """Do the hands drive now?"""
+                    with mock.patch.object(hc.time, "perf_counter", lambda: play.t):
+                        you.keys.front()
+                    drives.append(you.keys.free and you.keys.gear > 0)
+                play.go(0.5, WHEEL, STICK, look)
+                play.go(0.4, WHEEL, (STICK[0], STICK[1], STICK[2] + FORWARD), look)
+                play.go(0.3, *play.now, look)
+                self.assertTrue(drives[-1], "this test shows nothing: the hands did not drive")
+                play.go(0.3, left or (-20.0, 45.0, 60.0), right or (20.0, 45.0, 60.0), look)
+                play.go(0.5, left, right, look)
+                drives.clear()
+                play.go(2.5, left, right, look)
+                self.assertEqual(0, sum(drives), f"it drives in {sum(drives)} of {len(drives)} pictures")
+
+
+class ProgramTest(unittest.TestCase):
+    """The camera of the laptop, the recording, and the whole program."""
+
+    def test_tc_hnd_20_no_camera_without_the_button(self) -> None:
+        """TC-HND-20: the camera of the laptop is not opened before the person says so, with C or with a click on the button. A click beside it does nothing. The next C closes it."""
+        for name in ("key", "click"):
+            with self.subTest(name), mock.patch.object(hc.cv2, "VideoCapture") as opened:
+                film = opened.return_value = Camera(Play(PERSONS["long sleeves"]), 100000)
+                camera = hc.HandCamera("a film")
+                you = Driver(camera)
+                window = hc.Window(camera, you.keys)
+                x0, y0, _, y1 = hc.BUTTON
+                window.click(cv2.EVENT_LBUTTONDOWN, x0 + 20, hc.rc.BAR + y1 + 30)
+                window.click(cv2.EVENT_MOUSEMOVE, x0 + 20, hc.rc.BAR + y0 + 20)
+                you.look(0.2)
+                time.sleep(0.15)
+                opened.assert_not_called()
+                if name == "key":
+                    you.look(0.2, hc.KEY_C)              # held for a while: it counts once
+                else:
+                    window.click(cv2.EVENT_LBUTTONDOWN, x0 + 20, hc.rc.BAR + y0 + 20)
+                self.assertTrue(wait(lambda: opened.called and camera.view is not None))
+                self.assertFalse(film.closed)
+                you.look(0.1)
+                you.look(0.1, hc.KEY_C)
+                self.assertTrue(wait(lambda: film.closed), "the camera stays on")
+                camera.alive = False
+
+    def test_tc_hnd_21_two_ways_to_the_camera(self) -> None:
+        """TC-HND-21: Windows has two ways to a camera. When the first one gives no picture, the second one is tried; when none does, the program says so, closes the camera and goes on with the keys."""
+        for good, word in ((cv2.CAP_DSHOW, ""), (cv2.CAP_MSMF, ""), (None, "NO PICTURE FROM THE LAPTOP'S CAMERA")):
+            with self.subTest(good):
+                made = []
+
+                def way_to(_, way: int, good=good, made=made) -> mock.Mock:
+                    """Takes the place of cv2.VideoCapture: only one way gives pictures."""
+                    film = mock.Mock(way=way)
+                    film.isOpened.return_value, film.read.return_value = True, (way == good, np.full((720, 1280, 3), 99, np.uint8))
+                    made.append(film)
+                    return film
+                with mock.patch.object(hc.cv2, "VideoCapture", way_to), mock.patch.object(hc, "WAIT_S", 0.1):
+                    camera = quiet_camera()
+                    camera.source = 0
+                    camera.on = True
+                    cap = camera.open()
+                    self.assertEqual(good, cap and cap.way)
+                    self.assertTrue(all(film.release.called for film in made if film is not cap), "a camera that is not used stays open")
+                    if not good:
+                        camera.look()
+                        self.assertIn(word, camera.word)
+                        self.assertFalse(camera.on)
+
+    def test_tc_hnd_22_no_person_in_the_film(self) -> None:
+        """TC-HND-22: the window shows the person, the saved film does not: the left side of every saved picture is only drawing on a dark ground. The table says who drove and where the hands were."""
+        play, camera = Play(PERSONS["long sleeves"]).learned(), quiet_camera()
+        camera.eyes, camera.on, camera.view, camera.t_seen = play.eyes, True, play.eyes.view, time.perf_counter() + 60
+        keys = SimpleNamespace(free=True, gear=0, road=True)
+        window = hc.Window(camera, keys)
+        shown = window.draw(np.full((360, 640, 3), 90, np.uint8), "READY", (255, 255, 255), ())
+        saved = []
+        with mock.patch.multiple(hc.Film, camera=camera, keys=keys, __init__=lambda *_: None), mock.patch.object(hc.rc.Recording, "add", lambda _, img, clean, row: saved.append((clean, row))):
+            hc.Film().add(None, shown, ["kick=0", 0, 0, 0])
+        clean, row = saved[0]
+        part = np.s_[hc.rc.BAR:hc.rc.BAR + hc.HAND[1], :hc.LEFT]
+        self.assertGreater(share_of_photo(shown[part]), 0.6, "this test shows nothing: there is no person in the window")
+        self.assertLess(share_of_photo(clean[part]), 0.03)
+        self.assertRegex(row[0], r"who=hands wheel_cm=\S+ side_cm=\S+ deep=\S+ stick=0")
+
+    def test_tc_hnd_28_practise_without_the_car(self) -> None:
+        """TC-HND-28: no car is there, so no picture comes from it. The hands do not drive and the window says so, but wheel and gear stick follow the hands: the person can practise at home."""
+        play, you = Play(PERSONS["long sleeves"]).learned(), Driver()
+        you.hold(0.5, road=False, side=-4.0)
+        you.hold(0.5, road=False, side=-4.0, gear=3)
+        self.assertEqual((OFF, False), (you.driver.gas, you.keys.free))
+        camera = you.camera
+        camera.eyes, camera.view = play.eyes, play.eyes.view
+        with mock.patch.object(hc.time, "perf_counter", lambda: you.now), mock.patch.object(hc, "words", wraps=hc.words) as written:
+            hc.Window(camera, you.keys).draw(np.zeros((360, 640, 3), np.uint8), "NO PICTURE", (0, 0, 255), ())
+        said = " ".join(text for call in written.call_args_list for text, _ in call.args[5:])
+        for part in ("GEAR 3", "LEFT ", "THE HANDS DO NOT DRIVE", "you can practise"):
+            self.assertIn(part, said)
+
+    def test_tc_hnd_29_numbers_for_later(self) -> None:
+        """TC-HND-29: with a real camera hands.txt says in numbers what happened: when the hands were learned, or why not, and how often both were seen. Only this file is written, no picture. A folder in which
+        nothing may be written does no harm."""
+        with tempfile.TemporaryDirectory() as folder:
+            for name, home in (("good folder", Path(folder)), ("no such folder", Path(folder) / "nothing")):
+                with self.subTest(name), mock.patch.object(hc, "HERE", home):
+                    play, camera = Play(PERSONS["long sleeves"]).learned(), quiet_camera()
+                    camera.eyes, camera.on, camera.source = play.eyes, True, 0
+                    play.eyes = SimpleNamespace(see=camera.take)
+                    play.stay(2.5)
+                    play.go(2.5, WHEEL, None)
+                    self.assertGreater(camera.all, 0)
+            self.assertEqual(["hands.txt"], [q.name for q in Path(folder).iterdir()])
+            lines = (Path(folder) / "hands.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(3, len(lines), lines)
+        self.assertRegex(lines[1], r"FOLLOW .* learned as hand/hand, .* both hands in (4\d) of \1 pictures")
+        self.assertNotRegex(lines[2], r"both hands in (\d+) of \1 pictures")
+
+    def test_tc_hnd_23_whole_program(self) -> None:
+        """TC-HND-23: the program from the start to its end, only its window is played. C, hands down, fists into the circles, gear 3, wheel to the left: the car hears throttle and "left". The hands leave the picture:
+        0.6 s later the throttle is off and stays off. Q: the end, the camera is closed. Every command that the car hears is a right one."""
+        seen = whole_program()
+        self.assertTrue(all(helpers.is_right(q.packet) for q in seen.car.heard), "a command with a mistake")
+        before, driving, after = seen.car.between(0.0, seen.gear), seen.car.between(seen.gear, seen.gone), seen.car.between(seen.gone + 0.6)
+        self.assertEqual({OFF}, {q.gas for q in before + after})
+        self.assertGreater(max(q.gas for q in driving), 0x88)
+        self.assertLess(min(q.steer for q in driving), 0x40)
+        self.assertGreater(len(after), 20)
+        self.assertTrue(seen.closed)
+        self.assertIn("Saved: Drives", seen.said)
+
+    def test_tc_hnd_26_other_cameras(self) -> None:
+        """TC-HND-26: cameras with other pictures, 640 x 480 (higher than usual) and 1920 x 1080: the hands are learned, and gear 3 comes."""
+        for name, other in (("640 x 480", lambda img: cv2.copyMakeBorder(img, 0, 120, 0, 0, cv2.BORDER_REPLICATE)), ("1920 x 1080", lambda img: cv2.resize(img, (1920, 1080)))):
+            with self.subTest(name):
+                play = Play(PERSONS["long sleeves"])
+                play.picture = lambda old=(None, None), real=play.picture, other=other: other(real(old))
+                play.up()
+                self.assertEqual("FOLLOW", play.eyes.state, play.eyes.hint)
+                self.assertEqual(3, (play.shift(0.4, WHEEL, (STICK[0], STICK[1], STICK[2] + FORWARD)) + play.shift(0.3, *play.now))[-1])
+
 
 # =====================================================================
 # HELPERS
@@ -226,6 +466,24 @@ def place(side: float, deep: float) -> he.Place:
     """Returns where a hand is in the picture that moved so many cm to the right and came closer (deep: logarithm of its size)."""
     r = REST.r * math.exp(deep)
     return he.Place(0.5 + ((REST.x - 0.5) / REST.r + side / hs.FIST) * r, REST.y, r, "hand")
+
+
+def wait(what, seconds: float = 8.0) -> bool:
+    """Waits until what() is true. Returns False when it never was."""
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        if what():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def share_of_photo(img: np.ndarray) -> float:
+    """Returns how much of a picture is neither the dark ground nor drawn in black, white, yellow, orange or green."""
+    plain = np.zeros(img.shape[:2], bool)
+    for color in (hc.DARK, hc.BLACK, (255, 255, 255), hc.rc.YELLOW, hc.ORANGE, hc.rc.GREEN):
+        plain |= np.abs(img.astype(int) - color).max(2) < 12
+    return float(1 - cv2.dilate(plain.astype(np.uint8), np.ones((5, 5), np.uint8)).mean())
 
 
 class Play:
@@ -294,6 +552,165 @@ class Play:
             gears.append(self.stick.gear)
         self.go(seconds, left, right, look)
         return gears
+
+
+class Camera:
+    """Takes the place of cv2.VideoCapture: gives the pictures of a Play. script(play, seconds since the first picture) moves the hands."""
+
+    def __init__(self, play: Play, most: int, script=lambda play, t: None) -> None:
+        """most: after so many pictures it gives no more."""
+        self.play, self.left, self.script, self.closed, self.begin = play, most, script, False, None
+
+    def isOpened(self) -> bool:  # noqa: N802
+        """Is it on?"""
+        return not self.closed
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        """The next picture."""
+        now = time.perf_counter()
+        self.begin = now if self.begin is None else self.begin
+        self.left -= 1
+        self.play.t = now - self.begin
+        old = self.play.now
+        self.script(self.play, self.play.t)
+        return (True, self.play.picture(old)) if self.left >= 0 else (False, None)
+
+    def release(self) -> None:
+        """Switches it off."""
+        self.closed = True
+
+
+def quiet_camera() -> hc.HandCamera:
+    """Returns the part that looks after the camera, without its thread."""
+    with mock.patch.object(hc.HandCamera, "start"):
+        return hc.HandCamera("no camera")
+
+
+class Driver:
+    """The real thread of Manual Car with the hands as its keyboard, but without running: the test holds hands and keys and moves the clock."""
+
+    def __init__(self, camera: hc.HandCamera | None = None) -> None:
+        """The car stands, no key is held, the hands are not up."""
+        self.camera, self.now, self.codes, self.window, self.road = camera or quiet_camera(), 100.0, set(), True, 100.0
+        self.camera.t_seen = -9.0 if camera is None else self.camera.t_seen
+        with mock.patch.object(mc.Hands, "start"), mock.patch.object(hc.HandKeys, "camera", self.camera, create=True):
+            self.keys = hc.HandKeys()
+            self.keys.camera = self.camera
+            self.driver = hc.Driver(self.keys)
+        self.driver.sock.close()
+        self.keys.user = SimpleNamespace(GetAsyncKeyState=lambda k: 0x8000 if k in self.codes else 0, GetForegroundWindow=lambda: 1, GetWindowThreadProcessId=self.whose)
+
+    def whose(self, _, number) -> None:
+        """Which program owns the window in front? Ours, or number 0."""
+        number._obj.value = hc.os.getpid() if self.window else 0
+
+    def hold(self, seconds: float, *keys: tuple, side: float = 0.0, gear: int = 0, seen: bool = True, front: bool = True, road: bool = True) -> "Driver":
+        """Holds hands and keys like this for so long: side = the wheel hand, cm to the right; gear = where the stick is. Every third step the camera gives a picture."""
+        self.codes, self.window = {code for key in keys for code in key}, front
+        self.camera.on = True
+        for i in range(round(seconds * 100)):
+            self.now += 0.01
+            if seen and i % 3 == 0:
+                if self.now - self.camera.t_seen > hc.GONE_S:
+                    self.camera.wheel, self.camera.stick, self.camera.n_since = hs.Wheel(), hs.Stick(), None
+                rest = he.Place(0.29, 0.345, 0.052, "hand")
+                self.camera.wheel.see(he.Place(0.5 + ((rest.x - 0.5) / rest.r + side / hs.FIST) * rest.r, rest.y, rest.r, "hand"), rest, self.now)
+                across, away = PLACES.get(gear, (0, 0))
+                self.camera.stick.see(place(across, -math.log(1 + away / STICK[2])), REST, self.now)
+                self.camera.n_since = None if self.camera.stick.row else self.now if self.camera.n_since is None else self.camera.n_since
+                self.camera.t_seen = self.now
+            if road:
+                self.driver.picture = 1, self.now
+            with mock.patch.object(hc.time, "perf_counter", lambda: self.now):
+                self.driver.think(self.now, 0.01)
+        return self
+
+    def look(self, seconds: float, *keys: tuple) -> None:
+        """Only the keys, the hands do nothing."""
+        self.codes = {code for key in keys for code in key}
+        for _ in range(round(seconds * 100)):
+            self.keys.front()
+        self.codes = set()
+
+    def drives(self) -> "Driver":
+        """N, then gear 3: now the hands must drive. Returns itself."""
+        self.hold(0.5)
+        self.hold(0.5, gear=3)
+        assert self.driver.gas > 0x88, "the hands do not drive"
+        return self
+
+
+class Floor:
+    """Takes the place of the car's camera: 25 pictures a second, always the same floor, so the car seems to stand."""
+
+    def __init__(self) -> None:
+        """Some paper with a pattern on it."""
+        self.begin, self.on, self.ended = time.perf_counter(), True, False
+        self.img = np.repeat(np.random.default_rng(1).integers(90, 200, (360, 640, 1), np.uint8), 3, axis=2)
+
+    @property
+    def n(self) -> int:
+        """Returns the number of the newest picture."""
+        return 1 + int((time.perf_counter() - self.begin) / 0.04)
+
+    @property
+    def t(self) -> float:
+        """Returns when it came."""
+        return self.begin + (self.n - 1) * 0.04
+
+
+def whole_program() -> SimpleNamespace:
+    """Runs main() with a played window, a played camera and a fake car. Returns what the car heard and when the hands did what."""
+    from multiprocessing import shared_memory
+
+    seen = SimpleNamespace(car=helpers.FakeCar(), gear=float("inf"), gone=float("inf"), closed=False, said="")
+    memory, begin, play = shared_memory.SharedMemory(create=True, size=256), time.perf_counter(), Play(PERSONS["long sleeves"])
+
+    def script(play: Play, t: float) -> None:
+        """What the person does: hands down, up, into the circles until they are learned, then gear 3 and to the left, then away."""
+        now = time.perf_counter()
+        if camera().eyes.state != "FOLLOW":
+            play.now = (None, None) if camera().eyes.state == "EMPTY" else (WHEEL, STICK)
+            script.since = now
+        elif now - script.since < 0.8:
+            play.now = WHEEL, STICK
+        elif now - script.since < 2.8:
+            seen.gear = min(seen.gear, now)
+            u = min((now - script.since - 0.8) / 0.4, 1.0)
+            play.now = (WHEEL[0] - 8.5 * u, *WHEEL[1:]), (STICK[0], STICK[1], STICK[2] + FORWARD * u)
+        else:
+            seen.gone = min(seen.gone, now)
+            play.now = None, None
+
+    def camera() -> hc.HandCamera:
+        """The camera part of the running program."""
+        return hc.HandKeys.camera
+
+    def key(_: int) -> int:
+        """Takes the place of cv2.waitKey, and holds the key C for a moment."""
+        now = time.perf_counter()
+        memory.buf[hc.KEY_C[0]] = 0.5 < now - begin < 0.7
+        return ord("q") if now - seen.gone > 2.0 or now - begin > 60 else 255
+
+    film = Camera(play, 100000, script)
+    arguments = [sys.argv[0], "no camera", *map(str, seen.car.address), memory.name, "a film"]
+    nothing = dict(on_screen=lambda: None, first_in_line=lambda *_: None, only_one=lambda: None, told_to_close=lambda _: False, when_black_window_closes=lambda _: None)
+    kept = {name: getattr(mc, name) for name in ("TITLE", "Keys", "Hands")}, {name: getattr(mc.rc, name) for name in ("TITLE", "HERE", "draw", "Recording")}
+    try:
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(sys, "argv", arguments), mock.patch("builtins.print") as said, mock.patch.object(hc, "HERE", Path(folder)), \
+                mock.patch.multiple(mc.rc, CAR=seen.car.address, Camera=lambda *_: Floor(), Doctor=lambda _: SimpleNamespace(text=("NO PICTURE", ""), on=True), **nothing), \
+                mock.patch.multiple(mc.cv2, VideoCapture=lambda *_: film, waitKey=key, imshow=lambda *_: None, setMouseCallback=lambda *_: None, getWindowProperty=lambda *_: 1.0, destroyAllWindows=lambda: None):
+            hc.main()
+            seen.said = " ".join(str(q.args[0]) for q in said.call_args_list)
+        seen.closed = film.closed
+    finally:
+        for place_, names in zip((mc, mc.rc), kept):     # main() has put its own parts into Manual Car
+            vars(place_).update(names)
+        memory.close()
+        memory.unlink()
+        time.sleep(0.1)
+        seen.car.close()
+    return seen
 
 
 if __name__ == "__main__":
