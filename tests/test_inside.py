@@ -37,7 +37,7 @@ TOO_TIGHT_CM = 11.0                 # the first lap: radius of a turn to the lef
 INTO_IT = (0.0, 45.0), (6.0, 45.0), (12.0, 45.0), (12.0, 24.0)       # so far behind the beginning of this turn the car is; it has seen the dashes of the next so many cm. 45 is the whole turn (cm)
 UNSURE = 0.3                        # then they leave the picture, and it is only so sure of its road (1 = sure)
 ONE_IS_ENOUGH = 10.0, 16.0, 21.0    # radius, cm into the turn, cm known: here it has to back up only once
-LATE_IN_IT = (11.0, 16.0), (12.0, 16.0), (13.0, 12.0)               # radius of the turn, and so far behind its beginning the car is: more than half of the turn is behind it (cm)
+LATE_IN_IT = (11.0, 16.0), (12.0, 16.0), (13.0, 12.0)               # radius of the turn, and so far behind its beginning the car is: 29 to 46 % of the turn is behind it (cm)
 TO_THE_END_CM = 40.0                # it has seen the dashes until behind the turn (cm)
 OUTER_ROOM_CM = 1.0                 # there its middle keeps so much room to the outer line (cm)
 HAIRPINS_CM, GENTLE_CM = (9.0, 11.0, 12.0), 20.0    # radius of turns to the left that are tighter than the car can, and of a gentle bend (cm)
@@ -137,7 +137,10 @@ class StopsBeforeTheLineTest(unittest.TestCase):
         self.assertEqual(1, first_time_round(*ONE_IS_ENOUGH, UNSURE)[2], "so often it backed up")
 
     def test_tc_ins_9_not_only_when_it_would_be_over(self) -> None:
-        """TC-INS-9: in the first lap the car knows its road, and late in a turn that is too tight for it its middle would come nearer than 1 cm to the outer line. That is a reason to stop and back up, too: what it believes of the road is not better than that. It keeps 1 cm of room."""
+        """TC-INS-9: in the first lap the car knows its road, and 12 to 16 cm into a turn that is too tight for it its middle would come nearer than 1 cm to the outer line. That is a reason to stop and back up, too: what it believes of the road is not better than that. It keeps 1 cm of room.
+
+        Nearer to the beginning of such a turn it does not always keep it (docs/DESIGN.md, part 9.9). That is not tested here.
+        """
         for radius, start in LATE_IN_IT:
             with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
                 self.assertLess(first_time_round(radius, start, TO_THE_END_CM, 1.0)[0], -OUTER_ROOM_CM, "cm over the line")
