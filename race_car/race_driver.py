@@ -332,7 +332,7 @@ class RaceDriver:
         self.arc = []                                                                # the piece of road just now driven with the wheels at the stop
         self.last_turn = -9.0, 0.0                                                    # when the last change of the steering was sent, and to which side
         self.dark = 0.0                                                              # cm driven on the known road without seeing anything of it
-        self.wrong, self.spun, self.t_road, self.n_look = None, 0.0, None, 0         # it stands the wrong way round (its place on the road turned round, or True); turned since then; when it saw the road last; how many searches
+        self.wrong, self.spun, self.t_road, self.n_look, self.n_wrong = None, 0.0, None, 0, 0         # it stands the wrong way round (its place on the road turned round, or True); turned since then; when it saw the road last; how many searches
         self.look, self.t_look, self.strikes, self.trial = None, 0.0, 0, None        # the search for the place on the whole known road; the pictures since a found place is believed, until it is certain
         self.back, self.t_back, self.t_move, self.backs, self.n_off = None, -9.0, None, 0, 0     # backing up now; when it ended; when the car moved last; how often; off the road in so many pictures
         self.cm, self.slow_to, self.rolls = 0.0, -1.0, 0.0                            # cm driven, backwards counts minus; slower until this cm; in this share of the last pictures the floor moved
@@ -996,8 +996,9 @@ class RaceDriver:
         right = self.proven(p) if p.found else None
         if right is False:
             self.look = None
-        elif right and p.ring is self.known[1].against:
-            self.wrong = p
+        elif right and p.ring is self.known[1].against:                              # many a stretch looks the same both ways round, and the search before this one may have begun with a bad picture. Standing still for nothing costs the race: once more the right way round first
+            self.n_wrong, self.look = self.n_wrong + 1, None
+            self.wrong = p if self.n_wrong > 1 else None
         elif right:
             self.believe(p)
 
@@ -1014,7 +1015,7 @@ class RaceDriver:
         p.cmd = lane.car.cmd
         lane.lay(*lane.track)
         lane.since = CHECK_CM                                                        # it has stood the test already
-        lane.found, self.place, self.t_lost, self.look, self.trial, self.n_look = True, p, None, None, [], 0
+        lane.found, self.place, self.t_lost, self.look, self.trial, self.n_look, self.n_wrong = True, p, None, None, [], 0, 0
         p.test[:], p.t_found = 0.0, p.t_found or 0.0                                 # it counts from here on what fits, also at a place that it never had to look for (key W): else the trial would never be over
         if lane.track_wide is not None:
             lane.wide = lane.track_wide.copy()
@@ -1051,7 +1052,7 @@ class RaceDriver:
             self.note = t, lane.X.copy(), None, 0.0, "WRONG WAY", 0.0
             return True
         lane.fresh()
-        lane.before, lane.t_near, self.look, self.wrong, self.n_look = None, None, None, None, 0
+        lane.before, lane.t_near, self.look, self.wrong, self.n_look, self.n_wrong = None, None, None, None, 0, 0
         self.new_survey()
         return False
 

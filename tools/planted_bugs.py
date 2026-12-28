@@ -198,6 +198,7 @@ BUGS = [
     Bug("The path of the race goes as near to the lines as until Race Car 16", "line.py", [("SPARE, NEAR = 2.3, 3.5", "SPARE, NEAR = 1.7, 2.8")], "TC-LIN-8"),
     Bug("In the middle of a tight turn, without dashes, the wheels go back to what the guessed road wants", "race_driver.py", [("return side * max(k * side, self.tightest()[side < 0])", "return side * max(k * side, 0.0)")], "TC-TRN-12"),
     Bug("And there the car gets faster, as until Race Car 16", "race_driver.py", [("if self.keep is not None and road[\"ring\"] is None:", "if False:")], "TC-TRN-12"),
+    Bug("The first proof that it stands the wrong way round is enough to stop", "race_driver.py", [("self.wrong = p if self.n_wrong > 1 else None", "self.wrong = p")], "TC-KEY-9"),
 ]
 
 # =====================================================================

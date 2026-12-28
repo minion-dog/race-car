@@ -8,12 +8,15 @@ Run only this file:  python -m unittest discover -s tests -p test_keys.py -v
 """
 
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 
 import helpers  # sets the paths for the next one
 import race_driver
 from helpers import STOP
+from moments import knows
 from simulations import background, lose_place, two_keys
 
 # =====================================================================
@@ -127,6 +130,19 @@ class RaceKeyTest(unittest.TestCase):
                 self.assertIsNone(drive["end"], drive["story"])
 
 
+class WrongWayTest(unittest.TestCase):
+    """WRONG WAY: the car thinks that it looks against the direction of its road. It stands until a hand turns it round (R3)."""
+
+    def test_tc_key_9_one_proof_is_not_enough(self) -> None:
+        """TC-KEY-9: the car looks for its place, every second time as if it stood the wrong way round. Many a stretch of road looks the same both ways. So when the wrong way round seems to fit for the first time, it goes on and looks once more the right way round. Only when that fails and the wrong way round fits again, it stops.
+
+        Until Race Car 16 the first time was enough: in the simulator the car stood right and said WRONG WAY for 13 seconds of its race.
+        """
+        ways = "right way", "wrong way", "right way", "wrong way"
+        self.assertEqual([(q, None) for q in ways[:3]] + [("wrong way", "stands")], looks_for_its_place(fits={"wrong way"}, times=4))
+        self.assertEqual([("right way", "drives on")], looks_for_its_place(fits={"wrong way", "right way"}, times=1))
+
+
 class TurningTestKeyTest(unittest.TestCase):
     """T: four circles on the spot, to measure the steering."""
 
@@ -170,6 +186,34 @@ class CountTest(unittest.TestCase):
 # =====================================================================
 # HELPERS
 # =====================================================================
+
+
+class FoundAtOnce:
+    """Stands for place.Place: a search that has found a place after its first picture."""
+
+    def __init__(self, ring: str, *_, **more) -> None:
+        """ring: the way round for which this search looks."""
+        self.ring, self.found, self.X, self.car = ring, True, np.zeros(8), SimpleNamespace(cmd=None)
+
+    def see(self, *_) -> None:
+        """The next picture."""
+
+
+def looks_for_its_place(fits: set[str], times: int) -> list[tuple[str, str | None]]:
+    """The car knows its road, but not where it is. It looks so many times. fits: the ways round for which what it sees is a proof. Returns for every time which way round it looked, and what it did then: it drives on, it stands
+    because it thinks that it stands the wrong way round, or None = it goes on looking."""
+    driver, done = knows("pink")[0], []
+    ring = type("Ring", (str,), {})("right way")
+    ring.against = "wrong way"
+    driver.lane.quality = 1.0                                       # it sees a road: else it does not look at all
+    driver.known, driver.road, driver.on = (driver.lane.track, ring), (None,), lambda *_: (0.0, 0.0, 0.0)
+    driver.proven, driver.believe = (lambda search: search.ring in fits), (lambda search: done.append((str(search.ring), "drives on")))
+    with mock.patch.object(race_driver, "Place", FoundAtOnce):
+        for k in range(times):
+            driver.seek(1000.0 + k, [], 0.0, None)
+            if len(done) == k:
+                done.append((("right way", "wrong way")[k % 2], "stands" if driver.wrong is not None else None))
+    return done
 
 
 def first_race(words: list[tuple[float, str]]) -> float:
