@@ -33,6 +33,7 @@ LOOKS = 4                                                           # a person c
 MARK_CM = 1.6, 2.5                                                  # a red mark on the paper: so broad and so long (cm)
 EDGE_CM, FLOOR, GREY = 28.0, 100.0, (95, 95, 95)                    # the board ends so far in front of our rear axle, the floor behind it is so dark, and a pencil has this colour
 STROKE_CM = 0.8, 0.7, 6.0, 2.4                                      # two strokes that touch that edge: each so broad, so far apart, so long, and so far to the left of the dashes (cm)
+SITS = tuple(lane.LENS)                                             # how the camera sits when the program begins
 ASIDE = (22.0, 2.0), (26.0, -2.0)                                   # two places beside the dashes (cm)
 FROM_CM, STEP_CM, KNOWN_CM = 46.0, 1.7, 24.0                        # our car comes from there, drives so far from picture to picture (about 50 cm/s), and knows it at the latest there (cm)
 
@@ -43,6 +44,10 @@ FROM_CM, STEP_CM, KNOWN_CM = 46.0, 1.7, 24.0                        # our car co
 
 class SmallTest(unittest.TestCase):
     """Cones and people on our road (wish of 28 Dec, outside of R1 to R7)."""
+
+    def setUp(self) -> None:
+        """The program learns while it drives how its camera sits today. Tests that ran before this one have changed that, and the pictures here are drawn for a new program."""
+        lane.LENS[:] = SITS
 
     def test_tc_sma_1_sees_a_cone(self) -> None:
         """TC-SMA-1: a red cone, 1.6 cm broad and 2 cm high, stands on the road. After five pictures our car knows that a small thing stands there: how far away it is, and where its two sides are."""
