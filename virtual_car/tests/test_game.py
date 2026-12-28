@@ -1,0 +1,128 @@
+"""The game of the virtual cars: how they drive, how they crash, and whether the referee counts right.
+Run: python -m unittest discover -s virtual_car/tests"""
+import math
+import os
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE.parent)]
+os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
+import numpy as np  # noqa: E402
+import game  # noqa: E402
+import sim  # noqa: E402
+import toy  # noqa: E402
+
+BOARD = dict(shape="bean", number=7)
+
+
+def drive(g, seconds, *gas):
+    """The cars go straight on, each with its throttle"""
+    for _ in range(round(seconds / sim.STEP)):
+        for i, q in enumerate(gas):
+            g.hear(i, 0x7A, q)
+        g.step()
+
+
+class GameTest(unittest.TestCase):
+    """How the cars drive and what the referee says"""
+
+    def test_tc_vir_4_guests(self):
+        """TC-VIR-4: other PCs that all use the same address get different cars, always the same one, and no car is given away twice."""
+        who = game.Guests([1, 3])
+        self.assertEqual([who(q) for q in ("a", "b", "a", "c", "b")], [1, 3, 1, None, 3])
+
+    def test_tc_vir_6_ghosts(self):
+        """TC-VIR-6: ghosts stand at the same place, do the same with the same commands, do not see each other and drive through each other."""
+        g = game.Game(game.Plan(**BOARD, cars=3))
+        self.assertEqual(len({c.middle() for c in g.cars}), 1)
+        drive(g, 1.5, 0xA0, 0xA0, 0x80)
+        a, b, c = g.cars
+        self.assertEqual(a.middle(), b.middle())
+        self.assertGreater(a.driven, 20)
+        self.assertEqual(c.driven, 0)
+        self.assertEqual([g.seen_by(q) for q in g.cars], [[], [], []])
+        self.assertEqual([q.hits + q.was_hit for q in g.cars], [0, 0, 0])
+
+    def test_tc_vir_7_crash(self):
+        """TC-VIR-7: in a race they start one behind the other and see each other. A car that drives into a standing one gets the hit, once, pushes it on, is slower itself, and never drives through it."""
+        g = game.Game(game.Plan(**BOARD, race=True, cars=2))
+        front, back = g.cars
+        self.assertAlmostEqual(abs(complex(*front.middle()) - complex(*back.middle())), game.GRID, delta=1.5)
+        self.assertEqual([q[0] for q in g.seen_by(back)], [0])
+        before, fast = front.middle(), 0.0
+        for _ in range(600):
+            drive(g, sim.STEP, 0x80, 0xA0)
+            deep = game.overlap(*(toy.corners(*c.middle(), c.car["th"]) for c in g.cars))
+            self.assertTrue(deep is None or deep[0] < 0.5, deep)
+            if not back.hits:
+                fast = max(fast, back.car["v"])
+            elif back.hits == 1 and fast:
+                self.assertLess(back.car["v"], 0.7 * fast)
+                fast = 0.0
+        self.assertEqual((back.hits, back.was_hit, front.hits, front.was_hit), (1, 0, 0, 1))
+        self.assertGreater(abs(complex(*front.middle()) - complex(*before)), 1.0)
+
+    def test_tc_vir_8_overlap(self):
+        """TC-VIR-8: two boxes: how deep they are in each other and in which direction, also when they stand at an angle; None as soon as there is room between them."""
+        A = toy.corners(0, 0, 0)
+        deep, n = game.overlap(A, toy.corners(6, 0, 0))
+        self.assertAlmostEqual(deep, 1.0)
+        self.assertAlmostEqual(n, 1 + 0j)
+        self.assertAlmostEqual(game.overlap(A, toy.corners(0.5, -3.0, math.pi))[0], 0.3)
+        self.assertIsNone(game.overlap(A, toy.corners(7.05, 0, 0)))
+        self.assertIsNone(game.overlap(A, toy.corners(6.0, 4.5, math.pi / 4)))                 # the boxes around them would touch, the cars do not
+        self.assertIsNotNone(game.overlap(A, toy.corners(4.5, 0, math.pi / 2)))
+
+    def test_tc_vir_9_referee(self):
+        """TC-VIR-9: a run begins when the car moves. After 60 seconds its laps are written down and stay, however far it drives on. It ends when the car stands, and the next one begins at zero."""
+        g = game.Game(game.Plan(**BOARD))
+        c = g.cars[0]
+        drive(g, 1.0, 0x80)
+        self.assertIsNone(c.run_)
+        for k in range(round(62 / sim.STEP)):                                     # a hand carries it round: 50 cm/s along the middle of the road
+            at = k * sim.STEP * 50 / c.board.step
+            i = int(at) % c.board.n
+            c.car.update(x=c.board.mid[i, 0] - sim.MIDDLE * math.cos(c.board.way[i]), y=c.board.mid[i, 1] - sim.MIDDLE * math.sin(c.board.way[i]), th=c.board.way[i], v=50.0)
+            g.step()
+        q = c.tell()
+        right = 60 * 50 / c.board.lap
+        self.assertAlmostEqual(q["laps60"], right, delta=0.05)
+        self.assertGreater(q["laps"], right + 0.1)
+        self.assertAlmostEqual(q["best"], c.board.lap / 50, delta=0.1)
+        self.assertEqual((q["outs"], q["hits"]), (0, 0))
+        drive(g, 4.0, 0x80)
+        self.assertEqual((c.run_, len(c.runs)), (None, 1))
+        self.assertAlmostEqual(c.tell()["laps60"], right, delta=0.05)              # still to be seen
+        drive(g, 1.0, 0xA0)
+        self.assertLess(c.tell()["laps"], 0.3)
+        self.assertIsNone(c.tell()["laps60"])
+
+    def test_tc_vir_10_off_the_road(self):
+        """TC-VIR-10: straight on in a bend: it is off the road, once, and the referee does not take the car away."""
+        g = game.Game(game.Plan(**BOARD))
+        drive(g, 4.0, 0xA0)
+        q = g.cars[0].tell()
+        self.assertTrue(q["out"])
+        self.assertEqual(q["outs"], 1)
+        g.home()
+        self.assertFalse(g.cars[0].tell()["out"])
+        self.assertEqual(g.cars[0].car["v"], 0.0)
+
+    def test_tc_vir_11_late(self):
+        """TC-VIR-11: a command works at the moment it arrived, not when the game gets to it, and all in all the car answers as late as the simulator of the tests."""
+        g = game.Game(game.Plan(**BOARD))
+        g.hear(0, 0x7A, 0xB0, t=0.5)
+        t = 0.0
+        while g.cars[0].car["v"] < 1.0:
+            g.step()
+            t = g.t
+            self.assertLess(t, 2)
+        own = g.cars[0].habits["dead_gas"]
+        self.assertAlmostEqual(t - 0.5 + game.DRAW_S + sim.MEAN_LATE_S, own, delta=0.05)
+        self.assertEqual(sum(g.step() != [] for _ in range(round(12 / sim.STEP))) // 12, 25)     # and its camera takes 25 pictures a second
+
+
+if __name__ == "__main__":
+    unittest.main()
