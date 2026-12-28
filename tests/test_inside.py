@@ -34,6 +34,10 @@ AGAIN_S, GOES_ON_CM = 3.0, 50.0     # so long it drives when it may back up (s),
 TOO_TIGHT_CM = 11.0                 # the first lap: radius of a turn to the left that this car cannot drive in one go (cm): its own is 16
 INTO_IT = (0.0, 45.0), (6.0, 45.0), (12.0, 45.0), (12.0, 24.0)       # so far behind the beginning of this turn the car is; it has seen the dashes of the next so many cm. 45 is the whole turn (cm)
 UNSURE = 0.3                        # then they leave the picture, and it is only so sure of its road (1 = sure)
+ONE_IS_ENOUGH = 10.0, 16.0, 21.0    # radius, cm into the turn, cm known: here it has to back up only once
+LATE_IN_IT = (11.0, 16.0), (12.0, 16.0), (13.0, 12.0)               # radius of the turn, and so far behind its beginning the car is: more than half of the turn is behind it (cm)
+TO_THE_END_CM = 40.0                # it has seen the dashes until behind the turn (cm)
+OUTER_ROOM_CM = 1.0                 # there its middle keeps so much room to the outer line (cm)
 ROLLS_BACK_V = -8.0                 # (cm/s)
 FASTEST = 40.0                      # and not faster than this (cm/s)
 BESIDE_ITS_WAY = [(begin, off, turned) for begin in range(0, 320, 10) for off in (-3.5, -2.5, -1.5, 1.5, 2.5, 3.5) for turned in (-0.3, 0.0, 0.3)]     # cm along the road, cm to the left of the planned way, rad
@@ -105,17 +109,21 @@ class StopsBeforeTheLineTest(unittest.TestCase):
             with self.subTest(f"{name}, {begin} cm along the road"):
                 self.assertLess(drives_on(*races_on(name), begin, beside, turned, DRIVE_S, rolls_back=turn)[0], 0.0, "cm over the line")
 
-
     def test_tc_ins_8_in_the_first_lap_too(self) -> None:
-        """TC-INS-8: in the first lap the turn to the left is tighter than the car can. The wheels are at the stop, and the dashes leave the picture on the inner side: the car is not sure of its road any more. What it knew 25 cm ago is still good: it stops before the outer line, backs up and gets round. Its middle stays inside.
+        """TC-INS-8: in the first lap the turn to the left is tighter than the car can. The wheels are at the stop, and the dashes leave the picture on the inner side: the car is not sure of its road any more. What it knew 25 cm ago is still good: it stops before the outer line, backs up and gets round. Its middle stays inside. It goes forward again only where the turn fits as it knew it before, not only the little that it still sees: one time is enough.
 
         Until Race Car 16 it did that only as long as it was sure, so not when it mattered: here it came 2 to 4 cm over the line.
         """
         for start, known in INTO_IT:
             with self.subTest(f"{start} cm into the turn, {known} cm known"):
-                driver, car, road = in_a_left_turn(TOO_TIGHT_CM, start, known, 0.0)
-                driver.lane.quality, driver.cm_firm, driver.astray = UNSURE, driver.cm, lambda _: 0          # it was sure until now, and no line in the picture says that it is off the road
-                self.assertLess(over_the_outer_line(driver, car, road, AGAIN_S, sees_line=False, may_back_up=True), 0.0, "cm over the line")
+                self.assertLess(first_time_round(TOO_TIGHT_CM, start, known, UNSURE)[0], 0.0, "cm over the line")
+        self.assertEqual(1, first_time_round(*ONE_IS_ENOUGH, UNSURE)[1], "so often it backed up")
+
+    def test_tc_ins_9_not_only_when_it_would_be_over(self) -> None:
+        """TC-INS-9: in the first lap the car knows its road, and late in a turn that is too tight for it its middle would come nearer than 1 cm to the outer line. That is a reason to stop and back up, too: what it believes of the road is not better than that. It keeps 1 cm of room."""
+        for radius, start in LATE_IN_IT:
+            with self.subTest(f"radius {radius} cm, {start} cm into the turn"):
+                self.assertLess(first_time_round(radius, start, TO_THE_END_CM, 1.0)[0], -OUTER_ROOM_CM, "cm over the line")
 
 
 class RailsTest(unittest.TestCase):
@@ -218,6 +226,14 @@ def in_a_left_turn(radius: float, start: float, known: float, too_far_out: float
     driver.turns.extend((NOW - k / 25, FIRST_LAP_V / 25 / radius, FIRST_LAP_V) for k in range(20, -1, -1))             # so it has turned until now
     remembers(driver.lane, dashes, along, BEFORE_CM + start)
     return driver, dict(car_model.new(x[begin], y[begin], way[begin], v=FIRST_LAP_V), k=1 / radius), (x, y, way)
+
+
+def first_time_round(radius: float, start: float, known: float, sure: float) -> tuple[float, int]:
+    """The first lap, `start` cm into a turn to the left. The car has seen the dashes of the next `known` cm. It was sure of its road until now, and from here on it is only so sure (1 = sure). Returns how far its middle comes
+    over the outer line (cm), less than 0 = it stays inside; and how often it backed up."""
+    driver, car, road = in_a_left_turn(radius, start, known, 0.0)
+    driver.lane.quality, driver.cm_firm, driver.astray = sure, driver.cm, lambda _: 0          # no line in the picture says that it is off the road
+    return over_the_outer_line(driver, car, road, AGAIN_S, sees_line=False, may_back_up=True), driver.backs
 
 
 def looks(driver: race_driver.RaceDriver, car: dict, t: float, line: np.ndarray | None, seen: float, may_back_up: bool = False) -> tuple[int, int]:

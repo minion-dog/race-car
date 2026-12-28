@@ -123,7 +123,7 @@ FIRM, TRIES, GOOD_CM = 0.5, 3, 40.0         # it is sure of its road if so many 
 SLOW_CM, SLOW = 45.0, 0.72                  # so far after it was pulled back it drives with only this share of the slow speed: the slower, the more tightly it turns
 # a turn that does not fit in one go: the wheels are at the stop and still the car would cross the outer line. Before it is there it backs up a few cm with the wheels turned the other way: that turns it into the bend
 WIDER = 0.98                                # full left the real car turned with 17.6 cm radius (12 films of 26 Dec), what it believes is 17.2
-LOCKED_N, CROSSES, LAST_CM = 4, -0.3, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
+LOCKED_N, CROSSES, LAST_CM = 4, -1.0, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
 SURE_CM, LOOKS_CM = 25.0, 15.0              # in such a turn the dashes leave the picture: what it believed of the road where it was last sure of it is good for so many cm more; and the turn has to fit for so many cm, also where the road is a guess
 TIGHT_CM = 30.0                             # on the learned road: so many cm before and after a turn that is tighter than the car can, it may back up
 TIGHT_ROOM = 0.5                            # and there the way stays so much further away from the lines (cm). Simulation, road #1, 8 races each: half of the car over a line 0.6 times a race instead of 2.8, just as many laps. On roads without such a turn it only cost 0.3 to 0.8 laps
@@ -136,7 +136,7 @@ RAIL_IN, RAIL_SEEN, RAIL_GAP = 4.0, 2, 0.2             # only a line that stays 
 RAIL_TRY = (0.5, 0.75, 1.0)                            # these shares of the steering that is left are tried, the smallest one that is enough is taken
 GUARD_TRY = (0.35, 0.7, 1.0)                     # these shares of the steering that is left are tried, the smallest one that is enough is taken
 GUARD_LOOK = 10.0, 0.7                       # before the long calculation a quick look: turned away from its way so it gets so much further aside (cm for 1 rad), and so much room must be left then (cm). Four real races: long calculation in 6 instead of 45 of 100 commands, and none of 99 lines missed
-FITS = 1.8                                  # it goes forward again when the turn fits from there with so much room (cm): the wheels need a cm or two to come round
+FITS = 2.5                                  # it goes forward again when the turn fits from there with so much room (cm): the wheels need a cm or two to come round
 # how tightly it really turns with the wheels at the stop: the table and what the filter learns are up to 8 % off there (27 Dec: 17.5 to 18.3 cm to the left, 16.5 believed), and in a U-turn that is 4 cm too far out
 STOPPED, STOP_V, STOP_R = (0x33, 0xF0), 11.0, (0.040, 0.13)      # steering bytes with the wheels at the left, right stop; slower than this (cm/s) the way over the floor is read too short; bends that can be (1/cm)
 STOP_CM, STOP_MOST = 8.0, 6.0               # a piece of the circle is measured from its two ends, at least so far from each other (cm); so many pieces count at most, then newer ones push out the old
@@ -685,7 +685,7 @@ class RaceDriver:
         self.cm_firm = self.cm if self.lane.quality > FIRM else self.cm_firm
         if self.n_lock >= LOCKED_N and self.tries < TRIES and self.cm - self.cm_firm < SURE_CM and self.rolls > FLOOR and t - self.t_back > SAVE_AGAIN:
             turn, known = 1 if self.steer == 0x00 else -1, self.road[2] - (self.lane.at - road["at"])
-            far, at = self.swing(road, x, y, th, turn, known)
+            far, at = self.swing(road, x, y, th, turn, known, CROSSES)
             if far > CROSSES and at is not None and at < abs(v) * BRAKE_S + LAST_CM:
                 self.back = dict(t=t, turn=turn, at=None, stuck=False, mine=True, tight=True, seen=(road, known))
                 self.backs, self.tries, self.good, self.n_off, self.n_lock = self.backs + 1, self.tries + 1, 0.0, 0, 0

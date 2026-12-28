@@ -206,6 +206,7 @@ BUGS = [
     Bug("It rolls backwards over the line behind it", "race_driver.py", [("(here < 0.0 or here > now + 0.05)", "here < 0.0")], "TC-INS-7"),
     Bug("In the first lap it stops before the line only while it is sure of its road, as until Race Car 16", "race_driver.py", [("self.cm - self.cm_firm < SURE_CM", "self.lane.quality > FIRM")], "TC-INS-8"),
     Bug("Pulled back it goes forward again when only the little road that it still knows fits", "race_driver.py", [("it, known = b[\"seen\"] if", "it, known = (it, known) if"), ("known = max(known, LOOKS_CM)", "pass")], "TC-INS-8"),
+    Bug("In the first lap it stops only when its middle would come over the line, not when it would come near it", "race_driver.py", [("self.swing(road, x, y, th, turn, known, CROSSES)", "self.swing(road, x, y, th, turn, known)")], "TC-INS-9"),
 ]
 
 # =====================================================================
