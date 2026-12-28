@@ -4,7 +4,7 @@
     signs    obeys traffic signs and the traffic light (signs/)
     night    makes a dark camera picture readable (dark/night.py). By day nothing changes
     names    outlines and names in the window (names/); needs the new look
-    look     the racing-game look of the window (part of the race program)
+    look     the racing-game look of the window (part of the race program), and under its round map which way round the car goes (direction.py)
 
 Not one line of the race program is changed. The driver is put together from small classes, each one adds its own thing:
 the picture goes first to the signs, which need its colours, then to the night eyes, then to the race driver."""
@@ -68,6 +68,12 @@ if "signs" in ON:
 if "look" in ON:
     import look  # noqa: E402
     look.RACE_S = race_car.RACE_S
+    try:
+        sys.path.append(str(HERE))                                   # last: the race program has a ui.py of its own
+        from direction import WayHud  # noqa: E402
+        look.Hud = WayHud                                            # CLOCKWISE or ANTICLOCKWISE under the round map
+    except Exception as e:
+        print("No direction at the map (%s). The race goes on." % e, flush=True)
 
 if __name__ == "__main__":
     mp.freeze_support()
