@@ -35,7 +35,7 @@ KEYS_FROM, OLDEST = 47400, 9                           # as in join.py; the firs
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
           ("Board #4, camel", dict(shape="pink")), ("Road #1", dict(shape="white1")), ("Long easy board", dict(shape="long")))
-FIELDS = "date", "board", "mode", "light", "beside the road", "car", "program", "laps in 60 s", "best lap", "off the road", "hits", "signs obeyed", "signs missed"
+FIELDS = "date", "board", "mode", "light", "beside the road", "car", "program", "laps in 60 s", "best lap", "off the road", "hits", "signs obeyed", "signs missed", "overtook"
 
 
 @dataclass
@@ -44,10 +44,11 @@ class Driver:
     name: str
     file: Path | None = None                           # None = nobody starts here: a program on another PC
     env: dict = field(default_factory=dict)
+    key: str = ""                                      # this key comes before every W and G, for example its gear
 
 
 GUEST = Driver("Another PC")
-BRIDGES = "QR Bridges"
+BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
 THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("QR cards and no road", "qr")
 
@@ -64,12 +65,19 @@ def drivers():
         if name and int(name[1]) >= OLDEST and "IS_FILE" in text and "def only_one" in text:
             found.setdefault(int(name[1]), file)
     out = [Driver("Race Car %d" % n, found[n]) for n in sorted(found, reverse=True)]
+    slow = slow_car(out)
+    out += [slow] if slow else []
     for name, file, env in (("You, with the arrow keys", HERE.parent / "manual_car" / "manual_car.py", {}),
                             ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
                             (BRIDGES, HERE.parent / "qr_bridges" / "bridges.py", {})):
         if file.exists():
             out.append(Driver(name, file, env))
     return out + [GUEST]
+
+
+def slow_car(can):
+    """The newest Race Car in its slowest gear. In a race it starts as car 1, the others come from behind"""
+    return Driver(SLOW, can[0].file, can[0].env, "1") if can else None
 
 
 def own_addresses():
@@ -142,7 +150,8 @@ class Table:
         """A key for all programs on this PC"""
         for i, q in enumerate(self.running):
             if q is not None:
-                self.mouth.sendto(key.encode(), ("127.0.0.1", KEYS_FROM + i + 1))
+                for k in (self.who[i].key, key) if self.who[i].key and key in "wg" else (key,):
+                    self.mouth.sendto(k.encode(), ("127.0.0.1", KEYS_FROM + i + 1))
 
     def close(self):
         """The programs save their drives and end, then the game"""
@@ -287,7 +296,7 @@ class Sheet:
 
 
 def short(name):
-    return name.replace("Race Car that obeys signs", "Signs").replace("You, with the arrow keys", "You").replace("Race Car ", "RC ")
+    return name.replace("Race Car that obeys signs", "Signs").replace("You, with the arrow keys", "You").replace(SLOW, "Slow").replace("Race Car ", "RC ")
 
 
 def counted(q):
@@ -337,8 +346,8 @@ def show_game(plan, who, sheet, state, trails, note):
         cv2.rectangle(out, (x + 12, y + 100), (W - 28, y + 106), EDGE, -1)
         cv2.rectangle(out, (x + 12, y + 100), (x + 12 + int((W - 40 - x) * min(q["s"] / game.RACE_S, 1.0)), y + 106), BLUE, -1)
         text = "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-") + ("" if plan.empty else "   off the road %d" % q["outs"])
-        text += ("   hits %d" % q["hits"] if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
-        write(out, text, x + 12, y + 114, 16 if len(text) < 48 else 14, INK)
+        text += ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
+        write(out, text, x + 12, y + 114, 16 if len(text) < 44 else 14 if len(text) < 56 else 12, INK)
         y += 158
     if state and state["trouble"]:
         write(out, "An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 20, H - FOOT - 60, 16, INK, True)
@@ -429,7 +438,7 @@ class Menu:
         cv2.rectangle(out, (740, y + 14), (W - 24, y + 70), BLUE if who else EDGE, -1)
         write(out, "START" if who else "choose a driver", 740 + (W - 764) // 2, y + 25, 24, WHITE, True, middle=True)
         self.spots.append(((740, y + 14, W - 24, y + 70), None, 0))
-        hint = "Ghosts drive through each other: that compares programs." if not plan.race else "A race: they start one behind the other, see each other and can crash."
+        hint = "Ghosts drive through each other: that compares programs." if not plan.race else "A race: they start one behind the other, see each other and can crash. A slow car as car 1 has to be overtaken."
         if plan.empty:
             hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
         write(out, hint, 24, 672, 17, INK)
@@ -467,7 +476,7 @@ def write_down(plan, who, i, q):
         if new:
             table.writerow(FIELDS)
         table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", {q: n for n, q in THINGS}[plan.what], i + 1, who[i].name,
-                        "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"], q["obeyed"], q["missed"]])
+                        "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"], q["obeyed"], q["missed"], q["passed"]])
 
 
 def play(plan, who, plan_of_keys=None):
@@ -516,7 +525,7 @@ def play(plan, who, plan_of_keys=None):
 
 
 def from_words(words, can):
-    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, manual, obeys, bridges, guest"""
+    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, obeys, bridges, guest"""
     plan, who = game.Plan(), []
     for q in words:
         if q in ("race", "ghosts", "day", "night"):
@@ -529,7 +538,7 @@ def from_words(words, can):
             name, value = q.split("=", 1)
             setattr(plan, name, value if name == "shape" else int(value))
         else:
-            name = dict(manual="You, with the arrow keys", obeys="Race Car that obeys signs", bridges=BRIDGES, guest=GUEST.name).get(q, "Race Car " + q)
+            name = dict(manual="You, with the arrow keys", obeys="Race Car that obeys signs", bridges=BRIDGES, slow=SLOW, guest=GUEST.name).get(q, "Race Car " + q)
             who.append(next((d for d in can if d.name == name), None))
             if who[-1] is None:
                 sys.exit("There is no %s. There are: %s" % (name, ", ".join(d.name for d in can)))

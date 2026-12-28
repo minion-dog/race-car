@@ -1,12 +1,14 @@
 """The window of the virtual cars, who can drive, and the whole way with a race program.
 Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
 import os
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from multiprocessing import shared_memory
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -34,7 +36,7 @@ class PageTest(unittest.TestCase):
                 got = vc.drivers()
             finally:
                 vc.HERE = keep
-            self.assertEqual([d.name for d in got], ["Race Car 27", "Race Car 25", "Race Car 12", "Another PC"])
+            self.assertEqual([d.name for d in got], ["Race Car 27", "Race Car 25", "Race Car 12", vc.SLOW, "Another PC"])
             self.assertEqual(got[1].file.parent.name, "Race_Car_25")
 
     def test_tc_vir_17_first_page(self):
@@ -104,6 +106,28 @@ class PageTest(unittest.TestCase):
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
 
 
+class KeysTest(unittest.TestCase):
+    """The keys of the game's window go to all programs"""
+
+    def test_tc_vir_29_slow_car(self):
+        """TC-VIR-29: the slow car is the newest Race Car in its slowest gear: that key comes before every W and G, and only to this car."""
+        can = [vc.Driver("Race Car 27", Path("a")), vc.Driver("Race Car 25", Path("b"))]
+        slow = vc.slow_car(can)
+        self.assertEqual((slow.file, slow.key), (Path("a"), "1"))
+        self.assertIsNone(vc.slow_car([]))
+        self.assertEqual([d.name for d in vc.from_words(["race", "slow", "27"], [*can, slow])[1]], [slow.name, "Race Car 27"])
+        sent = []
+
+        class Mouth:
+            def sendto(self, what, where):
+                sent.append((where[1] - vc.KEYS_FROM, what.decode()))
+        table = vc.Table.__new__(vc.Table)
+        table.who, table.running, table.mouth = [slow, can[0], vc.GUEST], ["runs", "runs", None], Mouth()
+        for q in "wg q":
+            table.press(q)
+        self.assertEqual(sent, [(1, "1"), (1, "w"), (2, "w"), (1, "1"), (1, "g"), (2, "g"), (1, " "), (2, " "), (1, "q"), (2, "q")])
+
+
 class JoinTest(unittest.TestCase):
     """A program that is started for a virtual car"""
 
@@ -171,6 +195,50 @@ class WholeTest(unittest.TestCase):
         if door:
             with self.assertRaises(BlockingIOError):                               # nobody knocked
                 door.recv(16)
+
+    HAND = """
+import sys
+sys.path.insert(0, %r)
+import manual_car as m
+keys = m.Keys
+m.Keys = lambda test=None: keys(%r)
+TITLE, main = m.TITLE, m.main
+"""
+
+    def test_tc_vir_27_by_hand(self):
+        """TC-VIR-27: "You, with the arrow keys": the car drives as long as UP is held, LEFT turns it to the left and RIGHT to the right, with no key it stands, and the drive is saved. W and G for all cars do nothing to it."""
+        keys = shared_memory.SharedMemory(create=True, size=256)
+        self.addCleanup(lambda: (keys.close(), keys.unlink()))
+        keys.buf[:256] = bytes(256)
+        up, left, right = 0x26, 0x25, 0x27
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            shutil.copytree(HERE.parents[1] / "race_car", root / "race_car", ignore=shutil.ignore_patterns("Drives", "__pycache__"))
+            (root / "manual_car").mkdir()
+            (root / "manual_car" / "hand.py").write_text(self.HAND % (str(HERE.parents[1] / "manual_car"), keys.name), encoding="utf-8")
+            os.environ["VIRTUAL_DRIVES"] = str(root / "drives")
+            self.addCleanup(os.environ.pop, "VIRTUAL_DRIVES", None)
+            table = vc.Table(game.Plan(shape="oval", number=4101), [vc.Driver("You, with the arrow keys", root / "manual_car" / "hand.py")], [(0.3, (0, 0))])
+            try:
+                self.until(lambda s: s["watched"][0], table, 30)
+                time.sleep(2)
+                table.press("w"), table.press("g")
+                time.sleep(1)
+                start = self.until(lambda s: True, table, 1)["cars"][0]
+                self.assertFalse(start["moving"])
+                keys.buf[up] = 1
+                self.until(lambda s: s["cars"][0]["driven"] - start["driven"] > 15, table, 5)
+                for key, sign in ((left, 1), (right, -1)):
+                    before = self.until(lambda s: True, table, 1)["cars"][0]["th"]
+                    keys.buf[key] = 1
+                    self.until(lambda s: sign * (s["cars"][0]["th"] - before) > 0.3, table, 4)
+                    keys.buf[key] = 0
+                keys.buf[up] = 0
+                self.until(lambda s: abs(s["cars"][0]["v"]) < 1, table, 3)
+            finally:
+                keys.buf[:256] = bytes(256)
+                table.close()
+            self.assertEqual(len(list((root / "drives").glob("*/Drives/*.zip"))), 1)
 
     def until(self, what, table, seconds):
         end = time.perf_counter() + seconds

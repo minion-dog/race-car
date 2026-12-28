@@ -64,6 +64,22 @@ class GameTest(unittest.TestCase):
         self.assertEqual((back.hits, back.was_hit, front.hits, front.was_hit), (1, 0, 0, 1))
         self.assertGreater(abs(complex(*front.middle()) - complex(*before)), 1.0)
 
+    def test_tc_vir_28_overtaking(self):
+        """TC-VIR-28: who comes from behind and is a car length ahead later has overtaken the other one, once. Side by side nobody has, and also not when they are on opposite sides of the round road."""
+        g = game.Game(game.Plan(**BOARD, race=True, cars=2))
+        front, back = g.cars
+        n, step = front.board.n, front.board.step
+        got = []
+        for ahead in (-22, -9, -5, 3, 6, -3, 5, 12, 6, -5, 10, 40, 100, 190, -190, -100, -40, -12, 9):        # so many cm the second car is ahead of the first one
+            front.place, back.place = 50, round(50 + ahead / step) % n
+            g.order(front, back)
+            got.append((ahead, front.passed, back.passed))
+        self.assertEqual([q[2] for q in got], [0] * 7 + [1] * 11 + [2], got)
+        self.assertEqual({q[1] for q in got}, {0}, got)
+        front.place, back.place = 50, round(50 - 12 / step) % n
+        g.order(front, back)
+        self.assertEqual((front.passed, back.passed), (1, 2))
+
     def test_tc_vir_8_overlap(self):
         """TC-VIR-8: two boxes: how deep they are in each other and in which direction, also when they stand at an angle; None as soon as there is room between them."""
         A = toy.corners(0, 0, 0)

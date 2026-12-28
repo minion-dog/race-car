@@ -34,6 +34,7 @@ RACE_S, REST_S, SIGN_S = 60.0, 2.0, 12.0               # a run is measured for 6
 GRID = 22.0                                            # from one car to the next at the start of a race (cm)
 STRAIGHT = 45.0                                        # so much straight road lies before the first car at the start (cm)
 APART = 0.2                                            # two cars that are further apart than twice this may hit each other again (cm)
+PASSED = 8.0                                           # who was behind and is so much further than the other one now has overtaken it (cm, from middle to middle)
 BEHIND_S = 0.5                                         # the laptop was busy for longer than this: the game goes on from now, it does not hurry after the time
 BESIDE = 4.5                                           # a sign stands so far outside the solid line (cm)
 SIZE = 3.0                                             # and is so wide (cm)
@@ -147,15 +148,17 @@ def beside(b, i):
 @dataclass
 class Run:
     """One drive of a car, from the moment it moves until it stands again"""
-    t: float                                           # when it began, and how many laps the car had driven, how often it had been off the road and had hit somebody by then
+    t: float                                           # when it began, and how many laps the car had driven, how often it had been off the road, had hit somebody and had overtaken somebody by then
     before: float
     outs: int
     hits: int
+    passed: int
     laps: float = 0.0
     s: float = 0.0
     laps60: float | None = None                        # after 60 seconds
     outs60: int = 0
     hits60: int = 0
+    passed60: int = 0
     obeyed: int = 0                                    # signs, in the 60 seconds
     missed: int = 0
     times: tuple = ()                                  # seconds for every whole lap
@@ -166,7 +169,7 @@ class Car(sim.Race):
 
     def __init__(self, plan, number):
         self.plan, self.number, self.todo, self.heard, self.shots = plan, number, deque(), -9.0, 0
-        self.run_, self.runs, self.hits, self.was_hit, self.found = None, [], 0, 0, 0
+        self.run_, self.runs, self.hits, self.was_hit, self.passed, self.found = None, [], 0, 0, 0, 0
         self.cards, self.first = plan.cards() if plan.empty else ((), None)
         self.signs = {name: [i, -1, -1e9] for name, i in plan.signs()}                       # where it stands, how far the nose was from it a moment ago (points), and the way driven when it was passed last
         self.stood = -1e9                              # the way driven when it stood last
@@ -234,7 +237,7 @@ class Car(sim.Race):
                 self.found += 1
         if r is None:
             if abs(self.car["v"]) > 1.0:
-                self.run_ = Run(self.t, self.done(), len(self.outs), self.hits)
+                self.run_ = Run(self.t, self.done(), len(self.outs), self.hits, self.passed)
             return
         r.s, r.laps = self.t - r.t, self.done() - r.before
         if self.still >= STOOD_S:
@@ -251,7 +254,7 @@ class Car(sim.Race):
         if r.laps >= len(r.times) + 1:
             r.times += (r.s - sum(r.times),)
         if r.laps60 is None and r.s >= RACE_S:
-            r.laps60, r.outs60, r.hits60 = r.laps, len(self.outs) - r.outs, self.hits - r.hits
+            r.laps60, r.outs60, r.hits60, r.passed60 = r.laps, len(self.outs) - r.outs, self.hits - r.hits, self.passed - r.passed
         if self.still > (SIGN_S if self.plan.what == "signs" else REST_S):
             self.end_run()
 
@@ -265,11 +268,11 @@ class Car(sim.Race):
         r = self.run_ or (self.runs[-1] if self.runs else None)
         x, y = self.middle()
         out = dict(x=x, y=y, th=self.car["th"], v=self.car["v"], side=self.side, out=bool(self.out), driven=self.driven, moving=self.run_ is not None, heard=self.t - self.heard, laps=0.0, s=0.0,
-                   laps60=None, best=None, last=None, outs=0, hits=0, was_hit=self.was_hit, obeyed=0, missed=0)
+                   laps60=None, best=None, last=None, outs=0, hits=0, was_hit=self.was_hit, passed=0, obeyed=0, missed=0)
         if r is not None:
             done = r.laps60 is not None
             out.update(laps=r.laps, s=r.s, laps60=r.laps60, best=min(r.times) if r.times else None, last=r.times[-1] if r.times else None,
-                       outs=r.outs60 if done else len(self.outs) - r.outs, hits=r.hits60 if done else self.hits - r.hits, obeyed=r.obeyed, missed=r.missed)
+                       outs=r.outs60 if done else len(self.outs) - r.outs, hits=r.hits60 if done else self.hits - r.hits, passed=r.passed60 if done else self.passed - r.passed, obeyed=r.obeyed, missed=r.missed)
         return out
 
 
@@ -295,7 +298,7 @@ class Game:
     def __init__(self, plan):
         self.plan, self.t = plan, 0.0
         self.cars = [Car(plan, i) for i in range(plan.cars)]
-        self.touching = set()                          # pairs of cars that touch each other now
+        self.touching, self.leads = set(), {}          # pairs of cars that touch each other now; which one of a pair is ahead, only for those that are near each other
 
     def hear(self, car, steer, gas, t=None):
         """A command that arrived in second t of the game"""
@@ -316,6 +319,7 @@ class Game:
         if self.plan.race:
             for a, b in combinations(self.cars, 2):
                 self.bump(a, b)
+                self.order(a, b)
         self.t += sim.STEP
         return shots
 
@@ -345,11 +349,23 @@ class Game:
                 other.was_hit += 1
         self.touching.add((a.number, b.number))
 
+    def order(self, a, b):
+        """Who of the two is ahead? When that changes, one has overtaken the other. On a round road that has no meaning for cars on opposite sides"""
+        n, pair = a.board.n, (a.number, b.number)
+        ahead = ((a.place - b.place + n // 2) % n - n // 2) * a.board.step
+        if abs(ahead) > a.board.lap / 4:
+            self.leads.pop(pair, None)
+        elif abs(ahead) > PASSED:
+            first = a if ahead > 0 else b
+            first.passed += self.leads.get(pair, first.number) != first.number
+            self.leads[pair] = first.number
+
     def home(self):
         for c in self.cars:
             c.end_run()
             c.home()
         self.touching.clear()
+        self.leads.clear()
 
     def new_run(self):
         """G was pressed for everybody: what they drove until now was the warm-up"""

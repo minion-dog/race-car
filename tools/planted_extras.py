@@ -213,6 +213,10 @@ EXTRAS = {
         ("Every QR card counts, whatever its number", "../virtual_car/game.py", [("self.cards[self.found % len(self.cards)]", "min(self.cards, key=lambda q: abs(complex(*self.middle()) - complex(q[1], q[2])))")], "TC-VIR-22"),
         ("The QR cards are not in the picture", "../virtual_car/car_view.py", [("            self.put_cards(img, pose)", "            pass")], "TC-VIR-23"),
         ("A Race Car is sent to the QR cards, where there is no road", "../virtual_car/virtual_car.py", [("else bridges if car is self.rows[4] else 0", "else usual")], "TC-VIR-24"),
+        ("A mistake in a driver is told in every picture", "../virtual_car/join.py", [("if repr(e) not in said:", "if True:")], "TC-VIR-26"),
+        ("Who comes round from the other side of the board has overtaken, too", "../virtual_car/game.py", [("if abs(ahead) > a.board.lap / 4:", "if False:")], "TC-VIR-28"),
+        ("Side by side is already overtaken", "../virtual_car/game.py", [("elif abs(ahead) > PASSED:", "elif abs(ahead) > 0:")], "TC-VIR-28"),
+        ("The slow car drives as fast as the others", "../virtual_car/virtual_car.py", [('can[0].env, "1")', "can[0].env)")], "TC-VIR-29"),
         ("The referee lets a car pass at red", "../virtual_car/game.py", [("light(self.t) != \"light_red\" if name == \"light\"", "True if name == \"light\"")], "TC-VIR-25"),
     ],
 }
