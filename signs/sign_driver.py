@@ -16,7 +16,7 @@ from race_driver import AHEAD, HALF, RaceDriver
 
 from cards import CARD, pixel
 from places import beside_road, paint_over, road_ahead
-from rules import CRAWL, STAND, Places, Rules
+from rules import CRAWL, LIMITS, STAND, Places, Rules
 from signs import Reader
 
 try:                                                       # the eyes of the race program for people, from Race Car 26 on
@@ -34,6 +34,7 @@ EVERY, LOOKS_KEPT = 0.8, 14                                # its real size: a lo
 ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.015           # how wrong a look is: its height (a share of it, and pixels), its direction (rad)
 KNOWN = 0.16                                               # its size is known when it is not more unsure than this (a share of it)
 SIZES, TALLEST = (0.7, 12.0), 14.0                         # a sign for our car is so big (cm), and its middle is at most so high above the floor (cm): else it hangs on a wall far away
+SMALLEST = 1.5                                             # smaller than this (cm) no sign is that the car remembers: then this is another one, further away
 STEEP, HIGHEST = 0.30, 42.0                                # so steep the way from the lens to the upper edge of a sign may be where the car stands: steeper it leaves the picture. But it never stands further away than this (cm)
 WIDE, HIGH = 8.6, 1.0                                      # a phone is so wide (cm), and so much of it (and more) is above the sign: this is painted over
 IN_THE_WAY, LOOKS = -1.5, 0.2                              # the middle of the sign is so far inside the lines (cm): it stands on the road, in the way. That is believed after 4 looks (each one counts so much)
@@ -69,9 +70,20 @@ class Card:
         if not self.looks or math.hypot(lens[0] - self.looks[-1][0], lens[1] - self.looks[-1][1]) > EVERY:
             self.looks.append((*lens, pose[2] + way, self.far, self.big))
             self.measure()
+        self.lay(seen)
+        self.slim = min(max(seen.box[2] / max(seen.box[3], 1), 0.6), 1.0)
+
+    def lay(self, seen):
+        """Where it stands, from this look and its size"""
         k = (self.size or seen.card) / seen.card           # so many times as far away as the reader thought
         self.x, self.y, self.up = k * seen.ahead + AHEAD, k * seen.left, LENS[6] + k * (seen.up - LENS[6])
-        self.slim = min(max(seen.box[2] / max(seen.box[3], 1), 0.6), 1.0)
+
+    def known(self, seen, along):
+        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend"""
+        size = seen.card * (along - AHEAD) / seen.ahead
+        if SMALLEST < size < SIZES[1]:
+            self.size = size
+            self.lay(seen)
 
     def measure(self):
         """How big is it really? Every look says: the sign is (its size) x (so many times its height) away in this direction. Its place and its size are the same in all looks: three numbers that fit all of them best (least squares)"""
@@ -145,7 +157,10 @@ class SignDriver(RaceDriver):
         self.pose = x + gone * math.cos(way + turn / 2), y + gone * math.sin(way + turn / 2), way + turn
         for q in self.cards:
             q.move(gone, turn)
-        mine = [self.remember(q, t) for q in found]
+        mine, stood = [self.remember(q, t) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
+        for q, k in zip(found, mine):
+            if stood is not None and k.size is None and q.name not in LIMITS:
+                k.known(q, stood)
         beside = self.beside_the_road(mine, turn, gone) if found else []
         self.signs = [(q.name, *z, q.box) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)]
         self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, k.stand()) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)] if self.back is None else [], self.lane.ring)

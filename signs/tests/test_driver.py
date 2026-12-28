@@ -35,6 +35,12 @@ def road(n=200):
     return dict(x=x, y=0 * x, th=0 * x, k=0 * x, s0=0.0, way=Straight(), ring=None, at=0.0, known=95.0), 50.0, 95.0, 50.0
 
 
+def straight(half):
+    """What places.road_ahead gives for a straight road"""
+    x = np.arange(places.FIRST, 90.0, places.STEP)
+    return [np.stack([x, 0 * x + d], 1) for d in (0.0, half, -half)]
+
+
 class OnTheRoad(sign_driver.SignDriver):
     """A driver that stands on a straight road and has not driven yet"""
 
@@ -70,6 +76,23 @@ class Driver(unittest.TestCase):
             self.assertEqual(D.rules.most, most, "after %.0f cm" % cm)
         D.forget()
         self.assertEqual(D.places.at, [])
+
+    def test_tc_sgn_48_known_place(self):
+        """TC-SGN-48: a small red light just behind a bend is in the picture for only 0.3 s, too short to measure how big it is. In the first lap it does not count yet. Where the car remembers a sign it knows how far away it is: it counts after three looks,
+        at the right place, and the car stands. A light that would have to be as big as a house for that place is another one."""
+        rng, light = np.random.default_rng(5), test_signs.cards.sign("light_red", 36 + sign_driver.AHEAD, 11.0, math.pi, 4.2, back="phone")
+        img = test_signs.film(test_signs.EYE.put(test_signs.room(rng), (0.0, 0.0, 0.0), [light])[0], rng)
+        for at, stands in (([], False), ([43.0], True), ([250.0], False), ([11.5], False)):
+            D = OnTheRoad()
+            D.lane.ring, D.places.at, D.lane.X[3] = 400.0, list(at), 0.0
+            with mock.patch.object(sign_driver, "road_ahead", lambda driver, turn, gone, half: straight(half)):
+                for i in range(4):
+                    D.obey(img, 1.0 + i / 30)
+            self.assertEqual(D.rules.stops, stands, at)
+            self.assertEqual([q[0] for q in D.signs], ["light_red"] * stands, at)
+            if stands:
+                self.assertLess(abs(D.signs[0][1] - 43.0), 2.0)
+                self.assertLess(abs(D.cards[0].size - 4.2), 0.6)
 
     def test_tc_sgn_22_no_sign_no_change(self):
         """TC-SGN-22: without a sign the note for the throttle is the very same object, and the picture too."""

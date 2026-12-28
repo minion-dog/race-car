@@ -31,7 +31,7 @@ GONE_S, HIDDEN = 3.0, (5.0, 8.0)                           # not seen for so lon
 STILL, NEAR = 3.0, 9.0                                     # slower than this it stands (cm/s); if it stands so near to its place it stays there (cm)
 SLOWS, BRAKES, LATE_S = 130.0, 250.0, 0.17                 # so hard it brakes for a sign, so hard it can (cm/s2), and so much later a command works (s)
 EASES, EARLY_S = 70.0, 0.4                                 # so softly it gets slower for a speed limit (cm/s2), and so much earlier it begins (s): it does that with a weaker throttle, not with the brake
-READY, READY_CM = 42.0, 60.0                               # where a sign stood: at most so fast (cm/s), from so many cm before it on. In the virtual car a light behind a bend was read only 27 cm before the rear axle: with 58 cm/s the nose came to rest behind it
+READY, READY_CM = 45.0, 52.0                               # where a sign stood: at most so fast (cm/s), from so many cm before it on. In the virtual car a light behind a bend was read only 27 cm before the rear axle: with 58 cm/s the nose came to rest behind it
 CRAWL = 9.0                                                # slower than this the car cannot drive: it stands
 LIMITS = dict(limit_30=30.0, limit_60=60.0, end=None)
 LIGHTS = "light_red", "light_yellow", "light_green"
@@ -88,12 +88,12 @@ class Places:
             if name not in LIMITS:                         # nobody has to stop at a speed limit
                 self.at = [q for q in self.at if abs(q - cm - along) > SAME_NAME] + [cm + along]
 
-    def most(self, cm, ring):
-        """At most so fast here (cm/s), None = no sign stood here, or nobody knows yet how long a lap is"""
+    def ahead(self, cm, ring):
+        """So many cm to the next place where a sign stood, None = none is near, or nobody knows yet how long a lap is"""
         if not ring:
             return None
         self.at = [q for q in self.at if cm - q < 1.5 * ring]      # not seen in a whole lap: somebody took it away
-        return READY if any(0.0 < (q - cm) % ring < READY_CM for q in self.at) else None
+        return min((q for q in ((q - cm) % ring for q in self.at) if 0.0 < q < READY_CM), default=None)
 
 
 class Rules:
@@ -121,9 +121,8 @@ class Rules:
             orders += [(self.slow[0], False, self.slow[2])] if self.slow else []
         self.most, self.stops, self.word = min(orders, key=lambda q: 999.0 if q[0] is None else q[0], default=(None, False, ""))
         self.places.see(cm, looks)
-        ready = self.places.most(cm, ring)
-        if ready is not None and (self.most is None or self.most > ready):
-            self.most, self.word = ready, self.word or SAYS["stood"]
+        if self.places.ahead(cm, ring) is not None and (self.most is None or self.most > READY):
+            self.most, self.word = READY, self.word or SAYS["stood"]
 
     def somebody(self, t):
         """Somebody stands beside the sign PEOPLE CROSS HERE"""
