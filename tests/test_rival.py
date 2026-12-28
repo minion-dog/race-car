@@ -24,6 +24,7 @@ from moments import GAP_CM, knows, remembers
 # =====================================================================
 
 LONG_CM, WIDE_CM = 7.0, 3.3         # a car (cm)
+NOSE_CM = 5.4                       # so far before the place where our car is (the middle of the rear axle) its nose is (cm)
 BOARD, BEGIN = "long", 20           # on this board of the simulator our car begins the race so many cm along the road
 AHEAD_CM = 60.0                     # and the other car is so far in front of it, middle to middle (cm)
 POINT_CM = 0.5                      # so far from each other are the points of a planned race
@@ -106,6 +107,18 @@ class RivalTest(unittest.TestCase):
         self.assertEqual(free[-1], speeds[-1])
         self.assertLess(first_lap(NO_CAR_CM)[-1], 2.0)
 
+    def test_tc_riv_8_it_drives_off_beside_us(self) -> None:
+        """TC-RIV-8: a car stands at the side of the road, and in the moment when our car is beside it, it drives off, slower or faster than ours. The program goes on, our car touches it nowhere, and its middle stays between the solid lines.
+
+        On the left side Race Car 22 and 23 ended with an error there (simulation, 28 Dec).
+        """
+        for side in (-5.5, 5.5):
+            for v in (30.0, 70.0):
+                with self.subTest(f"{side:+.1f} cm, {v:.0f} cm/s"):
+                    drive = meets(side=side, v=v, seconds=4.0, waits=True)
+                    self.assertGreater(drive.apart, 0.0, "it touched it")
+                    self.assertLess(drive.over, 0.0, "cm over the line")
+
 
 # =====================================================================
 # HELPERS
@@ -154,9 +167,9 @@ def seen(car: dict, other: np.ndarray) -> list[dict]:
     return [dict(ahead=float(x.min()), left=float(y.max()), right=float(y.min()), sure=0.9, box=(max(float(column.min()), 0.0), 120.0, min(float(column.max()), 639.0), min(float(row.max()), 359.0)))]
 
 
-def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken: float = math.inf) -> SimpleNamespace:
+def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken: float = math.inf, waits: bool = False) -> SimpleNamespace:
     """The race on BOARD. Another car stands or drives (v cm/s) AHEAD_CM in front of ours, so many cm to the left of the middle of the road. Neither side nor v: the road is empty.
-    taken: after so many seconds a hand takes the other car away.
+    taken: after so many seconds a hand takes the other car away. waits: it stands until our nose is beside it, and only then it drives.
 
     Returns: apart (least room between the two, cm), over (so far the middle of our car came over a line, less than 0 = it stayed inside), past (at the end our middle is so far in front of the other one, cm),
     gone (cm that our car drove), v (its speed at the end), words (for the window), own_plan (it always followed the plan of the race itself)."""
@@ -187,7 +200,8 @@ def meets(side: float | None = None, v: float = 0.0, seconds: float = 5.0, taken
         out.own_plan = out.own_plan and driver.note[2] is plan
         for _ in range(round(LOOK_S / sim.STEP)):
             car = car_model.step(car, steer, gas, sim.STEP)
-        t, driver.cm, along = t + LOOK_S, driver.cm + LOOK_S * car["v"], along + LOOK_S * v
+        waits = waits and out.gone + BEGIN + NOSE_CM < along - LONG_CM / 2 + 1.0
+        t, driver.cm, along = t + LOOK_S, driver.cm + LOOK_S * car["v"], along + LOOK_S * (0.0 if waits else v)
         ours = np.array([car["x"] + sim.MIDDLE * math.cos(car["th"]), car["y"] + sim.MIDDLE * math.sin(car["th"])])
         if there:
             out.apart = min(out.apart, between(rectangle(*ours, car["th"]), other))

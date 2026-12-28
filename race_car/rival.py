@@ -956,7 +956,7 @@ class Rival:
             return self.home(W, road, None, then)
         waits = self.waiting(then, q, gap, v)
         if self.side == 0 and q.speed < CRAWL and gap < 0.0 and side is not None and abs(side - q.d) > q.half + WIDE - 0.5:      # it stands right beside us: past it on this side
-            self.side, self.bad = 1 if side > q.d else -1, 0
+            self.side, self.bad, self.out = 1 if side > q.d else -1, 0, W["i0"] + W["c"]      # out: when it drives off just then, way_past() asks for it. It was None: the program ended with an error (simulation, 28 Dec)
         if self.side == 0:
             anyway = self.plain(W, q, then)
             if anyway is not None and AGREE and self.knows(q):
