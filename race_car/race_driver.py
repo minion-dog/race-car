@@ -135,7 +135,7 @@ LATELY_CM, DASH_CM = 40.0, (10.0, 14.0)     # seen in the last so many cm of way
 AWAY_CM, AWAY, ASIDE_CM = 1.65, 0.12, 15.0  # so far beyond the line (half of its width: all of it) and it still drives away from it (sine of the angle): off the road. Or beside the road for so many cm of way and it does not come nearer
 FLOOR = 0.6                                 # in this share of the last pictures the floor has to move, else it hangs or a hand carries it: no pulling back
 FIRM, TRIES, GOOD_CM = 0.5, 3, 40.0         # it is sure of its road if so many of the dashes near the car lie where they should. Pulled back so often without so many sure cm in between: more of the same does not help
-SLOW_CM, SLOW = 45.0, 0.72                  # so far after it was pulled back it drives with only this share of the slow speed: the slower, the more tightly it turns
+SLOW_CM, SLOW = 25.0, 0.72                  # so far after it was pulled back it drives with only this share of the slow speed: the slower, the more tightly it turns. It was 45 cm: in the real first laps of 28 Dec every back-up cost 3 to 7 s, nearly all of it this crawl, long after the bend was over (road #1: 13 of 24 s)
 # a turn that does not fit in one go: the wheels are at the stop and still the car would cross the outer line. Before it is there it backs up a few cm with the wheels turned the other way: that turns it into the bend
 WIDER = 0.98                                # full left the real car turned with 17.6 cm radius (12 films of 26 Dec), what it believes is 17.2
 LOCKED_N, CROSSES, LAST_CM = 4, -1.0, 3.5   # wheels at the stop in so many pictures; its middle would come so near to the line (cm, minus = before it); so many cm before the line it has to stand
