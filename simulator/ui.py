@@ -176,3 +176,36 @@ class Button:
 
     def hit(self, event, x, y):
         return event == cv2.EVENT_LBUTTONDOWN and self.inside(x, y)
+
+
+class Strip:
+    """The keys as buttons, in a strip of their own under the picture, so they cover nothing of it: under(img, at) gives the picture with the strip, hit(event, x, y) the key that was clicked, or None"""
+    HIGH = 40
+
+    def __init__(self, keys):
+        """keys: ((code of cv2.waitKeyEx, what is written on the key, what it does), ...)"""
+        self.keys, self.wide, self.made = keys, W / len(keys), {}
+
+    def at(self, x, y):
+        """The number of the button there, or None"""
+        return min(int(x / self.wide), len(self.keys) - 1) if 0 <= x < W and H <= y < H + self.HIGH else None
+
+    def hit(self, event, x, y):
+        k = self.at(x, y)
+        return self.keys[k][0] if k is not None and event == cv2.EVENT_LBUTTONDOWN else None
+
+    def under(self, img, at=(-1, -1)):
+        near = self.at(*at)
+        if near not in self.made:
+            out = np.full((self.HIGH, W, 3), NIGHT, np.uint8)
+            for i, (_, key, what) in enumerate(self.keys):
+                x0, x1 = round(i * self.wide) + 4, round((i + 1) * self.wide) - 5
+                cv2.rectangle(out, (x0, 4), (x1, self.HIGH - 5), EDGE if i == near else PAPER, -1)
+                cv2.rectangle(out, (x0, 4), (x1, self.HIGH - 5), WHITE if i == near else EDGE, 1)
+                a, b = (cv2.getTextSize((W, H), q, (0, 0), SANS, 16, 700)[2] for q in (key, what))
+                x = (x0 + x1 - a - b - 26) // 2
+                cv2.rectangle(out, (x, 9), (x + a + 14, self.HIGH - 10), WHITE, -1)
+                text(out, key, x + 7, 26, 16, INK, 700)
+                text(out, what, x + a + 24, 26, 16, TEXT, 600)
+            self.made[near] = out
+        return np.vstack([img, self.made[near]])

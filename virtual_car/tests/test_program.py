@@ -504,10 +504,29 @@ class EndTest(unittest.TestCase):
         first = mock.Mock(side_effect=[None])
         table = mock.Mock(**{"news.return_value": None})
         calls = iter([first, *[gone] * 5])
-        with mock.patch.multiple(vc.cv2, setMouseCallback=lambda *a: next(calls)(*a), imshow=mock.Mock(), waitKey=lambda *_: -1, getWindowProperty=lambda *_: 0.0), \
+        with mock.patch.multiple(vc.cv2, setMouseCallback=lambda *a: next(calls)(*a), imshow=mock.Mock(), waitKey=lambda *_: -1, waitKeyEx=lambda *_: -1, getWindowProperty=lambda *_: 0.0), \
              mock.patch.object(vc, "Table", lambda *_: table), mock.patch.object(vc, "world_of", lambda *_: None):
             self.assertFalse(vc.play(game.Plan(), [vc.GUEST]))
         table.close.assert_called_once()
+
+    def test_tc_vir_66_keys_as_buttons(self):
+        """TC-VIR-66: every key of the game and of the first page is also a button under the picture. A click there counts once, and the car or board beside it gets nothing of it"""
+        for strip, keys in ((vc.KEYS, "wg hm\x1b"), (vc.PICKS, "\x1b\r")):
+            did = []
+            with mock.patch.multiple(vc.cv2, setMouseCallback=mock.Mock(), waitKeyEx=lambda *_: -1):
+                vc.Window.use(strip, lambda *q: did.append(q))
+                for i, k in enumerate(keys):
+                    vc.Window.mouse(vc.cv2.EVENT_LBUTTONDOWN, int((i + 0.5) * vc.W / len(keys)), vc.H + 20)
+                    self.assertEqual(vc.Window.key(1), ord(k))
+                    self.assertEqual(vc.Window.key(1), -1)
+                self.assertEqual(did, [])
+                vc.Window.mouse(vc.cv2.EVENT_LBUTTONDOWN, 300, 200)
+                self.assertEqual(len(did), 1)
+                self.assertEqual(vc.Window.key(1), -1)
+        img = vc.np.full((vc.H, vc.W, 3), 90, vc.np.uint8)
+        out = vc.KEYS.under(img)
+        self.assertEqual(out.shape, (vc.H + vc.paint.Strip.HIGH, vc.W, 3))
+        self.assertTrue((out[:vc.H] == img).all())      # nothing of the picture is covered
 
 
 class JoinTest(unittest.TestCase):

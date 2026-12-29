@@ -40,7 +40,8 @@ COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)         
 FRAME_S = 0.033                                        # one picture: the programs that drive need the PC too
 APART = int(os.environ.get("VIRTUAL_APART", "0"))      # only for tests: other addresses and ports, so they run beside an open Virtual Car
 KEYS_FROM, NEWS_FROM, OLDEST = 47400 + APART, 47500, 9 # as in join.py and phone_car.py; the first Race Car that can be plugged in like this
-KEYS = ("W", "warm-up"), ("G", "race"), ("SPACE", "stop"), ("H", "back to the start"), ("M", "menu"), ("Q", "quit")
+KEYS = paint.Strip(((ord("w"), "W", "warm-up"), (ord("g"), "G", "race"), (32, "SPACE", "stop"), (ord("h"), "H", "to the start"), (ord("m"), "M", "menu"), (27, "ESC", "close")))      # under the picture, to click on
+PICKS = paint.Strip(((27, "ESC", "close"), (13, "ENTER", "start")))
 VIEWS = ("behind", "BEHIND"), ("camera", "CAMERA"), ("above", "ABOVE")      # as in the simulator
 PANELS = (0, 0, W - SIDE, 70), (W - SIDE - 6, 0, W, H), (0, H - 104, W, H)     # there the view from above has no road
 PANELS_SIGNS = (0, 0, W - SIDE, 142), PANELS[1], (0, H - 176, W, H), (0, 0, 80, H)      # with signs round the road there has to be room for their faces
@@ -292,14 +293,6 @@ def head(out, playing):
     cv2.fillConvexPoly(out, np.array([(x + 9, base - 27), (x + 149, base - 27), (x + 140, base + 3), (x, base + 3)], np.int32), paint.NIGHT, cv2.LINE_AA)
     paint.text(out, "SIMULATION", x + 75, base - 5, 19, paint.WHITE, 700, "center", paint.ITALIC)
     if playing:
-        cv2.rectangle(out, (0, H - FOOT), (W, H), paint.NIGHT, -1)
-        u = 40 + write(out, "All cars:", 20, H - FOOT + 13, 17, paint.SOFT)
-        for key, what in KEYS:
-            wide = wide_of(key, 16) + 18
-            cv2.rectangle(out, (u, H - FOOT + 9), (u + wide, H - 10), paint.WHITE, -1)
-            write(out, key, u + wide / 2, H - FOOT + 13, 16, paint.INK, True, middle=True)
-            u += wide + 8
-            u += 28 + write(out, what, u, H - FOOT + 13, 17, paint.WHITE)
         write(out, "CLICK A CAR = ITS VIEW", W - 20, H - FOOT + 13, 17, paint.YELLOW, True, right=True)
     else:
         paint.stripe(out, 0, 82, W)
@@ -736,6 +729,37 @@ class Menu:
         return out
 
 
+class Window:
+    """The window of this program: a picture, and under it the keys as buttons"""
+    strip, at, clicked, do = None, (-1, -1), None, None
+
+    @classmethod
+    def use(cls, strip, do):
+        """do(event, x, y) gets the mouse over the picture"""
+        cls.strip, cls.do, cls.clicked = strip, staticmethod(do), None
+        cv2.setMouseCallback(TITLE, cls.mouse)
+
+    @classmethod
+    def mouse(cls, event, x, y, *_):
+        cls.at, k = (x, y), cls.strip.hit(event, x, y)
+        cls.clicked = cls.clicked if k is None else k
+        if y < H:
+            cls.do(event, x, y)
+
+    @classmethod
+    def show(cls, img):
+        cv2.imshow(TITLE, cls.strip.under(img, cls.at))
+
+    @classmethod
+    def key(cls, ms):
+        """The key that was pressed or clicked, or -1"""
+        k = cv2.waitKeyEx(ms)
+        if k == -1 and cls.clicked is not None:
+            k = cls.clicked
+        cls.clicked = None
+        return k
+
+
 def closed():
     return cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1
 
@@ -743,14 +767,12 @@ def closed():
 def choose(can, words=(), last=None):
     """The first page. words: what is already chosen on it. last: (plan, drivers) of the game before. Returns (plan, drivers, the world around the board), or None = quit"""
     menu = Menu(can).take(*last) if last else Menu(can).preset(words)
-    cv2.imshow(TITLE, menu.draw())
-    cv2.setMouseCallback(TITLE, menu.mouse)
+    Window.use(PICKS, menu.mouse)
     while True:
-        cv2.imshow(TITLE, menu.draw())
-        if not menu.key(cv2.waitKeyEx(30)) or closed():
+        Window.show(menu.draw())
+        if not menu.key(Window.key(30)) or closed():
             return None
         if menu.done:
-            cv2.setMouseCallback(TITLE, lambda *_: None)
             return (*menu.plan(), menu.stage.name if menu.stage else None)
 
 
@@ -816,7 +838,7 @@ def play(plan, who, place=None, plan_of_keys=None, whole=False):
     look, starter = Look(len(who), world), Starter(who, whole)
     if whole:
         look.go(next((i for i, d in enumerate(who) if d.name != SLOW), 0))
-    cv2.setMouseCallback(TITLE, look.mouse)
+    Window.use(KEYS, look.mouse)
     table, sheet = Table(plan, who), Sheet(plan, W - SIDE - 28, H - FOOT - 124, 20, 72)
     trails, noted, note, todo, begun = [deque(maxlen=40) for _ in who], [False] * len(who), "", list(plan_of_keys or ()), time.perf_counter()
     try:
@@ -850,8 +872,8 @@ def play(plan, who, place=None, plan_of_keys=None, whole=False):
             else:
                 img = show_game(plan, who, sheet, state, trails, note, None if flat else (world, cars))
                 look.find_spots(cars)
-            cv2.imshow(TITLE, img)
-            key = cv2.waitKey(max(int(1000 * (FRAME_S - time.perf_counter() + begin)), 1)) & 0xFF
+            Window.show(img)
+            key = Window.key(max(int(1000 * (FRAME_S - time.perf_counter() + begin)), 1)) & 0xFF
             if todo and time.perf_counter() - begun > todo[0][0]:
                 key = ord(todo.pop(0)[1])
             if closed() or key in (ord("q"), ord("Q"), 27):
@@ -881,8 +903,8 @@ def play(plan, who, place=None, plan_of_keys=None, whole=False):
                 look.key(key)
     finally:
         if not closed():                               # its X was pressed: a window that is gone has no mouse, and OpenCV would end the program with a mistake
-            cv2.setMouseCallback(TITLE, lambda *_: None)
-            cv2.imshow(TITLE, show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
+            Window.use(KEYS, lambda *_: None)
+            Window.show(show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
             cv2.waitKey(1)
         table.close()
 
@@ -920,7 +942,8 @@ def main():
     global BOARDS
     BOARDS, can = maps_of_the_simulator(), drivers()
     cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
-    cv2.imshow(TITLE, page("menu")[0])
+    Window.strip = PICKS
+    Window.show(page("menu")[0])
     cv2.moveWindow(TITLE, 0, 0)
     if stage.ready():
         stage.world3d.begin()                          # the 3D world is read while the first page is already there

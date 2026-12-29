@@ -299,5 +299,32 @@ class DriveTest(PagesTest):
                 self.assertFalse(self.camera.on)
 
 
+class StripTest(unittest.TestCase):
+    """The keys under the picture, for whoever uses only the mouse"""
+
+    def test_tc_pag_8_enter_and_escape_as_buttons(self) -> None:
+        """TC-PAG-8: ESC, SPACE and ENTER are buttons under the picture on every page. A click is that key, once; the page gets no click there, and nothing of its picture is covered."""
+        import studio
+        app = studio.App()
+        app.page = page = mock.Mock()
+        y = studio.H + ui.Strip.HIGH // 2
+        for i, k in enumerate((ui.ESC, ui.SPACE, ui.ENTER)):
+            x = int((i + 0.5) * studio.W / 3)
+            app.mouse(cv2.EVENT_LBUTTONDOWN, x, y, 0)
+            app.mouse(cv2.EVENT_LBUTTONUP, x, y, 0)
+            self.assertEqual([mock.call(k)], page.key.call_args_list)
+            page.key.reset_mock()
+        self.assertNotIn(cv2.EVENT_LBUTTONDOWN, [q.args[0] for q in page.mouse.call_args_list])
+        app.mouse(cv2.EVENT_LBUTTONDOWN, 200, 300, 0)
+        page.key.assert_not_called()
+        self.assertEqual(cv2.EVENT_LBUTTONDOWN, page.mouse.call_args.args[0])
+        img = page.draw.return_value = cv2.UMat(studio.H, studio.W, cv2.CV_8UC3, (9, 9, 9)).get()
+        with mock.patch.object(cv2, "imshow") as show:
+            app.show()
+        out = show.call_args.args[1]
+        self.assertEqual((studio.H + ui.Strip.HIGH, studio.W, 3), out.shape)
+        self.assertTrue((out[:studio.H] == img).all())
+
+
 if __name__ == "__main__":
     unittest.main()

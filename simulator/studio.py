@@ -11,6 +11,8 @@ from pathlib import Path
 
 import cv2
 
+import ui
+
 TITLE, W, H, FPS = "Race Simulator", 1280, 720, 60
 PAGES = {"start": "start_page", "maps": "maps_page", "draw": "draw_page", "drive": "drive_page", "replays": "replays_page", "play": "play_page", "extras": "extras_page", "sound": "sound_page", "settings": "settings_page", "virtual": "virtual_page"}
 TROUBLE = Path(__file__).resolve().parent / "trouble.txt"           # what went wrong, for the one who has to repair it
@@ -21,7 +23,7 @@ def free_screen():
     r = wintypes.RECT()
     if not ctypes.windll.user32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0):
         return 1.0
-    return max(min(1.0, (r.right - r.left - 16) / W, (r.bottom - r.top - 40) / H), 0.4)
+    return max(min(1.0, (r.right - r.left - 16) / W, (r.bottom - r.top - 40) / (H + ui.Strip.HIGH)), 0.4)
 
 
 class App:
@@ -31,6 +33,7 @@ class App:
 
     def __init__(self):
         self.page, self.name, self.running, self.at, self.failed = None, "", True, (0, 0), []
+        self.strip = ui.Strip(((ui.ESC, "ESC", "back"), (ui.SPACE, "SPACE", "pause"), (ui.ENTER, "ENTER", "go")))      # for whoever uses only the mouse
         self.title, self.slow, self.hidden, self.music = TITLE, False, False, None      # slow: a race is on in its own window, this one needs only four pictures a second; hidden: it is not on the screen meanwhile
         try:
             import music
@@ -83,18 +86,21 @@ class App:
 
     def mouse(self, event, x, y, flags, _=None):
         self.at = x, y
-        if self.page is not None:
+        k = self.strip.hit(event, x, y)
+        if self.page is not None and k is not None:
+            self.safe(self.page.key, k)
+        elif self.page is not None and (y < H or event != cv2.EVENT_LBUTTONDOWN):
             self.safe(self.page.mouse, event, x, y, flags)
 
     def show(self):
         img = self.safe(self.page.draw)
         if img is not None and not self.hidden:
-            cv2.imshow(TITLE, img)
+            cv2.imshow(TITLE, self.strip.under(img, self.at))
 
     def run(self, name="start"):
         cv2.namedWindow(TITLE, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO | cv2.WINDOW_GUI_NORMAL)
         k = free_screen()
-        cv2.resizeWindow(TITLE, int(W * k), int(H * k))
+        cv2.resizeWindow(TITLE, int(W * k), int((H + ui.Strip.HIGH) * k))
         self.go(name)
         self.show()
         cv2.setMouseCallback(TITLE, self.mouse)
