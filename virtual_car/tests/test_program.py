@@ -213,7 +213,7 @@ class StageTest(unittest.TestCase):
         self.assertIsNotNone(self.world.hud)
 
     def test_tc_vir_46_camera(self):
-        """TC-VIR-46: the camera view is the picture that the program of the car really gets: the other car is where the camera has it. Without a picture yet it is dark, not wrong."""
+        """TC-VIR-46: the camera view is the picture that the program of the car really gets: the other car is where the camera has it. Without a picture yet it is dark, not wrong. It may also be the very first picture of a board: the 3D world stays on."""
         for c in self.game.cars:
             c.put((400 - round(24 * c.number / self.plan.board().step)) % self.plan.board().n)
         q = self.state(1)
@@ -227,6 +227,7 @@ class StageTest(unittest.TestCase):
         want = cv2.LUT(true, self.world.tint)[:there.shape[0]]
         self.assertLess(float(np.abs(small[there].astype(int) - want[there]).mean()), 8)
         self.assertEqual(len(np.unique(self.world.camera(q["cars"][1], None))), 1)
+        self.assertNotIn("broken", vc.stage.world3d._state)
 
     def test_tc_vir_52_solid_signs(self):
         """TC-VIR-52: every sign is a solid thing: it stands on the floor, its face is as large and as high as the one that the camera of the car sees, and it shows to the front. Of the traffic light the top lamp shines at red, the middle one at yellow, the bottom one at green."""

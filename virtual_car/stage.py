@@ -195,6 +195,7 @@ class Stage:
         if self.scene is None:
             return img
         img = cv2.LUT(img, self.tint)
+        self.scene.begin(*self.start)
         self.scene.others, self.scene.stands = [], []   # the camera itself has seen them
         room, true = self.scene.sky(*axle(q), q["th"], SKY + MISTY), None
         if seen[1] is not None:                        # another car or a sign stands there: that stays as the camera has seen it

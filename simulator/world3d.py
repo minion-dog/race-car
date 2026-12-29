@@ -884,11 +884,18 @@ class Scene(car3d.Scene):
             broken(e)
             return super().behind(x, y, th, steer, trail, plan)
 
+    def begin(self, x, y, th):
+        """Before the first picture: the car and the finish line are here. draw() does this by itself, but the view of the car's own camera may come first"""
+        if self.start is None:
+            self.follow(x, y, th, 0.0, False)
+            self.start, self.line_at = (x, y, th), self.across(x, y, th)
+
     def sky(self, x, y, th, rows):
         """What the car's own camera sees of the room: the upper rows of its picture (the board below comes from the simulated camera)"""
         card = the_card()
         if card is None:
             return super().sky(x, y, th, rows)
+        self.begin(x, y, th)
         c, s = math.cos(th), math.sin(th)
         try:
             return self.shoot(card, "camera", Eye(x + 3 * c - self.middle[0], y + 3 * s - self.middle[1], 3.4, th, -0.055, 580.0, 644.0, 360.0), x, y, th, 0.0, None, None)[:rows]
