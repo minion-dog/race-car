@@ -132,6 +132,29 @@ class EyesTest(unittest.TestCase):
         self.assertIsNotNone(play.eyes.found[1])
         self.assertLess(abs(play.eyes.found[1].x - play.eyes.rest[1].x), 0.02)
 
+    def test_tc_hnd_31_hands_of_a_real_person(self) -> None:
+        """TC-HND-31: the log of 29 Dec 2026, with drawn hands. While it steers, the wheel hand goes up 13 cm beside the wheel: it has not let go. Then both hands go down, and nothing is taken for them.
+        They come back 11 cm beside the place where they were learned: 1.2 s later both are found, and each one is the right one. Before, they had to come back within 6 cm."""
+        for name, person in PERSONS.items():
+            with self.subTest(name):
+                play, seen = Play(person).learned(), []
+                look = lambda play=play, seen=seen: seen.append(play.eyes.hands[0] is not None)
+                play.go(0.5, (-21.0, -8.0, 55.0), STICK, look)
+                play.go(0.7, (-21.0, -8.0, 55.0), STICK, look)
+                self.assertTrue(all(seen), "the wheel hand is up beside the wheel, and it is seen in only %d of %d pictures" % (sum(seen), len(seen)))
+                play.go(0.3, (-20.0, 45.0, 60.0), (20.0, 45.0, 60.0))
+                wrong = []
+                play.go(1.5, None, None)
+                play.go(1.5, None, None, lambda play=play, wrong=wrong: wrong.append(play.eyes.found != [None, None]))
+                self.assertLessEqual(sum(wrong), 3, "something else is taken for the hands that are gone")
+                left, right = (WHEEL[0] - 9, WHEEL[1] + 6, WHEEL[2]), (STICK[0] + 9, STICK[1] + 6, STICK[2])
+                play.go(0.05, (left[0], 45.0, 55.0), (right[0], 45.0, 55.0))
+                play.go(0.4, left, right)
+                play.go(1.2, left, right)
+                self.assertNotIn(None, play.eyes.hands, "a hand that came back is not found")
+                for hand, true, rest, begin in zip(play.eyes.hands, (left, right), play.eyes.rest, (WHEEL, STICK)):
+                    self.assertLess(abs(hs.aside(hand.x, hand.r, rest) - (true[0] - begin[0])), 2.0)
+
     def test_tc_hnd_6_somebody_behind(self) -> None:
         """TC-HND-6: somebody with the same skin walks behind the person, once while the hands are learned and once while they drive: the hands stay where they are."""
         play = Play(dict(PERSONS["bare arms"], other=True)).learned()

@@ -222,6 +222,8 @@ EXTRAS = {
         ("Every picture is taken for one of 16:9", "../hand_steering/hand_eyes.py", [("(WIDE, int(round(WIDE * self.high)))", "(WIDE, 180)")], "TC-HND-26"),
         ("Without the car the window does not show the gear", "../hand_steering/hand_car.py", [("keys.free or not keys.road)", "keys.free)")], "TC-HND-28"),
         ("A folder in which nothing may be written ends the hands", "../hand_steering/hand_car.py", [("        except OSError: ", "        except KeyError: ")], "TC-HND-29"),
+        ("A hand that goes up beside the wheel has let go of it", "../hand_steering/hand_eyes.py", [("FAR_UP, INWARD, AGAIN = 4.0,", "FAR_UP, INWARD, AGAIN = 2.5,")], "TC-HND-31"),
+        ("A lost hand is only looked for where it was learned", "../hand_steering/hand_eyes.py", [("min(1.6 + 3 * lost, AGAIN)", "1.6")], "TC-HND-31"),
     ],
     "virtual_car": [
         ("A command with a wrong check byte is obeyed", "../virtual_car/radio.py", [(" and p[14] == p[9] ^ p[10] ^ p[11]", "")], "TC-VIR-1"),
