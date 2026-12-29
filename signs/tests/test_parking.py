@@ -190,6 +190,10 @@ class WholeDrives(unittest.TestCase):
         """TC-SGN-74: the two cars stand on the road itself, and the sign P stands behind the space, between them: it drives in just the same."""
         self.parks(4, 0.0, 6.8, sign=(10.5, 0.0))
 
+    def test_tc_sgn_76_diagonal(self):
+        """TC-SGN-76: the two cars stand diagonally, turned by 26 degrees towards the road, as in many car parks: it comes in just the same."""
+        self.parks(6, -13.0, 6.8, turn=-0.45)
+
     def test_tc_sgn_70_too_narrow(self):
         """TC-SGN-70: the space beside the road is too narrow: it says how wide it is, does not touch a car and drives on."""
         lot, d, said = self.go(5, -13.0, 4.6)
