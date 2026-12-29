@@ -6,7 +6,7 @@ The race window draws an outline around what it sees and writes its name on a pl
 |---|---|
 | another car that moves, or a yellow toy car | CAR and how far away it is |
 | anything else on the road | OBJECT: the program does not know what it is and does not guess |
-| a traffic sign | STOP, NO ENTRY, SPEED 30, SPEED 60, END OF SPEED LIMIT |
+| a traffic sign | STOP, NO ENTRY, SPEED 20 to SPEED 100, END OF SPEED LIMIT |
 | a traffic light | TRAFFIC LIGHT: RED, YELLOW or GREEN, with a ring around the lamp that is on |
 
 Every colour is also written as a word, so nobody has to tell red from green.
