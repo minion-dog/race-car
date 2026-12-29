@@ -11,22 +11,25 @@ import motion
 import options
 import world3d
 import ui
+import virtual_page
 
 ASIDE, VEIL = 250, 860                                              # so far to the right the picture is moved; from VEIL on there is only the picture (pixels)
 SHOW, SPEED = "real/easy14", 42.0                                    # the board that is shown, and how fast the car drives on it (cm/s)
 CARDS = [("extras", "RACE THE REAL CAR", "Choose the extras, then START.", "Your real car drives on the road."),
          ("maps", "DRIVE A MAP", "Choose a road, or draw your own.", "The real driving program drives it."),
-         ("replays", "PAST DRIVES", "See every drive of the real car again,", "with its speed, steering and laps.")]
+         ("replays", "PAST DRIVES", "See every drive of the real car again,", "with its speed, steering and laps."),
+         ("virtual", "VIRTUAL CAR", "Several cars at once: ghosts or a race.", "Your phone or another PC can drive too.")]
 
 
 class Page:
     def __init__(self, app, sorry=False):
         """sorry: another page has failed, say so"""
         self.app, self.scene, self.t0, self.sorry = app, None, time.perf_counter(), sorry
-        self.links, self.came = CARDS if extras_page.there() else CARDS[1:], time.perf_counter()      # alone, without the race program, the simulator has two plates
+        there = dict(extras=extras_page.there(), virtual=virtual_page.there())
+        self.links, self.came = [q for q in CARDS if there.get(q[0], True)], time.perf_counter()      # alone, without the race program and the Virtual Car, the simulator has two plates
         n = len(self.links)
-        high, step = (172, 196) if n == 2 else (122, 134)
-        self.cards = [ui.Button("", 60, 232 + step * k - 12 * (n - 2), 452, high) for k in range(n)]
+        high, step, top = {2: (172, 196, 232), 3: (122, 134, 220)}.get(n, (92, 102, 214))
+        self.cards = [ui.Button("", 60, top + step * k, 452, high) for k in range(n)]
         self.sound = ui.Button("MUSIC", 196, 640, 140, 42, size=19)
         self.bye = ui.Button("QUIT", 60, 640, 120, 42, size=19)
         self.chosen = 0
@@ -74,7 +77,8 @@ class Page:
         ui.chequers(img, 62, 134, 448, 8)
         for k, words in enumerate(("A small camera car that learns a road", "from its own camera, then races on it")):
             ui.text(img, words, 62, 178 + 24 * k, 18, ui.SOFT, 500)
-        low = self.cards[0].h < 150                                 # three plates: their words stand closer together
+        low = self.cards[0].h < 150                                 # three or four plates: their words stand closer together
+        first, second, third, big, small, box = (62, 102, 128, 42, 18, 18) if not low else (48, 77, 99, 28, 17, 18) if self.cards[0].h > 100 else (36, 59, 79, 26, 16, 12)
         for k, (place_, (_, name, one, two)) in enumerate(zip(self.cards, self.links)):
             near, key = place_.inside(*self.app.at), str(k + 1)
             b = ui.Button("", place_.x + motion.slide(time.perf_counter() - self.came, 0.09 * k), place_.y, place_.w, place_.h)      # it slides in from the left
@@ -83,11 +87,11 @@ class Page:
             y, on = b.y - (3 if near else 0), k == self.chosen
             b.plate(img, y, ui.YELLOW if on else ui.PAPER, ui.WHITE if near else None if on else ui.EDGE, 8 if near else 5)
             ink, soft = (ui.INK, ui.INK) if on else (ui.TEXT, ui.SOFT)
-            ui.text(img, name, b.x + (40 if low else 46), y + (48 if low else 62), 28 if low else 42, ink, 700, face=ui.ITALIC)
-            ui.text(img, one, b.x + 34, y + (77 if low else 102), 17 if low else 18, soft, 550)
-            ui.text(img, two, b.x + 29, y + (99 if low else 128), 17 if low else 18, soft, 550)
-            cv2.rectangle(img, (b.x + b.w - 60, y + 18), (b.x + b.w - 30, y + 48), ink, 2, cv2.LINE_AA)
-            ui.text(img, key, b.x + b.w - 45, y + 41, 21, ink, 700, "center")
+            ui.text(img, name, b.x + (40 if low else 46), y + first, big, ink, 700, face=ui.ITALIC)
+            ui.text(img, one, b.x + 34, y + second, small, soft, 550)
+            ui.text(img, two, b.x + 29, y + third, small, soft, 550)
+            cv2.rectangle(img, (b.x + b.w - 60, y + box), (b.x + b.w - 30, y + box + 30), ink, 2, cv2.LINE_AA)
+            ui.text(img, key, b.x + b.w - 45, y + box + 23, 21, ink, 700, "center")
         self.bye.draw(img, self.app.at)
         self.sound.draw(img, self.app.at)
         ui.text(img, "1 to %d = plates" % len(self.links), 350, 658, 15, ui.SOFT, 500)

@@ -13,6 +13,7 @@ Start: double-click `simulator/Race Simulator.bat`. Results in it are results of
 - **Drive a map:** the real driving program (`simulator/program`, the same files as in `race_car/`, now Race Car 27; `TC-COD-11` checks it) sees only the picture of a simulated camera. It learns the road in one lap, then races for 60 seconds. A visitor can also drive with the arrow keys or the mouse.
 - **Draw your own road** with the mouse.
 - **Past drives:** plays the recordings of the real car. The small map shows where the car *believed* it was.
+- **Virtual Car:** up to four simulated cars on one board, as ghosts or in a race. Race Cars drive them, or you, a phone, another PC. It has [a window of its own](../virtual_car/README.md); when it is closed, the opening page comes back.
 - **The bar at the top:** how much of the way of a 60-second race is done.
 - **Three views:** from behind, the car's own camera, from above.
 

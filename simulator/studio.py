@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 
 TITLE, W, H, FPS = "Race Simulator", 1280, 720, 60
-PAGES = {"start": "start_page", "maps": "maps_page", "draw": "draw_page", "drive": "drive_page", "replays": "replays_page", "play": "play_page", "extras": "extras_page", "sound": "sound_page"}
+PAGES = {"start": "start_page", "maps": "maps_page", "draw": "draw_page", "drive": "drive_page", "replays": "replays_page", "play": "play_page", "extras": "extras_page", "sound": "sound_page", "virtual": "virtual_page"}
 TROUBLE = Path(__file__).resolve().parent / "trouble.txt"           # what went wrong, for the one who has to repair it
 
 

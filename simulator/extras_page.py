@@ -52,11 +52,14 @@ class Page:
     def go(self):
         self.S.save(self.page.q)
         more = [q for q in os.environ.get("RACE_ARGS", "").split("|") if q]      # only for testing
-        words, folder, env = self.S.command(self.page.q, more)
-        self.old = windows()
+        self.open(*self.S.command(self.page.q, more), LOG)
+
+    def open(self, words, folder, env, file):
+        """Starts a program that has a window of its own. What it says goes into the file"""
+        self.old, self.file = windows(), file
         self.mine = next((h for h, title in self.old.items() if title == self.app.title), None)
         try:
-            self.log = open(LOG, "w", encoding="utf-8")
+            self.log = open(file, "w", encoding="utf-8")
             self.race = subprocess.Popen(words, cwd=folder, env=dict(env, PYTHONIOENCODING="utf-8"), stdout=self.log, stderr=subprocess.STDOUT)
         except OSError as e:
             self.over("The race could not be started (%s)." % type(e).__name__)
@@ -65,13 +68,17 @@ class Page:
 
     def over(self, say=""):
         """Back to the switches, with the last choice"""
+        self.back()
+        self.page = self.S.Page(self.S.load(), say, "BACK", motion.floor)
+
+    def back(self):
+        """The other window is closed, this one comes back"""
         if self.log:
             self.log.close()
         if self.mine and self.step == "racing":
             u.ShowWindow(wintypes.HWND(self.mine), 9)
             u.SetForegroundWindow(wintypes.HWND(self.mine))
         self.app.slow, self.race, self.step, self.log = False, None, "choose", None
-        self.page = self.S.Page(self.S.load(), say, "BACK", motion.floor)
 
     def look(self):
         """How is the race?"""
@@ -80,7 +87,7 @@ class Page:
             say = ""
             if code:
                 try:
-                    said = [q.strip() for q in LOG.read_text(encoding="utf-8", errors="replace").splitlines() if q.strip()]
+                    said = [q.strip() for q in self.file.read_text(encoding="utf-8", errors="replace").splitlines() if q.strip()]
                 except OSError:
                     said = []
                 say = "The race stopped with a mistake: " + (said[-1] if said else "code %d" % code)
@@ -99,13 +106,17 @@ class Page:
         if self.step == "choose":
             self.page.at = self.app.at
             return self.page.draw()
-        img = motion.floor() if self.step != "racing" else ui.floor().copy()
         on = [words for k, words, _ in self.S.EXTRAS if k in self.page.q["on"]] if self.page.q["driver"] == "program" else []
+        return self.wait("THE RACE", "ON: " + ", ".join(on) if on else next(q[1] for q in self.S.DRIVERS if q[0] == self.page.q["driver"]), "Close the race window and you are back here.")
+
+    def wait(self, what, line, end):
+        """The picture as long as the other window comes or is open"""
+        img = motion.floor() if self.step != "racing" else ui.floor().copy()
         ui.sheet(img, 240, 220, 800, 280, ui.PAPER, 8)
         ui.chequers(img, 240, 220, 800, 10)
-        ui.italic(img, "THE RACE IS OPEN" if self.step == "racing" else "THE RACE IS STARTING", 640, 316, 50, align="center")
-        ui.text(img, "ON: " + ", ".join(on) if on else next(q[1] for q in self.S.DRIVERS if q[0] == self.page.q["driver"]), 640, 366, 20, ui.SOFT, 550, "center")
-        ui.text(img, "Close the race window and you are back here." if self.step == "racing" else "Its window comes in a few seconds.", 640, 404, 20, ui.TEXT, 550, "center")
+        ui.italic(img, what + (" IS OPEN" if self.step == "racing" else " IS STARTING"), 640, 316, 50, align="center")
+        ui.text(img, line, 640, 366, 20, ui.SOFT, 550, "center")
+        ui.text(img, end if self.step == "racing" else "Its window comes in a few seconds.", 640, 404, 20, ui.TEXT, 550, "center")
         if self.step != "racing":
             f = (time.perf_counter() - self.t) * 0.7 % 1.0          # a small car drives along until the window is there
             ui.sheet(img, 320, 446, 640, 6, ui.EDGE, 1)
