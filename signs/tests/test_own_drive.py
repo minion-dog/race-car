@@ -64,6 +64,30 @@ class OwnDrive(unittest.TestCase):
             self.assertLess(abs(places[-1]), 5.0, (name, places))
             self.assertEqual(cm > 90.0, name == "stop")
 
+    def test_tc_sgn_58_as_big_as_the_last_one(self):
+        """TC-SGN-58: a sign is most likely as big as the last one of its kind. So the car knows its size after a few looks, also when it hardly moves. Is it another one, twice or half as big, then the looks win. A new road: all is forgotten."""
+        def drive_on(D, size, upto):                       # past a sign of this size (cm) that stands 10 cm beside a straight road. What the car believes, from look to look
+            out, card = [], None
+            for x in np.arange(0.0, upto, 1.6):
+                far = math.hypot(55.0 - x, 10.0)
+                seen = SimpleNamespace(ahead=(55.0 - x) * 6 / size, left=60 / size, card=6.0, name="no_entry", up=8.0, box=(300, 100, 290 * size / far, 290 * size / far))
+                D.pose = (float(x), 0.0, 0.0)
+                card = D.remember(seen, float(x))
+                out.append(card.size)
+            D.cards = []
+            return out
+        D = OnTheRoad()
+        first = drive_on(D, 4.0, 40.0)
+        self.assertAlmostEqual(first[-1], 4.0, delta=0.2)
+        again = drive_on(D, 4.0, 40.0)
+        self.assertLess(sum(q is None for q in again), sum(q is None for q in first))
+        for size in (8.0, 2.0):
+            other = drive_on(D, size, 44.0)
+            self.assertAlmostEqual(other[-1], size, delta=0.08 * size)
+            drive_on(D, 4.0, 44.0)
+        D.forget(road=True)
+        self.assertEqual(D.sizes, {})
+
 
 if __name__ == "__main__":
     unittest.main()

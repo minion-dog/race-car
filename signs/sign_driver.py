@@ -32,6 +32,7 @@ KEPT_S = 0.8                                               # a sign that was rea
 SAME_WAY, SAME_BIG = 0.16, 1.45                            # two looks at one sign: the direction differs by less than this (rad), and one is at most so many times as big as the other
 EVERY, LOOKS_KEPT = 0.8, 14                                # its real size: a look every so many cm of our drive, the last so many of them
 ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.06            # how wrong a look is: its height (a share of it, and pixels), its direction (rad; the car does not know its own heading better)
+LIKE_BEFORE = 0.25                                         # a sign is most likely as big as the last one of its kind, to this share of it: that helps where there is little time to measure
 KNOWN = 0.16                                               # its size is known when it is not more unsure than this (a share of it)
 SIZES, TALLEST = (0.7, 12.0), 14.0                         # a sign for our car is so big (cm), and its middle is at most so high above the floor (cm): else it hangs on a wall far away
 SMALLEST = 1.5                                             # smaller than this (cm) no sign is that the car remembers: then this is another one, further away
@@ -52,7 +53,8 @@ class Card:
 
     count = 0
 
-    def __init__(self, x, y):
+    def __init__(self, x, y, before=None):
+        self.before, self.sure = before, False             # how big the last sign of this kind was (cm); is its own size known well?
         self.x, self.y, self.up, self.slim, self.t, self.on = x, y, 0.0, 1.0, 0.0, 0.0      # cm ahead, cm to the left, its middle above the floor, how narrow it looks from the side, read when, 1 = it stands on the road
         self.far, self.big, self.size, self.looks = 1.0, 1.0, None, deque(maxlen=LOOKS_KEPT)      # so many times its own height away from the lens; how high it is in the picture (pixels); its real height (cm), None = not known yet; the looks for that
         Card.count += 1
@@ -90,6 +92,8 @@ class Card:
         if len(self.looks) < 3:
             return
         rows, right = [], []
+        if self.before:
+            rows, right = [(0.0, 0.0, 1 / LIKE_BEFORE)], [self.before / LIKE_BEFORE]
         for x, y, way, far, big in self.looks:
             c, s = math.cos(way), math.sin(way)
             along, across = 1 / (far * (ERR_BIG + ERR_BIG_PX / big)), 1 / (far * ERR_WAY)
@@ -101,9 +105,10 @@ class Card:
         except np.linalg.LinAlgError:
             return
         size, wrong = float((doubt @ (A.T @ b))[2]), math.sqrt(max(float(doubt[2, 2]), 0.0))
+        self.sure = wrong < KNOWN / 2
         if size > 0 and wrong < KNOWN:
             self.size = size
-        elif size <= 0 and wrong < KNOWN / 2:
+        elif size <= 0 and self.sure:
             self.size = 99.0                               # it does not come nearer at all: it is far away
 
     def counts(self, seen):
@@ -130,7 +135,7 @@ class SignDriver(RaceDriver):
         self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
         self.pose, self.t_obeyed = (0.0, 0.0, 0.0), None     # our own drive, added up: x, y (cm), heading (rad); when the last picture was looked at
-        self.places = Places()                             # where signs stood in the last lap
+        self.places, self.sizes = Places(), {}             # where signs stood in the last lap; how big the last sign of every kind was (cm)
         self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
         super().__init__(*args, **more)
         self.reader = Reader(LENS)
@@ -138,6 +143,7 @@ class SignDriver(RaceDriver):
 
     def forget(self, road=True):
         self.places = Places() if road else self.places.again(self.cm)       # the road stays known: so do the places of the signs, also from the warm-up lap into the race
+        self.sizes = {} if road else self.sizes
         self.rules, self.signs, self.cards = Rules(self.places), [], []
         super().forget(road)
 
@@ -209,9 +215,11 @@ class SignDriver(RaceDriver):
         way, big = math.atan2(seen.left, seen.ahead), float(seen.box[3])
         near = min((q for q in self.cards if q.t < t), key=lambda q: abs(math.atan2(q.y, q.x - AHEAD) - way), default=None)
         if near is None or abs(math.atan2(near.y, near.x - AHEAD) - way) > SAME_WAY or not 1 / SAME_BIG < big / near.big < SAME_BIG:
-            near = Card(seen.ahead + AHEAD, seen.left)
+            near = Card(seen.ahead + AHEAD, seen.left, self.sizes.get(seen.name))
             self.cards.append(near)
         near.look(seen, t, self.pose)
+        if near.sure and SIZES[0] < near.size < SIZES[1]:
+            self.sizes[near.name] = near.size
         return near
 
     def beside_the_road(self, cards, turn, gone):
