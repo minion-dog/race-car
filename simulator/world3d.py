@@ -11,6 +11,7 @@ import math
 import threading
 import time
 import weakref
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -258,6 +259,7 @@ class Card:
         self.place, self.parts, self.base, self.wide, self.outdoor, self.patch = None, self.d["room_parts"].tolist(), light, 1200.0, 0.0, None      # what stands around: the room, or a place outside
         self.indoors = dict(room=self.room, outside=self.outside, parts=self.parts, sun=self.sun, sun_light=self.sun_light, low=self.low, high=self.high, mean=self.mean, base=light, wide=1200.0, outdoor=0.0, patch=None)
         self.made = {}
+        self.paints = {None: self.car}
         self.car_at, self.car_big, self.car_sun = (1e4, 1e4, 1.0, 0.0), 1.0, np.eye(4)
         self.board, self.paper = (9e3, 9e3, 9e3 + 1, 9e3 + 1), (0.8, 0.8, 0.8)
         self.crowd, self.crowds = None, {}                                                         # what stands around the board outside, as one mesh; the last ones that were on the card
@@ -626,6 +628,16 @@ class Card:
         gl.BindTexture(TEX, self.floor_light)
         gl.TexSubImage2D(TEX, 0, 0, 0, 512, 512, RGB, FLOAT, address(np.ascontiguousarray(light)))
 
+    def car_painted(self, color):
+        """The car in another paint (red, green, blue, 0-255 as on the screen; None = its own yellow). Every paint is made once"""
+        if color not in self.paints:
+            v = self.d["car_v"].view(VERTEX).reshape(-1).copy()
+            r, g, b = v["color"][:, :3].astype(float).T
+            paint = (r > 40) & (g > 0.55 * r) & (g < 0.9 * r) & (b < 0.4 * r)                      # what is yellow on it
+            v["color"][paint, :3] = np.clip(np.asarray(color, float) * (r[paint] / 251)[:, None], 0, 255)
+            self.paints[color] = Mesh(self.gl, v, self.d["car_i"], float(self.d["car_unit"]))
+        return self.paints[color]
+
     def car_parts(self, body, steer, roll):
         """Every part of the car with its place: the body, then the wheels, which turn"""
         for (first, count), k in zip(self.d["car_parts"].tolist(), range(-1, 4)):
@@ -762,6 +774,7 @@ class Scene(car3d.Scene):
         super().__init__(board)
         self.world = WORLDS[getattr(board, "world", 0) % len(WORLDS)]                              # which room it is (worlds.py)
         self.cloud, self.owed, self.puff_at, self.dice = np.zeros((0, 9)), 0.0, 0.0, np.random.default_rng(3)      # smoke, dust or snow behind the wheels
+        self.paint, self.others, self.big, self.eyes = None, [], 1.0, deque(maxlen=LATE + 1)      # its paint; more cars: (x, y, heading, steer, turn of the wheels, paint, their way or None); the cameras of the last pictures
         self.aside = 0                                                                           # so many pixels further to the right is the car (for a page with something on the left)
         self.around, self.crowds = self.things_around(), {}
         self.middle, self.on_card, self.before, self.lean, self.dip, self.pace, self.seen_at = (self.lo + self.hi) / 2, None, None, 0.0, 0.0, None, 0.0
@@ -920,6 +933,7 @@ class Scene(car3d.Scene):
         if not low:
             scale = eye.f / float((np.array([x - m[0], y - m[1], 0]) - eye.at) @ eye.turn[2])
             big = max(44 / 7 / scale, 1.0)
+        self.big, card.car = big, card.car_painted(self.paint)
         lean, dip = self.body(self.slow, th, steer) if low else (0.0, 0.0)
         card.ground_pose = pose(x - m[0], y - m[1], th, big)
         body, roll = pose(x - m[0], y - m[1], th, big, 0.0, lean, dip), self.roll
@@ -967,12 +981,19 @@ class Scene(car3d.Scene):
         # 4: the driven way and the planned path, painted on the paper
         gl.Enable(BLEND)
         gl.BlendFuncSeparate(0x0302, 0x0303, 0, 1)
+        ours, lies = card.ground_pose, np.linalg.inv(M).T @ (0, 0, 1, -0.08)                     # the plane of the paper in the picture
+        lies = -0.5 * lies / lies[2]
+        lies = 2 * lies[0] / W, 2 * lies[1] / H, 0.5 + lies[3] - lies[0] - lies[1]
         if flag is not None:                                                                     # its shadow: every place only once, because the first piece there writes how near it is
-            card.p["fall"](view=M, unit=card.flag.unit, sun=card.sun, patchWide=card.wide)
+            card.p["fall"](view=M, paper=lies, model=np.eye(4), unit=card.flag.unit, sun=card.sun, patchWide=card.wide, least=0.0)
             card.flag.draw()
+        for ox, oy, turn, wheel, turned, *_ in self.others:
+            card.ground_pose = pose(ox - m[0], oy - m[1], turn, big)
+            card.draw_car(card.p["fall"](view=M, paper=lies, unit=card.car.unit, sun=card.sun, patchWide=card.wide, least=0.4), card.ground_pose, wheel, turned)
+        card.ground_pose = ours
         gl.DepthMask(0)
         card.show("roomMap", card.thing_map)
-        for way, color, wide, z, dashes in ((trail, BLUE, 0.30, 0.10, False), (plan, ORANGE, 0.26, 0.12, True)):
+        for way, color, wide, z, dashes in ((trail, self.way_color(self.paint), 0.30, 0.10, False), (plan, ORANGE, 0.26, 0.12, True), *self.others_ways()):
             q = self.strip_of(eye, way, wide, z, dashes) if way is not None else None
             if q is not None and len(q):
                 card.p["ground"](kind=2, color=color)
@@ -993,6 +1014,9 @@ class Scene(car3d.Scene):
         self.before = (M, now, eye.at) if low and not own else None
         card.finish((0.35 if own else LENS if low else 0.0) * self.world.get("lens", 1.0), shutter, back)
         out = card.picture((id(self), view))
+        if self.eyes and self.eyes[-1][0] != view:
+            self.eyes.clear()
+        self.eyes.append((view, eye))
         gl.check("in a picture")
         return out
 
@@ -1002,6 +1026,11 @@ class Scene(car3d.Scene):
         card.light(p, eye)
         if with_car:
             card.draw_car(p, body, steer, roll)
+        ours = card.ground_pose, card.car
+        for x, y, th, steer, roll, paint, _ in self.others:
+            card.ground_pose, card.car = pose(x - self.middle[0], y - self.middle[1], th, self.big), card.car_painted(paint)
+            card.draw_car(p, card.ground_pose, steer, roll)
+        card.ground_pose, card.car = ours
         if card.lies:
             p(unit=card.things.unit, kind=2)
             card.draw_things(p)
@@ -1011,6 +1040,16 @@ class Scene(car3d.Scene):
             card.flag.draw()
 
     # ---- things that are new in every picture
+    def way_color(self, paint):
+        """The driven way: blue when there is one car, in the paint of its car when there are several"""
+        return tuple(linear((paint or (236, 176, 20))[::-1])) if self.others or paint else BLUE
+
+    def others_ways(self):
+        """What the other cars leave on the paper: their driven way"""
+        for *_, paint, way in self.others:
+            if way is not None and len(way) > 1:
+                yield way, self.way_color(paint), 0.30, 0.10, False
+
     def puffs(self, eye, x, y, th, steer):
         """Small clouds behind the back wheels: more of them the faster the car is and the more it steers. They grow, rise a little and fade"""
         now, rng = time.perf_counter(), self.dice

@@ -662,13 +662,14 @@ SHADOW = r"""#version 330 core
 void main(){}
 """
 FALL_VERTEX = r"""#version 330 core
-// the shadow of the flag: its corners pushed along the light down to the paper
-layout(location=0) in vec4 aPos; uniform mat4 view; uniform float unit; uniform vec3 sun; out vec2 P;
-void main(){ vec3 p = aPos.xyz*unit; p.xy -= sun.xy*max(p.z-.08,0.)/sun.z; P = p.xy; gl_Position = view*vec4(p.xy,.08,1.); }
+// the shadow of the flag and of the other cars: their corners pushed along the light down to the paper
+layout(location=0) in vec4 aPos; uniform mat4 view, model; uniform float unit; uniform vec3 sun; out vec2 P;
+void main(){ vec3 p = (model*vec4(aPos.xyz*unit,1.)).xyz; p.xy -= sun.xy*max(p.z-.08,0.)/sun.z; P = p.xy; gl_Position = view*vec4(p.xy,.08,1.); }
 """
 FALL = r"""#version 330 core
-in vec2 P; out vec4 outColor; uniform sampler2D sunPatch; uniform float patchWide;
-void main(){ outColor = vec4(0,0,0,.50*texture(sunPatch, P/patchWide+.5).r); }
+in vec2 P; out vec4 outColor; uniform sampler2D sunPatch; uniform float patchWide, least; uniform vec3 paper;               // least: so dark is it where no sun comes, too
+// paper: how near the paper is at this place of the picture. Every piece there says exactly the same number, so only the first one makes it darker
+void main(){ gl_FragDepth = dot(paper, vec3(gl_FragCoord.xy, 1.)); outColor = vec4(0,0,0,.50*max(texture(sunPatch, P/patchWide+.5).r, least)); }
 """
 
 PATCH = r"""#version 330 core

@@ -108,6 +108,169 @@ class PageTest(unittest.TestCase):
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
 
 
+class StageTest(unittest.TestCase):
+    """The 3D world of the simulator around the virtual cars. Only pictures: nothing here moves a car"""
+
+    @classmethod
+    def setUpClass(cls):
+        world = vc.stage.world3d
+        if not vc.stage.ready():
+            raise unittest.SkipTest("the folder simulator/ is not there")
+        world.load()
+        while not world.prepare(1.0):
+            pass
+        if "broken" in world._state:
+            raise unittest.SkipTest("no graphics card with OpenGL 3.3")
+        cls.who = [vc.Driver("Race Car 27"), vc.Driver("Race Car 25"), vc.Driver(vc.SLOW), vc.Driver(vc.HANDS)]
+
+    def setUp(self):
+        self.plan = game.Plan(shape="bean", number=7, race=True, what="signs", cars=4)
+        self.game = game.Game(self.plan)
+        self.world = vc.world_of(self.plan)
+        self.look = vc.Look(4, self.world)
+
+    def state(self, me=None):
+        s = self.game.state()
+        s.update(watched=[True] * 4, ready=True, trouble=[], seen=None)
+        if me is not None:
+            c = self.game.cars[me]
+            eye = vc.stage.car_view.Eye(self.plan, me)
+            jpeg = eye.see(self.game.t, c.pose(), self.game.seen_by(c))
+            s["seen"] = jpeg, eye.over[:vc.stage.car_view.UPPER].tobytes() if eye.over is not None and eye.over.any() else None
+        return s
+
+    def picture(self, view, me=0, times=4):
+        """The card gives the picture of a few draws before, so it is drawn until it stands still"""
+        self.look.view, self.look.me = view, me
+        s = self.state(me if view == "camera" else None)
+        for _ in range(times):
+            if view == "above":
+                out = vc.show_game(self.plan, self.who, None, s, [[]] * 4, "", (self.world, s["cars"]))
+                self.look.find_spots(s["cars"])
+            else:
+                out = self.look.draw(self.plan, self.who, s, s["cars"], [[]] * 4, "", "RACE", 0.0)
+        return out, s
+
+    def test_tc_vir_43_from_above(self):
+        """TC-VIR-43: from above every car stands in the 3D picture where the game has it, in its own paint, no part of the road lies under the tables, and no sign covers a car."""
+        img, s = self.picture("above")
+        self.assertEqual(img.shape, (vc.H, vc.W, 3))
+        found = []
+        for i, q in enumerate(s["cars"]):
+            (u, v), _ = self.world.dot(q["x"], q["y"], 2.0)
+            part = img[int(v) - 16:int(v) + 17, int(u) - 24:int(u) + 25].reshape(-1, 3).astype(int)
+            b, g, r = part.T
+            found.append([int(q.sum()) for q in ((r > 150) & (g > 110) & (b < 90), (r > 130) & (g < 80) & (b < 80), (b > 130) & (r < 90))])
+        self.assertGreater(found[0][0], 60)
+        self.assertGreater(found[1][1], 60)
+        self.assertGreater(found[2][2], 60)
+        self.assertLess(max(found[0][1], found[1][0], found[3][0], found[3][1], found[3][2]), 40)
+        board = self.plan.board()
+        for side in (board.left, board.right):
+            at = np.array([self.world.dot(*p)[0] for p in side[::15]])
+            self.assertTrue((at[:, 0] > 0).all() and (at[:, 0] < vc.W - vc.SIDE).all() and (at[:, 1] > 66).all() and (at[:, 1] < vc.H - vc.FOOT).all())
+
+    def test_tc_vir_44_click(self):
+        """TC-VIR-44: a click on a car shows it from behind, a click on its table too; the buttons change the view and the car, 0 goes round, and nothing else is clicked by accident."""
+        _, s = self.picture("above")
+        click = lambda x, y: self.look.mouse(cv2.EVENT_LBUTTONDOWN, int(x), int(y))
+        (u, v), _ = self.world.dot(s["cars"][2]["x"], s["cars"][2]["y"], 1.5)
+        click(400, 330)
+        self.assertEqual(self.look.view, "above")
+        click(u, v)
+        self.assertEqual((self.look.view, self.look.me), ("behind", 2))
+        click(470, 694)
+        self.assertEqual(self.look.view, "camera")
+        click(658, 694)
+        self.assertEqual((self.look.view, self.look.me), ("camera", 0))
+        click(570, 694)
+        self.assertEqual(self.look.view, "above")
+        click(vc.W - 100, 26 + 158 + 60)
+        self.assertEqual((self.look.view, self.look.me), ("behind", 1))
+        got = []
+        for _ in range(3):
+            self.look.key(ord("0"))
+            got.append(self.look.view)
+        self.assertEqual(got, ["camera", "above", "behind"])
+        self.look.key(ord("4"))
+        self.assertEqual(self.look.me, 3)
+        small = vc.Look(2, self.world)
+        small.key(ord("4"))
+        self.assertEqual((small.view, small.me), ("above", 0))
+        name = self.world.name
+        self.look.key(ord("v"))
+        self.assertNotEqual(self.world.name, name)
+
+    def test_tc_vir_45_behind(self):
+        """TC-VIR-45: from behind one sees one's own car in its paint and the car in front of it, with the instruments of the simulator."""
+        for c in self.game.cars:
+            c.put((400 - round(24 * c.number / self.plan.board().step)) % self.plan.board().n)
+        img, _ = self.picture("behind", 1)
+        b, g, r = (img[480:630, 550:740].reshape(-1, 3).astype(int)).T
+        self.assertGreater(int(((r > 150) & (g < 90) & (b < 90)).sum()), 2000)
+        b, g, r = (img[240:480, 400:900].reshape(-1, 3).astype(int)).T
+        self.assertGreater(int(((r > 170) & (g > 130) & (b < 90)).sum()), 150)
+        self.assertIsNotNone(self.world.hud)
+
+    def test_tc_vir_46_camera(self):
+        """TC-VIR-46: the camera view is the picture that the program of the car really gets: the other car is where the camera has it. Without a picture yet it is dark, not wrong."""
+        for c in self.game.cars:
+            c.put((400 - round(24 * c.number / self.plan.board().step)) % self.plan.board().n)
+        q = self.state(1)
+        true = cv2.imdecode(np.frombuffer(q["seen"][0], np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(q["seen"][1])
+        out = self.world.camera(q["cars"][1], q["seen"])
+        there = np.frombuffer(q["seen"][1], np.uint8).reshape(-1, true.shape[1]) > 250
+        there = cv2.erode(there.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+        self.assertGreater(int(there.sum()), 200)
+        small = cv2.resize(out, (true.shape[1], true.shape[0]), interpolation=cv2.INTER_AREA)[:there.shape[0]]
+        want = cv2.LUT(true, self.world.tint)[:there.shape[0]]
+        self.assertLess(float(np.abs(small[there].astype(int) - want[there]).mean()), 8)
+        self.assertEqual(len(np.unique(self.world.camera(q["cars"][1], None))), 1)
+
+    def test_tc_vir_47_smooth(self):
+        """TC-VIR-47: between two states a car goes on evenly, over the end of the circle too; a car that was put back to the start jumps there at once."""
+        smooth, seen = vc.stage.Smooth(), []
+        for k in range(20):
+            smooth.add(dict(t=k * 0.04, cars=[dict(x=2.0 * k, y=0.0, v=50.0, th=3.1 + 0.01 * k)]), 100 + k * 0.04)
+            seen += [smooth.cars(100 + k * 0.04 + d)[0]["x"] for d in (0.0, 0.02)]
+        steps = np.diff(seen[10:])
+        self.assertLess(steps.max() - steps.min(), 0.2)
+        self.assertAlmostEqual(steps.mean(), 1.0, delta=0.05)
+        smooth.add(dict(t=0.8, cars=[dict(x=500.0, y=0.0, v=0.0, th=0.0)]), 100.8)
+        self.assertEqual(smooth.cars(100.8 + 0.03)[0]["x"], 500.0)
+        smooth.add(dict(t=0.0, cars=[dict(x=1.0, y=0.0, v=0.0, th=0.0)]), 101)
+        self.assertEqual(smooth.cars(101)[0]["x"], 1.0)
+
+    def test_tc_vir_48_without(self):
+        """TC-VIR-48: without the folder of the simulator, or when the card cannot do it, there is the flat board and the game goes on. With QR cards there is no road, and only the camera view."""
+        with mock.patch.object(vc.stage, "ready", lambda: False):
+            self.assertIsNone(vc.world_of(self.plan))
+        with mock.patch.object(vc.stage, "Stage", side_effect=RuntimeError("no")), mock.patch("sys.stderr"):
+            self.assertIsNone(vc.world_of(self.plan))
+        flat = vc.Look(4, None)
+        flat.find_spots(self.state()["cars"])
+        flat.mouse(cv2.EVENT_LBUTTONDOWN, vc.W - 100, 60)
+        self.assertEqual(flat.view, "above")
+        sheet = vc.Sheet(self.plan, vc.W - vc.SIDE - 28, vc.H - vc.FOOT - 124, 20, 72)
+        self.assertEqual(vc.show_game(self.plan, self.who, sheet, self.state(), [[]] * 4, "").shape, (vc.H, vc.W, 3))
+        cards = game.Plan(what="qr", cars=1)
+        world = vc.world_of(cards)
+        self.assertIsNone(world.scene)
+        q = game.Game(cards).state()
+        self.assertEqual(world.follow("behind", 0, q["cars"], [[]], 0.0, None, vc.values(cards, self.who[:1], q["cars"], 0, "RACE", 0.0)).shape, (vc.H, vc.W, 3))
+
+    def test_tc_vir_49_hands(self):
+        """TC-VIR-49: the hands in front of the webcam can drive a virtual car: they are in the list, the word for a start is hands, their window is large enough to see oneself, and the instruments say YOU DRIVE."""
+        self.assertIn(vc.HANDS, [d.name for d in vc.drivers()])
+        file = next(d.file for d in vc.drivers() if d.name == vc.HANDS)
+        self.assertEqual((file.name, file.exists()), ("hand_car.py", True))
+        plan, who = vc.from_words(["race", "hands", "27"], self.who)
+        self.assertEqual([d.name for d in who], [vc.HANDS, "Race Car 27"])
+        cars = [dict(q, moving=True) for q in self.state()["cars"]]
+        self.assertEqual([vc.values(self.plan, self.who, cars, i, "WARM-UP", 0.0)["word"] for i in (0, 3)], ["WARM-UP", "YOU DRIVE"])
+
+
 class KeysTest(unittest.TestCase):
     """The keys of the game's window go to all programs"""
 

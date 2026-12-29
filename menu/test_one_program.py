@@ -68,7 +68,7 @@ class OneProgramTest(unittest.TestCase):
         new = self.folder / "Race_Car_99_Full"
         pack.pack(ROOT / "race_car", new, ROOT / "simulator")
         can = self.run_in(new / "virtual_car", DRAWS % VERSION)[0].split("|")
-        self.assertEqual(can, ["Race Car " + VERSION, "A slow car, to overtake", "You, with the arrow keys", "A phone, by QR code", "Race Car that obeys signs", "QR Bridges", "Another PC"])
+        self.assertEqual(can, ["Race Car " + VERSION, "A slow car, to overtake", "You, with the arrow keys", "You, with your hands", "A phone, by QR code", "Race Car that obeys signs", "QR Bridges", "Another PC"])
         self.assertEqual(self.run_in(new / "simulator", PLATES)[:2], ["extras maps replays virtual fits", "extras maps replays fits"])
         wrong = [q.relative_to(new).as_posix() for q in new.rglob("*") if q.name.lower() in ("drives", "logs", "results.csv", "tests", "__pycache__", "last_run.txt", "settings.json") or q.name.startswith("test_")]
         self.assertEqual(wrong, [])

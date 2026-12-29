@@ -57,7 +57,7 @@ program = rc if FILE.stem == "race_car" else importlib.import_module(FILE.stem)
 rc.TITLE = "%s (car %d, SIMULATION)" % (rc.TITLE, NUMBER)
 if getattr(program, "TITLE", None) and program is not rc:
     program.TITLE = rc.TITLE
-rc.HERE = Path(os.environ.get("VIRTUAL_DRIVES") or HERE / "drives") / ("%s_car_%d" % (rc.TITLE.split(" (")[0].replace(" ", "_"), NUMBER))
+rc.HERE = program.HERE = Path(os.environ.get("VIRTUAL_DRIVES") or HERE / "drives") / ("%s_car_%d" % (rc.TITLE.split(" (")[0].replace(" ", "_"), NUMBER))
 
 
 def loud(driver):
@@ -103,8 +103,12 @@ class Window:
         self.ears = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.ears.bind(("127.0.0.1", KEYS + NUMBER))
         self.ears.setblocking(False)
-        self.show, self.key, self.placed = cv2.imshow, cv2.waitKey, False
-        cv2.imshow, cv2.waitKey = self.imshow, self.wait
+        self.show, self.key, self.click, self.placed = cv2.imshow, cv2.waitKey, cv2.setMouseCallback, False
+        cv2.imshow, cv2.waitKey, cv2.setMouseCallback = self.imshow, self.wait, self.mouse
+
+    def mouse(self, title, do, *more):
+        """The window is smaller than the program thinks: a click counts where it is in the program's own picture"""
+        self.click(title, lambda event, x, y, *rest: do(event, int(x / SIZE), int(y / SIZE), *rest), *more)
 
     def imshow(self, title, img):
         self.show(title, img if SIZE == 1 else cv2.resize(img, None, fx=SIZE, fy=SIZE, interpolation=cv2.INTER_AREA))

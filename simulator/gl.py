@@ -30,6 +30,10 @@ class Format(ctypes.Structure):
 
 class GL:
     def __init__(self):
+        try:
+            ctypes.WinDLL("nvapi64")                   # a laptop with two graphics cards gives a program the slow one, unless this file of the fast card is loaded first
+        except OSError:
+            pass                                       # there is no such card: then the one there is
         self.lib, user, gdi, core = (ctypes.WinDLL(q) for q in ("opengl32", "user32", "gdi32", "kernel32"))
         user.CreateWindowExW.restype, user.CreateWindowExW.argtypes = W.HWND, [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, I, I, I, I, W.HWND, W.HMENU, W.HINSTANCE, P]
         user.GetDC.restype, user.GetDC.argtypes = W.HDC, [W.HWND]

@@ -267,7 +267,7 @@ class Car(sim.Race):
         """For the window"""
         r = self.run_ or (self.runs[-1] if self.runs else None)
         x, y = self.middle()
-        out = dict(x=x, y=y, th=self.car["th"], v=self.car["v"], side=self.side, out=bool(self.out), driven=self.driven, moving=self.run_ is not None, heard=self.t - self.heard, laps=0.0, s=0.0,
+        out = dict(x=x, y=y, th=self.car["th"], v=self.car["v"], k=self.car["k"], steer=self.command[0], gas=self.command[1], side=self.side, out=bool(self.out), driven=self.driven, moving=self.run_ is not None, heard=self.t - self.heard, laps=0.0, s=0.0,
                    laps60=None, best=None, last=None, outs=0, hits=0, was_hit=self.was_hit, passed=0, obeyed=0, missed=0)
         if r is not None:
             done = r.laps60 is not None
@@ -409,7 +409,7 @@ class Guests:
 
 def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
     """The process that moves all cars, hears the commands and sends the pictures.
-    pipe: orders of the window (("state",), ("home",), ("run",), ("quit",)), and the answers. eyes: a pipe to the camera of every car (car_view.watch).
+    pipe: orders of the window (("state", None or the car whose picture is wanted), ("home",), ("run",), ("quit",)), and the answers. eyes: a pipe to the camera of every car (car_view.watch).
     homes: the address of every car on this PC, None = this car is for another PC. guests: addresses of this PC that other PCs use"""
     awake(True)
     game, clock, radios, trouble, inbox = Game(plan), time.perf_counter, [], [], deque()
@@ -421,13 +421,13 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
             radios.append(Radio(address, which, heard, ports))
         except OSError as e:
             trouble.append("%s: %s" % (address, e.strerror or e))
-    begun = clock()
+    begun, last = clock(), [None] * n                    # the last picture of every camera, and where in it something stands
 
     def deliver(i):
         """The pictures of car i, each at the moment it arrives at the real laptop"""
         while True:
             try:
-                k, jpeg = eyes[i].recv()
+                k, jpeg, *over = eyes[i].recv()
             except (EOFError, OSError):
                 return
             if k < 0:
@@ -438,6 +438,7 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
             if wait > 0:
                 time.sleep(wait)
             game.cars[i].shots += 1
+            last[i] = jpeg, over[0] if over else None
             for r in radios:
                 r.send(i, jpeg, t + late)
 
@@ -465,7 +466,7 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
             while pipe.poll():
                 order, *more = pipe.recv()
                 if order == "state":
-                    pipe.send(dict(game.state(), ready=all(ready), trouble=trouble, guests=dict(free.who), lost=list(lost), shots=[c.shots for c in game.cars], watched=[any(r.watched(i) for r in radios) for i in range(n)]))
+                    pipe.send(dict(game.state(), seen=last[more[0]] if more and more[0] is not None else None, ready=all(ready), trouble=trouble, guests=dict(free.who), lost=list(lost), shots=[c.shots for c in game.cars], watched=[any(r.watched(i) for r in radios) for i in range(n)]))
                 elif order == "home":
                     game.home()
                 elif order == "run":
