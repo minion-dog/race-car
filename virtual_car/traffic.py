@@ -1,4 +1,4 @@
-"""Traffic signs and a traffic light for the virtual car, as things that stand on the floor: a plate on a post with a foot. One drawing for everybody: the shapes of signs/cards.py.
+"""Traffic signs, a traffic light, a cone and a person for the virtual car, as things that stand on the floor: a plate on a post with a foot. One drawing for everybody: the shapes of signs/cards.py.
 
     plate("stop", x, y, facing, wide)     what the camera of the car sees: a flat picture of the whole sign, with its post (cards.Plate)
     solid("stop", wide)                   the same sign as a solid thing for the 3D world: (corners, order, unit) for world3d.Mesh. It stands at 0, 0 and shows along +x; everything in cm
@@ -23,7 +23,11 @@ THICK = 0.16                                           # so thick is the plate (
 LAYER = 0.02                                           # every part of the drawing lies so much before the one behind it (cm)
 DEEP, HOOD = 0.6, 0.20                                 # so deep is the box of the traffic light, and so far its hoods stand out (cm)
 GLOW = 2.6                                             # a lamp that is on: so much brighter than its colour
-SHORT = dict(stop="STOP", no_entry="NO ENTRY", end="END", people="PEOPLE", bump="BUMP", parking="PARKING", light_red="RED: STAND", light_yellow="YELLOW: STAND", light_green="GREEN: GO")
+SHORT = dict(stop="STOP", no_entry="NO ENTRY", end="END", people="PEOPLE", bump="BUMP", parking="PARKING", light_red="RED: STAND", light_yellow="YELLOW: STAND", light_green="GREEN: GO", cone="CONE", person="PERSON")
+THINGS = dict(cone=(1.6, 2.0), person=(2.9, 7.5))      # what is no sign: so wide and so high (cm), as the race program knows them (tests/test_small.py)
+RED, WHITE, CLOTH, SKIN, SHOES = (45, 40, 190), (225, 225, 225), (110, 50, 30), (130, 165, 215), (40, 36, 34)      # their colours in a picture
+BAND = 1.35, 1.7                                       # the white band of the cone, from here to there (cm). In the middle of the cone it hides it: the race program then sees two small red spots, and nothing (measured)
+LEG, GAP, HIP, NECK = 1.1, 0.7, 2.8, 5.9               # the person: one leg, the gap between both, and how high the legs and the body reach (cm)
 
 
 def short(name):
@@ -54,9 +58,68 @@ def plate(name, x, y, facing, wide):
     return q
 
 
+@lru_cache(4)
+def drawing_of(name):
+    """The cone or the person from the front, cut out: (picture, how solid every pixel is)"""
+    k = 60                                             # pixels for a centimetre
+    wide, high = THINGS[name]
+    w, h = round(wide * k), round(high * k)
+    img, there = np.zeros((h, w, 3), np.uint8), np.zeros((h, w), np.uint8)
+
+    def area(points, color):
+        P = np.round([((x + wide / 2) * k * 16, (high - z) * k * 16) for x, z in points]).astype(np.int32)
+        cv2.fillPoly(img, [P], color, cv2.LINE_AA, 4)
+        cv2.fillPoly(there, [P], 255, cv2.LINE_AA, 4)
+
+    if name == "cone":
+        half = lambda z: 0.8 - 0.55 * z / high         # 0.8 cm at the foot, 0.25 at the top
+        for low, top, color in ((0.0, high, RED), (*BAND, WHITE)):
+            area([(-half(low), low), (half(low), low), (half(top), top), (-half(top), top)], color)
+    else:
+        for side in (-1, 1):
+            a = side * (GAP / 2 + LEG / 2)
+            area([(a - LEG / 2, 0), (a + LEG / 2, 0), (a + LEG / 2, HIP), (a - LEG / 2, HIP)], CLOTH)
+            area([(a - LEG / 2, 0), (a + LEG / 2, 0), (a + LEG / 2, 0.4), (a - LEG / 2, 0.4)], SHOES)
+        area([(-wide / 2, HIP), (wide / 2, HIP), (wide / 2, NECK - 0.4), (wide / 2 - 0.5, NECK), (-wide / 2 + 0.5, NECK), (-wide / 2, NECK - 0.4)], CLOTH)
+        a, r = np.linspace(0, 2 * math.pi, 40), (high - NECK) / 2
+        area(np.stack([r * np.cos(a), NECK + r + r * np.sin(a)], 1), SKIN)
+    return img, there
+
+
+def thing(name, x, y, facing):
+    """The cone or the person for the camera of the car"""
+    q = cards.Plate(x, y, facing, *THINGS[name], 0.0, drawing_of(name))
+    q.name = name
+    return q
+
+
+def solid_of(name):
+    """The cone or the person for the 3D world"""
+    import build3d
+    b = build3d.Builder(9.0)
+    red, white, cloth, skin, shoes = (tuple((q / 255.0) ** 2.2 for q in color[::-1]) for color in (RED, WHITE, CLOTH, SKIN, SHOES))
+    if name == "cone":
+        at = lambda z: 0.8 - 0.55 * z / 2.0
+        for low, top, color in ((0.0, BAND[0], red), (*BAND, white), (BAND[1], 2.0, red)):
+            b.cylinder((0, 0, low), at(low), top - low, color, 24, r2=at(top), rough=0.5)
+        return b.mesh()
+    for side in (-1, 1):
+        y = side * (GAP + LEG) / 2
+        b.box((0.15, y, 0), (1.5, LEG, 0.4), shoes, rough=0.6)
+        b.cylinder((0, y, 0.4), LEG / 2, HIP - 0.4, cloth, 16, rough=0.8)
+        b.cylinder((0, side * 1.2, HIP), 0.25, NECK - HIP - 0.3, cloth, 12, rough=0.8)      # an arm
+    b.box((0, 0, HIP), (1.3, 2.1, NECK - HIP), cloth, taper=0.85, rough=0.8)
+    b.ball((0, 0, (THINGS[name][1] + NECK) / 2), (THINGS[name][1] - NECK) / 2, skin, 20, rough=0.6)
+    return b.mesh()
+
+
 @lru_cache(64)
 def head(name, size):
-    img, there = cards.face(name)
+    img, there = drawing_of(name) if name in THINGS else cards.face(name)
+    if name in THINGS:                                 # it is not a square: room beside it
+        n = max(there.shape)
+        a, b = ((n - q) // 2 for q in there.shape)
+        img, there = (cv2.copyMakeBorder(q, a, n - there.shape[0] - a, b, n - there.shape[1] - b, cv2.BORDER_CONSTANT) for q in (img, there))
     return tuple(cv2.resize(q, (size, size), interpolation=cv2.INTER_AREA) for q in (img, there))
 
 
@@ -81,6 +144,8 @@ def outline(part):
 @lru_cache(64)
 def solid(name, wide, shines=False):
     """shines: at night its face can be seen without the sun, as real signs throw back the lamps of the car"""
+    if name in THINGS:
+        return solid_of(name)
     import build3d
     light = name in cards.LAMPS
     b = build3d.Builder(wide + LIFT + 1.0)

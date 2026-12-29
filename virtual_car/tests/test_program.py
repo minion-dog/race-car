@@ -91,19 +91,20 @@ class PageTest(unittest.TestCase):
             return vc.told(game.Plan(**more), vc.Driver("Signs", None, dict(RACE_SMALL="1")), 0.5, (3, 4))
         self.assertEqual(of(), dict(VIRTUAL_SIZE="0.50", VIRTUAL_PLACE="3,4", RACE_SMALL="1"))
         self.assertEqual([of(night=True).get("VIRTUAL_NIGHT"), of(night=True, night_eyes=False).get("VIRTUAL_NIGHT")], ["1", None])
+        self.assertEqual([vc.told(game.Plan(what=q), vc.Driver("Race Car 27"), 0.5, (3, 4)).get("RACE_SMALL") for q in ("objects", "signs")], ["1", None])
         self.assertEqual([of(race=True).get("RACE_OTHERS"), of().get("RACE_OTHERS")], ["1", None])
 
     def test_tc_vir_24_cards_need_their_driver(self):
         """TC-VIR-24: with QR cards the first page puts QR Bridges into car 1 and nobody else, and with a road the usual drivers come back."""
         menu = vc.Menu([vc.Driver("Race Car 27"), vc.Driver("Race Car 25"), vc.Driver(vc.BRIDGES), vc.GUEST])
         got = []
-        for _ in range(4):
+        for _ in range(5):
             menu.change(3, 1)
             menu.draw()
             plan, who = menu.plan()
             got.append((plan.what, [d.name for d in who]))
         both = ["Race Car 27", "Race Car 25"]
-        self.assertEqual(got, [("signs", both), ("road", both), ("qr", ["QR Bridges"]), ("", both)])
+        self.assertEqual(got, [("signs", both), ("road", both), ("objects", both), ("qr", ["QR Bridges"]), ("", both)])
         menu.change(2, 1), menu.change(2, 1)
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
 
@@ -267,6 +268,30 @@ class StageTest(unittest.TestCase):
         self.assertGreater(int(red(behind)[int(v) - 14:int(v) + 15, int(u) - 14:int(u) + 15].sum()), 150)
         self.picture("camera", 1)
         self.assertEqual(self.world.scene.stands, [])
+
+    def test_tc_vir_55_cone_and_person(self):
+        """TC-VIR-55: the cone and the person are solid things on the floor, as wide and as high as the race program knows them, and they are in the view from above and in the camera view."""
+        for name, (wide, high) in vc.traffic.THINGS.items():
+            with self.subTest(name):
+                v, order, unit = vc.traffic.solid(name, wide)
+                P = v["pos"][:, :3] / 32767 * unit
+                self.assertAlmostEqual(float(P[:, 2].min()), 0.0, delta=0.01)
+                self.assertAlmostEqual(float(P[:, 2].max()), high, delta=0.1)
+                self.assertAlmostEqual(float(np.ptp(P[:, 1])), wide, delta=0.15)
+                self.assertLess(int(order.max()), len(v))
+        plan = game.Plan(shape="bean", number=7, what="objects")
+        world = vc.world_of(plan)
+        g = game.Game(plan)
+        c, places = g.cars[0], dict(plan.signs())
+        c.put((places["cone"] - round(26 / c.board.step)) % c.board.n)
+        for _ in range(6):
+            world.shot("above", 0, [c.tell()], [[]], 0.0)
+        self.assertEqual(len(world.scene.stands), 2)
+        eye = vc.stage.car_view.Eye(plan, 0)
+        img = cv2.imdecode(np.frombuffer(eye.see(0.0, c.pose()), np.uint8), cv2.IMREAD_COLOR).astype(int)
+        red = (img[..., 2] > 1.8 * img[..., 1]) & (img[..., 2] > 1.8 * img[..., 0]) & (img[..., 2] > 60)
+        self.assertGreater(int(red.sum()), 60)
+        self.assertTrue(eye.over.any())
 
     def test_tc_vir_47_smooth(self):
         """TC-VIR-47: between two states a car goes on evenly, over the end of the circle too; a car that was put back to the start jumps there at once."""

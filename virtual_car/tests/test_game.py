@@ -194,6 +194,32 @@ class GameTest(unittest.TestCase):
                     g.step()
                 self.assertEqual((c.tell()["obeyed"], c.tell()["missed"]), right)
 
+    def test_tc_vir_54_cone_and_person(self):
+        """TC-VIR-54: the person walks from one side of the road to the other and back and waits outside the lines. The referee counts who drives past the cone and the person without touching them, once a lap."""
+        plan = game.Plan(**BOARD, what="objects")
+        b, places = plan.board(), dict(plan.signs())
+        i = places["person"]
+        at = [game.across(b, i, t) for t in np.arange(0, 2 * (game.WAIT_S + game.WALK_S), 0.1)]
+        self.assertAlmostEqual(max(at), b.half_left[i] + game.WAITS)
+        self.assertAlmostEqual(min(at), -b.half_right[i] - game.WAITS)
+        self.assertLess(np.abs(np.diff(at)).max(), 0.8)                         # no jumps
+        self.assertGreater(game.room_to_wait(b, i), 0.0)
+        middle = game.WAIT_S + game.WALK_S / 2                                  # then the person is on the road
+        for name, side, t, right in (("cone", 3.0, 0.0, (0, 1)), ("cone", -3.0, 0.0, (1, 0)), ("person", 0.0, 0.0, (1, 0)), ("person", 0.0, middle, (0, 1))):
+            with self.subTest(name=name, side=side, t=t):
+                g = game.Game(plan)
+                c, i = g.cars[0], places[name]
+                at, end = i - 25 / b.step, i + 16 / b.step
+                c.put(round(at))
+                while at < end:
+                    at += 40 * sim.STEP / b.step
+                    k = int(at) % b.n
+                    x, y = b.mid[k] + side * b.normal[k]
+                    c.t = t
+                    c.car.update(x=x - sim.MIDDLE * math.cos(b.way[k]), y=y - sim.MIDDLE * math.sin(b.way[k]), th=b.way[k], v=40.0)
+                    g.step()
+                self.assertEqual((c.tell()["obeyed"], c.tell()["missed"]), right)
+
 
 if __name__ == "__main__":
     unittest.main()

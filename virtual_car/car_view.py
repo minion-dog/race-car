@@ -59,7 +59,9 @@ class Eye:
             self.add(img, pose, q)
         now = [q for q in (thing(t) for thing in self.things) if q is not None]
         if now and not self.plan.shines:                # paper: as bright as the board, and dark at night
+            before = img.copy()
             img, _ = self.upright.put(img, pose[:3], now, light=self.bright)
+            self.over[cv2.absdiff(img, before).max(2) > 4] = 255
         if self.dark:
             img = self.dark.picture(img)
         else:

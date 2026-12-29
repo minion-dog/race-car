@@ -94,7 +94,7 @@ class Stage:
         self.board = plan.board()
         names = [q["name"] for q in WORLDS]
         self.place = names.index(place or (AT_NIGHT if plan.night else PLACES.get(plan.shape, names[0])))
-        self.things = plan.things() if plan.signed else []
+        self.things = plan.things()
         grey = np.arange(256)[:, None] / 170.0
         self.tint = np.clip(grey * (0.35 * np.array(PAPER) + 0.65 * 200), 0, 255).astype(np.uint8)[None]
         self.much = np.repeat(np.linspace(1, 0, MISTY, dtype=np.float32)[:, None] ** 1.5, W, 1)
