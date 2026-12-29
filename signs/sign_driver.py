@@ -15,6 +15,7 @@ from lane import LENS
 from race_driver import AHEAD, HALF, RaceDriver
 
 from cards import CARD, pixel
+from forks import Forks
 from places import beside_road, paint_over, road_ahead
 from rules import CRAWL, LIMITS, STAND, Places, Rules
 from signs import Reader
@@ -47,6 +48,9 @@ PERSON_LOOKS = 3, 6                                        # seen in so many of 
 STANDS = hasattr(race_driver, "CUT_BEHIND")                # this race program can stand behind a car by itself (from 19 on)
 TOO_FAST = 7.0                                             # and the older ones: so much faster than it shall be (cm/s), then the throttle goes off, that is the brake
 HANDS_OFF = "STOPPING", "MAP READY", "WRONG WAY"           # here the car stands anyway
+LOOKS_FROM = 38.0                                          # as long as the lap is not known, the car stands so far before NO ENTRY (cm): from there it still sees if another path leaves the road before the sign
+ALIKE = 1.35                                               # the NO ENTRY of the other path is remembered: this is the one if at that place it would be at most so many times as big, or as small, as it was
+ANOTHER = "NO ENTRY there: takes the other path"
 
 
 class Card:
@@ -60,6 +64,7 @@ class Card:
         self.far, self.big, self.size, self.looks = 1.0, 1.0, None, deque(maxlen=LOOKS_KEPT)      # so many times its own height away from the lens; how high it is in the picture (pixels); its real height (cm), None = not known yet; the looks for that
         Card.count += 1
         self.n, self.name = Card.count, ""
+        self.other = False                                 # NO ENTRY, and it closes another path than ours
 
     def move(self, gone, turn):
         x, y, c, s = self.x - gone * math.cos(0.5 * turn), self.y - gone * math.sin(0.5 * turn), math.cos(turn), math.sin(turn)
@@ -81,10 +86,10 @@ class Card:
         k = (self.size or seen.card) / seen.card           # so many times as far away as the reader thought
         self.x, self.y, self.up = k * seen.ahead + AHEAD, k * seen.left, LENS[6] + k * (seen.up - LENS[6])
 
-    def known(self, seen, along):
-        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend."""
+    def known(self, seen, along, usual=None):
+        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend. usual = how big it was (cm)"""
         size = seen.card * (along - AHEAD) / seen.ahead
-        if SMALLEST < size < SIZES[1]:
+        if SMALLEST < size < SIZES[1] and (usual is None or 1 / ALIKE < size / usual < ALIKE):
             self.size = size
             self.lay(seen)
 
@@ -142,7 +147,7 @@ class SignDriver(RaceDriver):
         self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
         self.pose, self.t_obeyed = (0.0, 0.0, 0.0), None     # our own drive, added up: x, y (cm), heading (rad); when the last picture was looked at
-        self.places, self.sizes = Places(), {}             # where signs stood in the last lap; how big the last sign of every kind was (cm)
+        self.places, self.forks, self.sizes = Places(), Forks(), {}      # where signs stood in the last lap; where the road parts; how big the last sign of every kind was (cm)
         self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
         super().__init__(*args, **more)
         self.reader = Reader(LENS)
@@ -150,7 +155,7 @@ class SignDriver(RaceDriver):
 
     def forget(self, road=True):
         self.places = Places() if road else self.places.again(self.cm)       # the road stays known: so do the places of the signs, also from the warm-up lap into the race
-        self.sizes = {} if road else self.sizes
+        self.forks, self.sizes = Forks() if road else self.forks.again(self.cm), {} if road else self.sizes
         self.rules, self.signs, self.cards = Rules(self.places), [], []
         super().forget(road)
 
@@ -172,12 +177,20 @@ class SignDriver(RaceDriver):
         for q in self.cards:
             q.move(step, bent)
         mine, stood = [self.remember(q, t, sum(z.name == q.name for z in found) == 1) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
+        closed = self.forks.ahead(self.cm + gone, self.lane.ring)
         for q, k in zip(found, mine):
-            if stood is not None and k.size is None and q.name not in LIMITS:
+            if closed is not None and q.name == "no_entry":
+                k.known(q, closed, self.sizes.get(q.name))     # in every picture: in a bend that is better than what it measures
+            elif stood is not None and k.size is None and q.name not in LIMITS:
                 k.known(q, stood)
         beside = self.beside_the_road(mine, turn, gone) if found else []
+        for k, z in zip(mine, beside):
+            to = z[0] if z else k.x
+            if k.name == "no_entry" and not k.other and (self.lane.ring is None or z and z[1] > IN_THE_WAY) and self.forks.knows(self.cm + gone + to, self.lane.ring, to):
+                k.other = True                             # as in the last lap, or as a moment ago: in a quick turn the car may take one sign for two
+                self.rules.not_ours(k.n, self.cm + gone + to)      # it found out late, and stands already? Then it goes on at once
         self.signs = [(q.name, *z, q.box) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)]
-        self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, k.stand()) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q)] if self.back is None else [], self.lane.ring)
+        self.rules.see(t, self.cm + gone, float(X[3]), [(q.name, z[0], k.n, self.stand(k)) for q, k, z in zip(found, mine, beside) if z and z[1] < BESIDE and k.counts(q) and not k.other] if self.back is None else [], self.lane.ring)
         if any(z and z[1] < BESIDE and k.size is None and not k.counts(q) for q, k, z in zip(found, mine, beside)) and (self.rules.most is None or self.rules.most > LOOK_V):
             self.rules.most, self.rules.word = LOOK_V, self.rules.word or "A SIGN: slower, to read it"
         for k, z in zip(mine, beside):
@@ -190,7 +203,21 @@ class SignDriver(RaceDriver):
         for q in hide:
             img = img.copy() if q is hide[0] else img
             paint_over(img, q)
-        return img
+        return self.other_path(img, gone, t)
+
+    def stand(self, card):
+        return max(card.stand(), LOOKS_FROM) if card.name == "no_entry" and self.lane.ring is None else card.stand()
+
+    def other_path(self, img, gone, t):
+        """Does a NO ENTRY close only one of two paths? Then the car does not stand, and the picture comes back without that path. Only a sign that was read in this very picture says where it stands"""
+        card = next((q for q in self.cards if q.name == "no_entry" and q.t == t and q.size is not None and q.x - AHEAD < NEAR), None)
+        cm = self.cm + gone
+        if card is not None and self.forks.look(img, self.lane, card, self.pose, cm) and (self.lane.ring is None or card.on < 0.5):      # a lap that is known has no other path: it stands on our road, so we stand
+            if not card.other:
+                self.rules.not_ours(card.n, cm + card.x)
+            card.other = True
+            self.forks.note(cm + card.x)
+        return self.forks.hide(img, self.lane, self.pose, cm)
 
     def beside_sign(self, t):
         """Does somebody stand beside the sign PEOPLE CROSS HERE, on its side of the road? The eyes of the race program for people look once more into the same picture, this time beside the road. (Who stands on the road stops the car anyway)"""
@@ -278,6 +305,7 @@ class SignDriver(RaceDriver):
     @property
     def info(self):
         out, most, word, signs = super().info, self.rules.most, self.rules.word, self.signs
+        word = word or (ANOTHER if any(q.other for q in self.cards) else "")
         if word and not out.get("car"):
             out["car"] = word                              # the big words on the screen
         if signs:

@@ -126,6 +126,11 @@ class Rules:
         if self.places.ahead(cm, ring) is not None and (self.most is None or self.most > READY):
             self.most, self.word = READY, self.word or SAYS["stood"]
 
+    def not_ours(self, card, at):
+        """This NO ENTRY belongs to another road: forget it. at = so many cm the car will have driven when it is beside it. In a quick turn the car may take one sign for two cards: so every NO ENTRY near this place goes"""
+        self.signs = [q for q in self.signs if q.card != card and not (q.looks[-1][1] == "no_entry" and abs(q.at - at) < SAME_NAME)]
+        self.places.at = [q for q in self.places.at if abs(q - at) > SAME_NAME]
+
     def somebody(self, t):
         """Somebody stands beside the sign PEOPLE CROSS HERE"""
         self.t_there = t
