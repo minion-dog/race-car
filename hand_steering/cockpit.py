@@ -9,9 +9,22 @@ import numpy as np
 import hand_stick as hs
 
 FINE = 2                                                 # drawn so many times bigger, then made smaller: smooth edges
-MIRROR = 490, 26, 300, 116                               # the glass of the mirror: left, top, width, height
-SLOT = 34                                                # so wide is a slot of the plate (pixels)
-EDGE = 22                                                # the plate goes on so far beyond its slots
+MIRROR = 512, 24, 256, 144                               # the glass of the mirror: left, top, width, height
+GEARS = 1010, 590, 62                                    # the plate: x of the first column, y of the way across (N), and so far from one slot to the next. Small, so that the road can be seen (wish of 29 Dec 2026)
+SLOT = 22                                                # so wide is a slot of the plate (pixels)
+EDGE = 14                                                # the plate goes on so far beyond its slots
+BONES = (0, 1, 2, 3, 4), (0, 5, 6, 7, 8), (5, 9, 10, 11, 12), (9, 13, 14, 15, 16), (13, 17, 18, 19, 20), (0, 17)      # which of the 21 points of a hand belong together
+
+
+def hand(out, P, ui, thick=3):
+    """All 21 points of a hand, joined to fingers. P: pixels"""
+    P = np.round(np.asarray(P) * 16).astype(np.int32)
+    ways = [P[list(q)] for q in BONES]
+    cv2.polylines(out, ways, False, ui.NIGHT, thick + 3, cv2.LINE_AA, 4)
+    cv2.polylines(out, ways, False, ui.WHITE, thick, cv2.LINE_AA, 4)
+    for x, y in P:
+        cv2.circle(out, (int(x), int(y)), int((thick + 1) * 16), ui.NIGHT, -1, cv2.LINE_AA, 4)
+        cv2.circle(out, (int(x), int(y)), int(thick * 16), ui.YELLOW, -1, cv2.LINE_AA, 4)
 
 
 def rounded(x0, y0, x1, y1, r):
@@ -117,60 +130,54 @@ def draw_wheel(out, x, y, R, angle, ui):
 
 
 # ---- the gears
-def lanes(at):
-    """The middle of every gear, and of the way across (N), in pixels of the window. at: from the picture of the laptop's camera to the window"""
-    spots = {}
-    for place, name in hs.ROWS.items():
-        a, b, c, d = hs.box(*place)
-        spots[name] = at((a + c) / 2, (b + d) / 2)
-    return spots, at(0, hs.N_AT)[1]
+def lanes():
+    """The end of every slot, and how high the way across (N) lies, in pixels of the window"""
+    x, y, step = GEARS
+    return {gear: (x + step * column, y - step * row) for (column, row), gear in hs.ROWS.items()}, y
 
 
 @lru_cache(4)
-def gate(at, ui):
+def gate(ui):
     """The metal plate with its slots: 1 3 5 up, 2 4 6 R down, N across. -> picture, how solid, left, top"""
-    spots, middle = lanes(at)
+    spots, middle = lanes()
     X, Y = [q[0] for q in spots.values()], [q[1] for q in spots.values()]
-    x0, y0, x1, y1 = min(X) - EDGE - SLOT, min(Y) - EDGE - SLOT, min(max(X) + EDGE + SLOT, 1274), min(max(Y) + EDGE + SLOT, 692)
+    x0, y0, x1, y1 = min(X) - EDGE - SLOT, min(Y) - EDGE - SLOT, max(X) + EDGE + SLOT, max(Y) + EDGE + SLOT
     q = Sheet(x1 - x0 + 40, y1 - y0 + 40)
     move = np.array([20 - x0, 16 - y0])
-    whole = rounded(x0, y0, x1, y1, 32) + move
-    q.area(whole + (3, 10), (10, 8, 8), 0.55, soft=7)
+    whole = rounded(x0, y0, x1, y1, 24) + move
+    q.area(whole + (2, 6), (10, 8, 8), 0.5, soft=5)
     h, w = q.there.shape
     grain = cv2.blur(np.random.default_rng(2).normal(0, 1, (h, w)).astype(np.float32), (61 * FINE, 1)) * 60
     metal = np.clip(np.linspace(205, 122, h, dtype=np.float32)[:, None] + grain, 60, 250)[..., None] * np.array([1.0, 0.985, 0.965], np.float32)
     q.area(whole, metal)
     glass = q.there.copy()
     ways = [[(min(X), middle), (max(X), middle)], *[[(x, middle), (x, y)] for x, y in spots.values()]]
-    for color, wide in (((242, 240, 236), SLOT + 6), ((26, 21, 19), SLOT)):
+    for color, wide in (((242, 240, 236), SLOT + 4), ((26, 21, 19), SLOT)):
         for P in ways:
             q.way(np.array(P) + move, color, wide)
-    q.way(whole, (58, 52, 48), 6, True).way(rounded(x0 + 6, y0 + 6, x1 - 6, y1 - 6, 27) + move, (236, 234, 230), 1.6, True)
+    q.way(whole, (58, 52, 48), 4, True).way(rounded(x0 + 5, y0 + 5, x1 - 5, y1 - 5, 20) + move, (236, 234, 230), 1.4, True)
     img, there = q.done()
-    slots = cv2.resize(q.mask(lambda m: [cv2.polylines(m, [np.round((np.array(P) + move) * FINE).astype(np.int32)], False, 255, (SLOT + 6) * FINE, cv2.LINE_AA) for P in ways]), there.shape[::-1], interpolation=cv2.INTER_AREA)
-    solid = np.minimum(there, 0.62 + 0.30 * slots) * (cv2.resize(glass, there.shape[::-1]) > 0)      # one still sees the road through the metal
-    for name, (x, y) in spots.items():
-        ui.text(img, "R" if name == hs.R else str(name), x + move[0] - (42 if name == hs.R else -42), y + move[1] + 14, 42, (30, 24, 20), 700, "center")
-    x, y = np.array(spots[hs.R]) + move
-    ui.text(img, "BACK", x - 44, y + 34, 15, (30, 24, 20), 700, "center")
+    slots = cv2.resize(q.mask(lambda m: [cv2.polylines(m, [np.round((np.array(P) + move) * FINE).astype(np.int32)], False, 255, (SLOT + 4) * FINE, cv2.LINE_AA) for P in ways]), there.shape[::-1], interpolation=cv2.INTER_AREA)
+    solid = np.minimum(there, 0.42 + 0.40 * slots) * (cv2.resize(glass, there.shape[::-1]) > 0)      # one still sees the road through the metal
+    for name, (x, y) in (*spots.items(), ("N", (min(X), middle))):
+        ui.text(img, "R" if name == hs.R else str(name), x + move[0] - 21, y + move[1] + 9, 25, (30, 24, 20), 700, "center")
     marks = cv2.dilate((np.abs(img.astype(int) - (30, 24, 20)).max(2) < 40).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-    marks &= cv2.erode((cv2.resize(glass, there.shape[::-1]) > 0.9).astype(np.uint8), np.ones((15, 15), np.uint8)) > 0      # not the shadow around the plate
+    marks &= cv2.erode((cv2.resize(glass, there.shape[::-1]) > 0.9).astype(np.uint8), np.ones((11, 11), np.uint8)) > 0      # not the shadow around the plate
     solid[marks] = np.maximum(solid[marks], 0.9)         # the numbers are easy to read on any ground
     return img, solid.astype(np.float32), x0 - 20, y0 - 16
 
 
-def in_slot(at, x, up, gear):
-    """Where the stick is: the place in the slots that is nearest to the hand. x, up: hand_stick.Stick. A gear that is in holds the stick at its end"""
-    spots, middle = lanes(at)
-    if gear:
-        return spots[gear]
-    X = [q[0] for q in spots.values()]
-    u = min(max(at(x, 0)[0], min(X)), max(X))
-    near = min(spots.values(), key=lambda q: abs(q[0] - u) + (1e6 if (q[1] < middle) != (up > 0) else 0))
-    way = up * (at(1, 0)[0] - at(0, 0)[0])
-    if abs(near[0] - u) < SLOT * 0.9 and abs(way) > SLOT / 2:
-        return near[0], middle - math.copysign(min(abs(way), abs(near[1] - middle)), up)
-    return u, middle
+def in_slot(stick):
+    """Where the knob is. A gear that is in holds it at the end of its slot; in N it goes with the hand"""
+    _, middle = lanes()
+    first, _, step = GEARS
+    if stick.row:
+        return first + step * stick.cell[0], middle - step * stick.row
+    x = min(max(stick.x, 0.0), 3.0)
+    way = min(max(stick.up / hs.INTO, -1.0), 1.0) * 0.4 * step
+    if abs(round(x) - x) < 0.3 and abs(way) > 5:         # on its way into a slot
+        return first + step * round(x), middle - way
+    return first + step * x, middle
 
 
 @lru_cache(2)
@@ -185,14 +192,14 @@ def ball(r, ui):
     return q.done()
 
 
-def knob(out, x, y, words, ui, r=34):
+def knob(out, x, y, words, ui, r=22):
     over(out, *ball(r, ui), x - r - 12, y - r - 12)
     ui.text(out, words, x, y + 0.36 * r, int(1.1 * r), ui.WHITE, 700, "center")
 
 
-def prepare(R, at, ui):
+def prepare(R, ui):
     """Draws everything once: that takes a moment, which must not come while somebody drives"""
-    wheel(R, ui), gate(at, ui), ball(34, ui), frame()
+    wheel(R, ui), gate(ui), ball(22, ui), frame()
 
 
 # ---- the mirror
@@ -211,33 +218,30 @@ def frame():
 
 
 def draw_mirror(out, view, marks, ui):
-    """The person as in a mirror, with a ring around each hand and a word below it. view: the picture of the laptop's camera, already mirrored, or None = nothing of the person is shown (the film that is saved).
-    marks: [(x, y, r, word)] in shares of the width of that picture"""
+    """The person as in a mirror, with all points of each hand and a word below it. view: the picture of the laptop's camera, already mirrored, or None = nothing of the person is shown (the film that is saved).
+    marks: [(hand_eyes.Place, word)] in shares of the width of that picture"""
     x, y, w, h = MIRROR
     img, there, glass, less, band = frame()
     over(out, img, there, x - 20, y - 20)
+    high = h / w if view is None else min(h / w, view.shape[0] / view.shape[1])      # so much of the camera's picture fits, in shares of its width: nearly always all of it
     if view is None:
-        part, k, top = np.full((h, w, 3), (58, 44, 36), np.uint8), w / 1.0, 0.0
+        part, top = np.full((h, w, 3), (58, 44, 36), np.uint8), 0.0
     else:
-        high = view.shape[1] * h / w                     # so many rows of the camera's picture fit; the hands are in the middle of them
-        first = int(min(max(0.345 * view.shape[1] - 0.52 * high, 0), max(view.shape[0] - high, 0)))
-        part, k, top = cv2.resize(view[first:int(first + high)], (w, h), interpolation=cv2.INTER_AREA), float(w), first / view.shape[1]
-    if view is None:
-        top = 0.345 - 0.52 * h / w
-    for a, b, r, word in marks:
-        u, v, r = int(a * k), int((b - top) * k), int(max(1.3 * r * k, 9))
-        cv2.circle(part, (u, v), r, ui.NIGHT, 5, cv2.LINE_AA)
-        cv2.circle(part, (u, v), r, ui.YELLOW, 2, cv2.LINE_AA)
+        rows = int(high * view.shape[1])
+        first = (view.shape[0] - rows) // 2
+        part, top = cv2.resize(view[first:first + rows], (w, h), interpolation=cv2.INTER_AREA), first / view.shape[1]
+    for q, word in marks:
+        hand(part, (q.points - (0, top)) * w, ui, 2)
         wide = cv2.getTextSize((1280, 720), word, (0, 0), ui.SANS, 14, 700)[2] // 2 + 5
-        u, v = min(max(u, wide + 8), w - wide - 8), v + r + 17 if v + r + 24 < h else v - r - 7
-        v = min(max(v, 18), h - 8)
+        u, v = int(q.x * w), int(((q.points[:, 1].max()) - top) * w) + 20
+        u, v = min(max(u, wide + 8), w - wide - 8), min(max(v, 18), h - 8)
         cv2.rectangle(part, (u - wide, v - 14), (u + wide, v + 4), ui.NIGHT, -1)
         ui.text(part, word, u, v, 14, ui.WHITE, 700, "center")
     part = cv2.blendLinear(part, np.full_like(part, 255), less, band)
     over(out, part, glass, x, y)
 
 
-def draw_things(out, things, ui, y=158):
+def draw_things(out, things, ui, y=190):
     """What the car sees, below the mirror: its name and how far away it is, the nearest first. things: [(word, cm)]"""
     things = sorted(things, key=lambda q: q[1])[:3]
     left = 640 - (174 * len(things) - 6) / 2

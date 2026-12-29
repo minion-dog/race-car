@@ -246,7 +246,7 @@ class DriveTest(PagesTest):
                     memory.buf[code] = 0
 
     def test_tc_pag_4_the_hands_drive(self) -> None:
-        """TC-PAG-4: the hands drive the simulated car. Only after START the camera is on, first it learns the hands, then comes the start light. They drive only after the stick was in N. Left is left, R goes back, a key
+        """TC-PAG-4: the hands drive the simulated car. Only after START the camera is on, first it looks for the hands, then comes the start light. They drive at once, also after a key. Left is left, R goes back, a key
         wins, and hands that are gone let the car roll out. C and L work, and leaving the page closes the camera."""
         page, camera = self.page("hands"), self.camera
         self.assertIsNone(page.cam)
@@ -264,17 +264,14 @@ class DriveTest(PagesTest):
             page.draw()
             return said["wheel"], said["up"], said["down"]
 
-        self.assertEqual((None, False, False), drives((0.5, 3, False)), "the stick was not in N yet")
+        self.assertEqual((-0.5, True, False), drives((0.5, 3, False)), "in the simulator nobody has to go to N first")
         self.assertEqual((-0.0, False, False), drives((0.0, 0, True)))
-        self.assertFalse(camera.locked)
         self.assertEqual((-0.5, True, False), drives((0.5, 3, False)))
         self.assertEqual((0.7, False, True), drives((-0.7, -1, False)))
-        self.assertEqual([3, 1], page.engine.gears)
+        self.assertEqual([3, 3, 1], page.engine.gears)
         self.assertEqual((None, True, False), drives((0.5, 3, False), up=True), "a key wins")
-        self.assertEqual((None, False, False), drives((0.5, 3, False)), "after a key the hands begin in N again")
-        drives((0.0, 0, True))
+        self.assertEqual((-0.5, True, False), drives((0.5, 3, False)), "after a key the hands go on in their gear")
         self.assertEqual((None, False, False), drives(None))
-        self.assertTrue(camera.locked)
         page.key(ord("l"))
         page.key(ord("c"))
         self.assertEqual((1, False), (camera.learned, camera.on))

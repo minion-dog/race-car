@@ -224,11 +224,9 @@ class Page:
         self.engine.tell(go=True, speed=self.speed, pause=self.pause, wheel=self.wheel and self.wheel[0], **held)
 
     def tell_hands(self, held):
-        """The hands drive while both are seen, and only after the stick hand was in N once. A key always wins"""
+        """The hands drive while the wheel hand is seen. The gear stays in. A key always wins"""
         order = self.cam.order(time.perf_counter()) if self.cam and not any(held.values()) else None
-        self.free = order is not None and (self.free or order[2])
-        if self.cam:
-            self.cam.locked = not self.free
+        self.free = order is not None
         wheel = None
         if self.free:
             turn, gear = order[:2]
@@ -357,7 +355,7 @@ class Page:
         return {"both": "arrow keys, W A S D", "arrows": "the arrow keys", "letters": "W A S D"}[options.get("keys")]
 
     def draw_learn(self, img):
-        """Before the start light: the camera learns the two hands"""
+        """Before the start light: both hands take hold of wheel and stick, wherever they are"""
         hand_view().draw(img, self.cam, at_mouse=self.app.at)
         self.b_out.draw(img, self.app.at)
         if self.cam.on and self.cam.eyes.state == "FOLLOW" and time.perf_counter() - self.cam.t_seen < 0.3:
@@ -490,7 +488,7 @@ class Page:
         self.scene.world = WORLDS[self.map.world]
 
     def begin(self):
-        """Off it goes: with the hands the camera learns them first, then the start light"""
+        """Off it goes: with the hands both take hold first, then the start light"""
         if self.step == "choose" and self.more():
             return self.virtual(start=self.words())
         if self.engine is None:
