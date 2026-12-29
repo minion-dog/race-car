@@ -32,7 +32,7 @@ SHAPE = 0.55, 1.35                                         # width : height of a
 UP = 1.5, 8.5                                              # the middle of a sign is so high above the floor (cm)
 FARTHEST = 85.0                                            # and it stands at most so far away (cm)
 CARDS, HIGHEST = (cards.CARD, 4.5, 3.4, 2.5, 1.8, 1.3), 13.0           # so big can a sign be (cm), and so high can the middle of a small one be: on the screen of a phone that stands on the floor
-SURE = dict(stop=0.76, stop_hand=0.83, no_entry=0.76, limit_30=0.72, limit_60=0.72, end=0.74, people=0.74, bump=0.74, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
+SURE = dict(dict.fromkeys((*cards.LIMITS, *cards.CLOSED), 0.72), stop=0.76, stop_hand=0.83, no_entry=0.76, end=0.74, people=0.74, bump=0.74, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
 LEAST_FIT = 0.34                                           # a patch that fits worse than this at the first look is not looked at again
 CLEAR = 0.20                                               # and so clearly it must be this sign and not another one (1 = as clear as the drawings, 0 = in the middle between both)
 CORNER = 0.28                                              # a red box with something white in it looks like the STOP sign with the hand. But all red signs are round, have eight sides or a tip: the corners of their box are not so red (the mean; 1 = as red as the edge). Drawn signs: 98 % below 0.24, red boxes: 0.31 and more
@@ -45,10 +45,11 @@ STEPS = 0.06, 0.03                                         # by such a part of t
 CLOSE = np.ones((5, 3), np.uint8)                          # white letters or a white bar can cut a small sign into an upper and a lower half: such a gap is closed (pixels of the half-size picture)
 ROUND, INNER = (np.hypot(*(np.mgrid[0:N, 0:N] - (N - 1) / 2)) < q * N for q in (0.44, 0.267))       # a patch without its corners; what lies inside the coloured ring
 RED, BLUE = ("stop", "stop_hand", "no_entry", "limit_30", "limit_60", "people", "bump"), ("end", "light")
-MEANS = dict(stop_hand="stop")                             # two drawings, one meaning
+NUMBERS = (*cards.LIMITS, *cards.CLOSED)                   # at the first look all speed limits are the same, two of them are enough. Only when it is one, all numbers are compared: that takes time
+MEANS = dict(stop_hand="stop", closed_60="limit_60", closed_90="limit_90")          # two drawings, one meaning
 STANDS, BLURRED = ("stop", "stop_hand", "no_entry"), 24    # at all of these the car has to stand. When a sign of fewer pixels is one of them, and only not clear which one, it counts as STOP
 LIGHTS = "light_red", "light_yellow", "light_green"        # the top, the middle, the bottom lamp
-ODD = dict(limit_60=("turned_30",))                         # what looks like this sign and is not: a 30 upside down
+ODD = {q: tuple("turned_" + k[6:] for k in cards.LIMITS if k != MEANS.get(q, q)) for q in NUMBERS}        # what looks like this sign and is not: another number upside down
 LIT = 0.45, 0.40, 0.35                                     # so red, yellow or green is a lamp that shines
 LAMP_LEAST, LAMP_FULL = 5.0, (0.58, 0.97)                   # its least width in the picture (pixels), and so much of the square around it is lamp: a round one 0.79
 GAPS = 1.05, 1.15, 1.25, 1.35, 1.45, 1.55                  # from the middle of one lamp to the next (1 = as wide as a lamp)
@@ -148,7 +149,7 @@ def rather(p, one, other):
 
 def drawing(name, size):
     """How a sign looks that is so many pixels high in the camera's picture: its square, which part of it counts, how high its coloured edge is (1 = the whole sign), and for alike() the whole sign and only its inside"""
-    img, there = cards.face(dict(light="light_red", turned_30="limit_30").get(name, name))
+    img, there = cards.face(name.replace("turned_", "limit_") if name != "light" else "light_red")
     is_red = name not in BLUE
     m = there[..., None] / 255.0
     img = (img * m + 128 * (1 - m)).astype(np.uint8)
@@ -156,7 +157,7 @@ def drawing(name, size):
         there = cards.draw(np.zeros_like(there), [("area", cards.WHITE, cards.block(*cards.FRAME))])
         for y in cards.LAMP_AT:
             cv2.circle(there, (cards.SIDE // 2, int(y * cards.SIDE)), int(0.16 * cards.SIDE), 0, -1)
-    if name == "turned_30":
+    if name.startswith("turned_"):
         img, there = cv2.rotate(img, cv2.ROTATE_180), cv2.rotate(there, cv2.ROTATE_180)
     rim = 2 * (size // 5)
     img, there = (cv2.copyMakeBorder(cv2.resize(q, (size, size), interpolation=cv2.INTER_AREA), rim, rim, rim, rim, cv2.BORDER_CONSTANT, value=v) for q, v in ((img, (128, 128, 128)), (there, 0)))
@@ -183,7 +184,7 @@ def corners(there):
 class Reader:
     def __init__(self, lens):
         self.lens = list(lens)
-        self.known = {size: {name: drawing(name, size) for name in (*RED, *BLUE, *sum(ODD.values(), ()))} for size in SIZES}
+        self.known = {size: {name: drawing(name, size) for name in {*RED, *NUMBERS, *BLUE, *sum(ODD.values(), ())}} for size in SIZES}
         x0, y0, x1, y1 = cards.FRAME
         self.lamp_at = [((0.5 - x0) / (x1 - x0), (y - y0) / (y1 - y0)) for y in cards.LAMP_AT]                        # the middles of the lamps in the box of the blue frame
 
@@ -329,6 +330,9 @@ class Reader:
         cut = square(img, box)
         p = look(cut, is_red)
         two = sorted(names, key=lambda k: -alike(p, known[k][3]))[:2]                   # the two best ones are followed
+        if NUMBERS[0] not in names and any(q in NUMBERS for q in two):
+            names = {*names, *NUMBERS}
+            two = sorted(names, key=lambda k: -alike(p, known[k][3]))[:2]
         best = max(alike(p, known[k][3]) for k in two), cut, box, p
         for step in STEPS:                                 # the box may sit a bit beside the sign: move and stretch it as long as it fits better
             a, b, w, h = best[2]
@@ -341,6 +345,9 @@ class Reader:
                     best = fit, cut, near, p
         sure, cut, box, p = best
         name = max(names, key=lambda k: alike(p, known[k][3]))
+        if name in NUMBERS:
+            names = {*names, *NUMBERS}
+            name = max(names, key=lambda k: alike(p, known[k][3]))
         others = [q for q in (*names, *ODD.get(name, ())) if MEANS.get(q, q) != MEANS.get(name, name)]
         clear = min(rather(p, known[name], known[other]) for other in others)
         if sure < SURE[name] or clear < CLEAR or name != "light" and alike(p, known[name][4]) < INSIDE:

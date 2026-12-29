@@ -11,7 +11,7 @@
 
 STOP                stands 2 seconds and goes on. The same sign counts again only after the car has passed it (so once in every lap).
 NO ENTRY            stands until the sign is gone.
-SPEED 30, SPEED 60  from the sign on not faster than that (cm/s), until another one or END.
+SPEED 20 to 100     from the sign on not faster than so many percent of the top speed of the car, until another one or END. 100 and END: as fast as it can.
 PEOPLE              slow from the sign on until 30 cm behind it. If somebody stands beside the sign: stands before it until they have crossed or are gone, but not longer than 20 seconds.
 BUMP                slow from the sign on until 30 cm behind it.
 LIGHT               red (top lamp) and yellow (middle lamp): stands. Green (bottom lamp): goes. If it is too near to stop before the light, it goes on.
@@ -33,14 +33,17 @@ SLOWS, BRAKES, LATE_S = 130.0, 250.0, 0.17                 # so hard it brakes f
 EASES, EARLY_S = 70.0, 0.4                                 # so softly it gets slower for a speed limit (cm/s2), and so much earlier it begins (s): it does that with a weaker throttle, not with the brake
 READY, READY_CM = 45.0, 52.0                               # where a sign stood: at most so fast (cm/s), from so many cm before it on. In the virtual car a light behind a bend was read only 27 cm before the rear axle: with 58 cm/s the nose came to rest behind it
 CRAWL = 9.0                                                # slower than this the car cannot drive: it stands
-LIMITS = dict(limit_30=30.0, limit_60=60.0, end=None)
+TOP_V, SLOWEST = 90.0, 20.0                                # 100 % (cm/s): the race program is at most so fast, in its last gear; and slower than this the car does not drive well
+LIMITS = dict({"limit_%d" % q: max(q / 100 * TOP_V, SLOWEST) for q in range(20, 100, 10)}, limit_100=None, end=None)
 LIGHTS = "light_red", "light_yellow", "light_green"
 SLOW, SLOW_CM = dict(people=30.0, bump=26.0), 30.0          # at a warning triangle at most so fast (cm/s), from the sign on until so many cm behind it
 SLOW_FROM, CROSS_STAND = dict(people=36.0, bump=NOSE), 25.0  # it is that slow already so many cm before the sign; and if somebody waits there it stands so far before it: nearer, who stands beside the sign would be at the edge of the picture
 THERE_S, PATIENT_S = 1.2, 20.0                             # somebody who was not seen for so long (s) has crossed or is gone; and never wait longer than this: maybe it is a post
+TOO_EARLY = 8.0                                            # it stands so far before its place (cm): that is no small mistake any more
 WAITS = "no_entry", "light_red", "light_yellow"            # it stands as long as it sees one of these
 SAYS = dict(stop="STOP SIGN: stands 2 s", no_entry="NO ENTRY: stands", light_red="RED LIGHT (top lamp): stands", light_yellow="YELLOW LIGHT (middle lamp): stands", light_green="GREEN LIGHT (bottom lamp): goes",
-            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", limit_30="LIMIT 30", limit_60="LIMIT 60", end="END OF THE LIMIT")
+            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", end="END OF THE LIMIT")
+SAYS.update({q: "LIMIT %s %%" % q[6:] for q in LIMITS if q != "end"})
 
 
 class Sign:
@@ -53,6 +56,7 @@ class Sign:
         self.new()
 
     def new(self):
+        self.short = 0                                     # so many looks in a row say that the car stands much too far before it
         self.stands, self.t_zero, self.t_stand, self.done = False, None, None, False      # the car will stand here; since when it is told to; since when it does; this sign has had its turn
 
     def far(self, name, at, card=None):
@@ -115,7 +119,7 @@ class Rules:
         self.signs = [q for q in self.signs if q.at > cm - PASSED and t - q.looks[-1][0] < OLD_S]
         orders = [q for q in (self.order(q, t, cm, v) for q in self.signs) if q]
         if self.limit is not None:
-            orders.append((self.limit, False, "LIMIT %d" % self.limit))
+            orders.append((LIMITS[self.limit], False, SAYS[self.limit]))
         if self.slow is not None:
             self.slow = self.slow if cm < self.slow[1] else None
             orders += [(self.slow[0], False, self.slow[2])] if self.slow else []
@@ -123,6 +127,11 @@ class Rules:
         self.places.see(cm, looks)
         if self.places.ahead(cm, ring) is not None and (self.most is None or self.most > READY):
             self.most, self.word = READY, self.word or SAYS["stood"]
+
+    def not_ours(self, card, at):
+        """This NO ENTRY belongs to another road: forget it. at = so many cm the car will have driven when it is beside it. In a quick turn the car may take one sign for two cards: so every NO ENTRY near this place goes"""
+        self.signs = [q for q in self.signs if q.card != card and not (q.looks[-1][1] == "no_entry" and abs(q.at - at) < SAME_NAME)]
+        self.places.at = [q for q in self.places.at if abs(q - at) > SAME_NAME]
 
     def somebody(self, t):
         """Somebody stands beside the sign PEOPLE CROSS HERE"""
@@ -144,8 +153,8 @@ class Rules:
         """A speed limit counts from the sign on, and the car has slowed down when it gets there"""
         most, left = LIMITS[q.name], q.at - NOSE - cm - v * LATE_S
         if left <= 0:
-            self.limit, q.done = most, True
-        elif most is not None and (self.limit is None or most < self.limit):
+            self.limit, q.done = None if most is None else q.name, True
+        elif most is not None and (self.limit is None or most < LIMITS[self.limit]):
             return math.sqrt(most ** 2 + 2 * EASES * max(left - v * EARLY_S, 0.0)), False, SAYS[q.name]
         return None
 
@@ -179,6 +188,9 @@ class Rules:
             q.done = t - q.t_seen > (GONE_S if left > -HIDDEN[0] else HIDDEN[1])
         if q.done:
             return None
+        q.short = q.short + 1 if q.t_zero is not None and left > TOO_EARLY else 0
+        if q.short >= AGREE:                               # the first looks were wrong, it stands much too far away: go on to the right place
+            q.t_zero = q.t_stand = None
         most = math.sqrt(2 * SLOWS * max(left - v * LATE_S, 0.0))
         if q.t_zero is None and (most < CRAWL or q.t_stand is not None):
             q.t_zero = t                                   # from here on it stands: no more little steps, even if the sign seems to be a cm further away in the next picture

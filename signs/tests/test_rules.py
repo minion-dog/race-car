@@ -92,13 +92,22 @@ class Rules(unittest.TestCase):
                 self.assertEqual(r.most, {60: 0.0, 215: None, 300: 0.0}[i], "picture %d" % i)
 
     def test_tc_sgn_4_limits(self):
-        """TC-SGN-4: after SPEED 30 the car never drives faster than 30 cm/s until SPEED 60, then not faster than 60 until END; and it has slowed down when it is at the sign."""
-        _, out = drive(lambda t, cm: [("limit_30", 150.0), ("limit_60", 300.0), ("end", 450.0)], 25, fast=85)
-        part = lambda a, b: max(v for _, cm, v, _, _ in out if a < cm < b)
-        self.assertLess(part(152, 290), 31)
-        self.assertLess(part(302, 440), 61)
-        self.assertGreater(part(302, 440), 55)
-        self.assertGreater(part(470, 700), 84)
+        """TC-SGN-4: a speed limit is so many percent of the top speed of the car (90 cm/s): after SPEED 30 never faster than 27 cm/s until SPEED 50, then not faster than 45 until END; and it has slowed down when it is at the sign. After END and after SPEED 100 it is as fast as before."""
+        for last in ("end", "limit_100"):
+            _, out = drive(lambda t, cm: [("limit_30", 150.0), ("limit_50", 300.0), (last, 450.0)], 30, fast=85)
+            part = lambda a, b: max(v for _, cm, v, _, _ in out if a < cm < b)
+            self.assertLess(part(152, 290), 28)
+            self.assertLess(part(302, 440), 46)
+            self.assertGreater(part(302, 440), 42)
+            self.assertGreater(part(470, 700), 84)
+            self.assertIn("LIMIT 30 %", {q[4] for q in out})
+
+    def test_tc_sgn_63_every_number(self):
+        """TC-SGN-63: every number that can be read has a rule, and the other way round. More percent = faster, 100 % = no limit. The car does not try to drive slower than it can: 20 % is 20 cm/s and not 18."""
+        import cards
+        self.assertEqual([q for q in rules.LIMITS if q != "end"], list(cards.LIMITS))
+        self.assertEqual([rules.LIMITS["limit_%d" % q] for q in (20, 30, 50, 80, 100)], [20.0, 27.0, 45.0, 72.0, None])
+        self.assertEqual(rules.SAYS["limit_70"], "LIMIT 70 %")
 
     def test_tc_sgn_5_light(self):
         """TC-SGN-5: the car stands at the red light and at the yellow one, goes at the green one, and does not even slow down if it is green when it comes."""
@@ -158,7 +167,7 @@ class Rules(unittest.TestCase):
 
     def test_tc_sgn_37_two_signs_side_by_side(self):
         """TC-SGN-37: a STOP sign and a speed limit at the same place, or a few cm apart, are two signs: the car stands about 2 seconds, once, and keeps the limit afterwards. Before, both looks of a picture went to one sign, and the car drove past the STOP sign."""
-        for limit, name in ((30.0, "limit_30"), (60.0, "limit_60")):
+        for limit, name in ((27.0, "limit_30"), (54.0, "limit_60")):
             for apart in (0, 6, -6, 13, -13):
                 r, out = drive(lambda t, cm: [("stop", 100.0), (name, 100.0 + apart)], 14)
                 q = stands(out)

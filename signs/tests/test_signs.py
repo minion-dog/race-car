@@ -155,6 +155,14 @@ class Reading(unittest.TestCase):
             both = [cards.sign(far, 31 + cards.AHEAD, -11.0, math.pi, back="paper"), cards.sign(near, 20 + cards.AHEAD, 10.0, math.pi, back="phone")]
             self.assertEqual([q.name for q in READER.read(film(EYE.put(room(rng), (0.0, 0.0, 0.0), both)[0], rng))], [near, far])
 
+    def test_tc_sgn_64_other_drawings(self):
+        """TC-SGN-64: some signs look different elsewhere: the white hand on the STOP sign of Israel, and a 6 or a 9 that is nearly closed, as in many typefaces. They are read by what they mean. From further away they may stay unread, but 60 is never taken for 80."""
+        for name, means in signs.MEANS.items():
+            for ahead in (15, 22, 30, 38, 45):
+                for back, turned in (("phone", 0.0), (None, 0.3)):
+                    got = [q.name for q in READER.read(shot(name, ahead, back=back, turned=turned)[0])]
+                    self.assertIn(got, [[means]] if ahead <= 30 else [[means], []], "%s, %d cm" % (name, ahead))
+
 
 if __name__ == "__main__":
     unittest.main()
