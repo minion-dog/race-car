@@ -12,6 +12,7 @@ import options
 import world3d
 import ui
 import virtual_page
+from settings_page import gear
 
 ASIDE, VEIL = 250, 860                                              # so far to the right the picture is moved; from VEIL on there is only the picture (pixels)
 SHOW, SPEED = "real/easy14", 42.0                                    # the board that is shown, and how fast the car drives on it (cm/s)
@@ -30,7 +31,7 @@ class Page:
         n = len(self.links)
         high, step, top = {2: (172, 196, 232), 3: (122, 134, 220)}.get(n, (92, 102, 214))
         self.cards = [ui.Button("", 60, top + step * k, 452, high) for k in range(n)]
-        self.sound = ui.Button("MUSIC", 196, 640, 140, 42, size=19)
+        self.sound = ui.Button("      SETTINGS", 196, 640, 180, 42, size=19)
         self.bye = ui.Button("QUIT", 60, 640, 120, 42, size=19)
         self.chosen = 0
         self.paint, self.hole, self.stripes = side()
@@ -94,8 +95,9 @@ class Page:
             ui.text(img, key, b.x + b.w - 45, y + box + 23, 21, ink, 700, "center")
         self.bye.draw(img, self.app.at)
         self.sound.draw(img, self.app.at)
-        ui.text(img, "1 to %d = plates" % len(self.links), 350, 658, 15, ui.SOFT, 500)
-        ui.text(img, "M = music", 350, 677, 15, ui.SOFT, 500)
+        gear(img, 224, 661, 14, ui.TEXT)
+        ui.text(img, "1 to %d = plates" % len(self.links), 390, 658, 15, ui.SOFT, 500)
+        ui.text(img, "S = settings", 390, 677, 15, ui.SOFT, 500)
         if self.sorry:
             ui.sheet(img, 640, 20, 600, 54, ui.PAPER, 5, ui.ALERT)
             ui.text(img, "!  That page had a problem. Please try it once more.", 940, 53, 18, ui.ALERT, 650, "center")
@@ -112,6 +114,8 @@ class Page:
             self.chosen = (self.chosen + (1 if k in (ui.DOWN, ui.RIGHT) else -1)) % len(self.links)
         elif k in (ord("m"), ord("M")):
             self.app.go("sound")
+        elif k in (ord("s"), ord("S")):
+            self.app.go("settings")
         elif k in (ui.ENTER, ui.SPACE):
             self.open(self.chosen)
         elif k == ui.ESC:
@@ -123,7 +127,7 @@ class Page:
                 self.open(k)
                 return
         if self.sound.hit(event, x, y):
-            self.app.go("sound")
+            self.app.go("settings")
         elif self.bye.hit(event, x, y):
             self.app.quit()
 
