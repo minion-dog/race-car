@@ -13,6 +13,7 @@ sys.path[:0] = [str(HERE), *(str(q) for q in (HERE.parent / "manual_car",) if no
 import manual_car as mc  # noqa: E402
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+import hand_sees  # noqa: E402
 import hand_stick as hs  # noqa: E402
 import hand_view as view  # noqa: E402
 from hand_camera import HandCamera  # noqa: E402
@@ -73,8 +74,13 @@ class Driver(mc.Hands):
 class Window:
     """Takes the place of race_car.draw and race_car.on_screen: the car's picture with the instruments of the simulator, over it the wheel, the gears and the hands"""
 
-    def __init__(self, camera, keys):
+    def __init__(self, camera, keys, sees=None):
         self.camera, self.keys, self.old, self.mouse, self.last, self.hud = camera, keys, rc.on_screen, (-1, -1), None, view.WayHud and view.WayHud()
+        self.sees, self.word = sees, ""                   # hand_sees.Sees: the names of what the car sees
+
+    def mirror(self):
+        """Do the wheel, the plate of the gears and the mirror lie over the picture?"""
+        return self.camera.on and self.camera.view is not None
 
     def on_screen(self):
         self.old()
@@ -94,12 +100,17 @@ class Window:
             i.update(time=float(on[1]), laps=float(on[2]))
         if road and road[0] is not None and len(road[0]) > 1:
             i.update(car=road[2], trail=np.array(road[0], float)[:, :2])
-        if d is not None and not (self.camera.on and self.camera.view is not None):      # with the keys: the whole set of instruments. With the hands the big wheel shows it
+        self.word = i["word"]
+        if self.mirror():                                # it lies where the word is: the word is written below it
+            i["word"] = ""
+        if d is not None and not self.mirror():      # with the keys: the whole set of instruments. With the hands the big wheel shows it
             i.update(v=d.v, steer=-d.wheel, throttle=(d.gas - 128) / 127, gear="%d of 6" % d.gear)
         return i
 
     def draw(self, img, head, color, second, third="", marks=(), road=None):
-        big = cv2.resize(img, (view.W, view.H))
+        big, d = cv2.resize(img, (view.W, view.H)), self.keys.driver
+        if self.sees is not None and self.keys.road:
+            self.sees.put(img, time.perf_counter(), d.v if d else 0.0)
         self.last = img, self.hud.draw(big, self.values(head, road)) if self.hud else big, head, third      # the instruments are drawn once, for the window and for the film
         return self.paint(True)
 
@@ -107,7 +118,7 @@ class Window:
         """photo: False = without the person"""
         (img, out, head, third), d = self.last, self.keys.driver
         out = out.copy()
-        view.draw(out, self.camera, self.keys.free, self.keys.road, d.v if d else None, photo, self.mouse, img)
+        view.draw(out, self.camera, self.keys.free, self.keys.road, d.v if d else None, photo, self.mouse, img, self.sees.things(time.perf_counter()) if self.sees is not None and self.keys.road else (), self.word)
         ui = view.ui
         if not head.startswith("YOU DRIVE") and not (self.camera.on and self.camera.view is not None and self.keys.road):
             ui.text(out, "READY" if head.startswith("READY") else head, 640, 40, 26 if len(head) < 45 else 19, ui.WHITE, 700, "center")
@@ -140,7 +151,7 @@ def main():
         window.keys = Film.keys = keys
         return keys
     HandKeys.camera = Film.camera = camera
-    window = Film.window = Window(camera, HandKeys)
+    window = Film.window = Window(camera, HandKeys, hand_sees.Sees(mc.ln.LENS))
     mc.TITLE = rc.TITLE = TITLE
     rc.WIDE, rc.HIGH, mc.arrows = view.W, view.H, lambda *_: None
     rc.HERE = HERE

@@ -28,6 +28,7 @@ import drawn  # noqa: E402
 import hand_camera as hcam  # noqa: E402
 import hand_car as hc  # noqa: E402
 import hand_eyes as he  # noqa: E402
+import hand_sees  # noqa: E402
 import hand_stick as hs  # noqa: E402
 import hand_view as hv  # noqa: E402
 
@@ -512,6 +513,62 @@ class ProgramTest(unittest.TestCase):
             for b in boxes[:i]:
                 self.assertFalse(a[0] < b[2] - 0.01 and b[0] < a[2] - 0.01 and a[1] < b[3] - 0.01 and b[1] < a[3] - 0.01)
         self.assertGreater(2 * hv.WHEEL, hv.W / 3)
+
+    def test_tc_hnd_36_says_what_the_car_sees(self) -> None:
+        """TC-HND-36: a drive of the virtual car towards the cone and the person: both get their name before the car is there, at about the right distance. An empty road gets no name at all, and when
+        the eyes fail the window goes on without names."""
+        sys.path.append(str(HERE.parent / "virtual_car"))
+        import car_view
+        import game
+
+        def drive(plan, i, second):
+            c, sees, said = game.Game(plan).cars[0], hand_sees.Sees(mc.ln.LENS, start=False), []
+            eye = car_view.Eye(plan, 0)
+            for n, cm in enumerate(range(40, 14, -1)):
+                c.put((i - round(cm / c.board.step)) % c.board.n)
+                sees.put(cv2.imdecode(np.frombuffer(eye.see(second, c.pose()), np.uint8), cv2.IMREAD_COLOR), 0.04 * n, 25.0)
+                sees.look(*sees.new)
+                said += [(word, far, cm) for word, far in sees.things(0.04 * n)]
+            return sees, said
+
+        plan = game.Plan(shape="bean", number=7, what="objects")
+        places = dict(plan.signs())
+        for name, word, second in (("cone", "CONE", 0.0), ("person", "PERSON", game.WAIT_S + game.WALK_S / 2)):
+            with self.subTest(name):
+                _, said = drive(plan, places[name], second)
+                right = [(far, cm) for w, far, cm in said if w == word]
+                self.assertGreater(max((cm for _, cm in right), default=0), 22)
+                self.assertLess(max(abs(far - cm) for far, cm in right), 9.0)
+        empty = game.Plan(shape="bean", number=7)
+        sees, said = drive(empty, places["cone"], 0.0)
+        self.assertEqual([], said)
+        with mock.patch.object(sees.reader, "read", side_effect=ValueError), mock.patch.object(sees.others, "look", side_effect=ValueError), mock.patch("builtins.print"):
+            sees.look(*sees.new)
+        self.assertEqual((None, None), (sees.reader, sees.others))
+        sees.look(*sees.new)
+
+    def test_tc_hnd_37_mirror(self) -> None:
+        """TC-HND-37: the mirror at the top shows the person with a ring and a word at each hand, below it the names of what the car sees, the nearest first, and the word of the instruments. In the film that is
+        saved the mirror is dark: only the rings."""
+        play, you = Play(PERSONS["long sleeves"]).learned(), Driver()
+        camera = you.camera
+        you.hold(0.5, side=-4.0, gear=3)
+        camera.eyes, camera.view, camera.t_seen = play.eyes, play.eyes.view, you.now
+        camera.on = True
+        x, y, w, h = hv.cockpit.MIRROR
+        shown, person = {}, camera.view
+        for photo in (True, False):
+            for view in (person, np.zeros_like(person)):
+                camera.view, out = view, np.zeros((hv.H, hv.W, 3), np.uint8)
+                with mock.patch.object(time, "perf_counter", lambda: you.now), mock.patch.object(hv.ui, "text", wraps=hv.ui.text) as written:
+                    hv.draw(out, camera, True, True, 20.0, photo, things=[("STOP", 31.0), ("CONE", 12.4)], word="HANDS DRIVE")
+                words = [str(call.args[1]) for call in written.call_args_list]
+                shown[photo, bool(view.any())] = out[y + 8:y + h - 8, x + 8:x + w - 8].copy()
+                for word in ("WHEEL", "CONE", "12 cm", "STOP", "31 cm", "HANDS DRIVE"):
+                    self.assertIn(word, words)
+                self.assertLess(words.index("CONE"), words.index("STOP"))
+        self.assertTrue((shown[False, True] == shown[False, False]).all())
+        self.assertFalse((shown[True, True] == shown[True, False]).all())
 
     def test_tc_hnd_28_practise_without_the_car(self) -> None:
         """TC-HND-28: no car is there, so no picture comes from it. The hands do not drive and the window says so, but wheel and gear stick follow the hands: the person can practise at home."""
