@@ -304,8 +304,9 @@ class Page:
         if wrong and q["t"] - self.off_t < BIG_S:
             i["warning"] = wrong
         self.word = ""
-        if self.hands and self.cam and self.cam.on and self.step == "drive":      # the mirror lies where the word is: hand_view writes it below the mirror
-            self.word, i["word"] = wrong or i.pop("note", None) or i["word"], ""
+        if self.hands and self.cam and self.step == "drive" and hand_view().mirrored(self.cam):      # the mirror lies where the word and the note are: hand_view writes one of them below the mirror
+            note, word = i.pop("note", None), i["word"]
+            self.word, i["word"] = "" if "warning" in i else wrong or note or word, ""      # a big warning stands there already
         return i
 
     def draw_choice(self, img):

@@ -112,6 +112,11 @@ def advice(camera, ready=True, road=True):
     return "", ""
 
 
+def mirrored(camera):
+    """Does draw() lay the wheel, the plate of the gears and the mirror over the picture? Not before the hands are learned"""
+    return camera.on and camera.view is not None and camera.eyes.state == "FOLLOW"
+
+
 def draw(out, camera, ready=True, road=True, v=None, photo=True, at_mouse=(-1, -1), car=None, things=(), word=""):
     """Everything of the hands over the picture of the car (1280 x 720, it is changed itself). ready: may the hands drive, or must the stick go to N first? road: is there a picture of the car?
     v: speed (cm/s). photo: False = nothing of the person is drawn, for the film that is saved. car: the picture of the car alone, small beside the big picture of the person while the hands are learned.
@@ -177,10 +182,11 @@ def draw(out, camera, ready=True, road=True, v=None, photo=True, at_mouse=(-1, -
     big, small = advice(camera, ready, road)
     if big:
         plate(out, big, small, y=158)
-        return out
-    cockpit.draw_things(out, things, ui)
+    else:
+        cockpit.draw_things(out, things, ui)
     if word:
-        wide = cv2.getTextSize((W, H), word, (0, 0), ui.SANS, 27, 700)[2] + 60
-        ui.glass(out, 640 - wide // 2, WORD_AT, wide, 36, ui.NIGHT, 0.72)
-        ui.text(out, word, 640, WORD_AT + 28, 27, ui.WHITE, 700, "center", ui.ITALIC)
+        size = 27 if len(word) < 24 else 19
+        wide, y = cv2.getTextSize((W, H), word, (0, 0), ui.SANS, size, 700)[2] + 60, WORD_AT + 44 * bool(big)
+        ui.glass(out, 640 - wide // 2, y, wide, 36, ui.NIGHT, 0.72)
+        ui.text(out, word, 640, y + 18 + round(0.36 * size), size, ui.WHITE, 700, "center", ui.ITALIC)
     return out

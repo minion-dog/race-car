@@ -78,10 +78,6 @@ class Window:
         self.camera, self.keys, self.old, self.mouse, self.last, self.hud = camera, keys, rc.on_screen, (-1, -1), None, view.WayHud and view.WayHud()
         self.sees, self.word = sees, ""                   # hand_sees.Sees: the names of what the car sees
 
-    def mirror(self):
-        """Do the wheel, the plate of the gears and the mirror lie over the picture?"""
-        return self.camera.on and self.camera.view is not None
-
     def on_screen(self):
         self.old()
         cv2.setMouseCallback(rc.TITLE, self.click)
@@ -101,9 +97,9 @@ class Window:
         if road and road[0] is not None and len(road[0]) > 1:
             i.update(car=road[2], trail=np.array(road[0], float)[:, :2])
         self.word = i["word"]
-        if self.mirror():                                # it lies where the word is: the word is written below it
+        if view.mirrored(self.camera):                   # the mirror lies where the word is: the word is written below it
             i["word"] = ""
-        if d is not None and not self.mirror():      # with the keys: the whole set of instruments. With the hands the big wheel shows it
+        if d is not None and not (self.camera.on and self.camera.view is not None):      # with the keys: the whole set of instruments. With the hands the big wheel shows it
             i.update(v=d.v, steer=-d.wheel, throttle=(d.gas - 128) / 127, gear="%d of 6" % d.gear)
         return i
 
@@ -117,11 +113,11 @@ class Window:
     def paint(self, photo):
         """photo: False = without the person"""
         (img, out, head, third), d = self.last, self.keys.driver
-        out = out.copy()
-        view.draw(out, self.camera, self.keys.free, self.keys.road, d.v if d else None, photo, self.mouse, img, self.sees.things(time.perf_counter()) if self.sees is not None and self.keys.road else (), self.word)
-        ui = view.ui
-        if not head.startswith("YOU DRIVE") and not (self.camera.on and self.camera.view is not None and self.keys.road):
-            ui.text(out, "READY" if head.startswith("READY") else head, 640, 40, 26 if len(head) < 45 else 19, ui.WHITE, 700, "center")
+        out, ui = out.copy(), view.ui
+        said, mirror = "" if head.startswith("YOU DRIVE") else "READY" if head.startswith("READY") else head, view.mirrored(self.camera)
+        view.draw(out, self.camera, self.keys.free, self.keys.road, d.v if d else None, photo, self.mouse, img, self.sees.things(time.perf_counter()) if self.sees is not None and self.keys.road else (), self.word or (said if not self.keys.road else ""))
+        if said and not mirror and not (self.camera.on and self.camera.view is not None and self.keys.road):
+            ui.text(out, said, 640, 40, 26 if len(head) < 45 else 19, ui.WHITE, 700, "center")
         ui.glass(out, 0, 698, view.W, 22, ui.NIGHT, 0.7)
         ui.text(out, third if third.startswith("Saved") else "C = camera   L = learn the hands again   SPACE = stop and save   Q = quit   arrow keys always win   " + rc.laptop()[0], 640, 714, 14, ui.WHITE, 500, "center")
         return out

@@ -521,24 +521,30 @@ class ProgramTest(unittest.TestCase):
         import car_view
         import game
 
-        def drive(plan, i, second):
+        def drive(plan, i, second, speed=16.0):
             c, sees, said = game.Game(plan).cars[0], hand_sees.Sees(mc.ln.LENS, start=False), []
             eye = car_view.Eye(plan, 0)
-            for n, cm in enumerate(range(40, 14, -1)):
+            for n, cm in enumerate(np.arange(44, 14, -speed * hand_sees.EVERY_S)):      # just as often as the program itself looks
                 c.put((i - round(cm / c.board.step)) % c.board.n)
-                sees.put(cv2.imdecode(np.frombuffer(eye.see(second, c.pose()), np.uint8), cv2.IMREAD_COLOR), 0.04 * n, 25.0)
-                sees.look(*sees.new)
-                said += [(word, far, cm) for word, far in sees.things(0.04 * n)]
+                sees.put(cv2.imdecode(np.frombuffer(eye.see(second, c.pose()), np.uint8), cv2.IMREAD_COLOR), hand_sees.EVERY_S * n, speed)
+                sees.next_look()
+                said += [(word, far, cm) for word, far in sees.things(hand_sees.EVERY_S * n)]
             return sees, said
 
         plan = game.Plan(shape="bean", number=7, what="objects")
         places = dict(plan.signs())
         for name, word, second in (("cone", "CONE", 0.0), ("person", "PERSON", game.WAIT_S + game.WALK_S / 2)):
             with self.subTest(name):
-                _, said = drive(plan, places[name], second)
-                right = [(far, cm) for w, far, cm in said if w == word]
-                self.assertGreater(max((cm for _, cm in right), default=0), 22)
-                self.assertLess(max(abs(far - cm) for far, cm in right), 9.0)
+                for speed in (16.0, 25.0):
+                    _, said = drive(plan, places[name], second, speed)
+                    right = [(far, cm) for w, far, cm in said if w == word]
+                    self.assertLessEqual({w for w, _, _ in said}, {word, "OBJECT"})      # nothing gets a wrong name
+                    self.assertGreater(max((cm for _, cm in right), default=0), 19)
+                    self.assertLess(max(abs(far - cm) for far, cm in right), 12.0)
+        for color, yes in (((30, 170, 235), True), ((150, 150, 155), False), ((40, 35, 35), False)):      # a yellow car; a grey shoe and a black one
+            img = np.full((360, 640, 3), 225, np.uint8)
+            cv2.rectangle(img, (300, 150), (380, 260), color, -1)
+            self.assertEqual(yes, bool(hand_sees.painted(img, (300, 130, 380, 262))))
         empty = game.Plan(shape="bean", number=7)
         sees, said = drive(empty, places["cone"], 0.0)
         self.assertEqual([], said)
@@ -569,6 +575,23 @@ class ProgramTest(unittest.TestCase):
                 self.assertLess(words.index("CONE"), words.index("STOP"))
         self.assertTrue((shown[False, True] == shown[False, False]).all())
         self.assertFalse((shown[True, True] == shown[True, False]).all())
+
+    def test_tc_hnd_38_nothing_over_the_mirror(self) -> None:
+        """TC-HND-38: without a picture of the car the word for it stands below the mirror and not over it, and before the hands are learned, when there is no mirror yet, the instruments write their word themselves."""
+        play, you = Play(PERSONS["long sleeves"]).learned(), Driver()
+        you.hold(0.5, road=False, side=-4.0)
+        camera = you.camera
+        camera.eyes, camera.view, camera.on = play.eyes, play.eyes.view, True
+        window = hc.Window(camera, you.keys)
+        with mock.patch.object(time, "perf_counter", lambda: you.now), mock.patch.object(hv.ui, "text", wraps=hv.ui.text) as written:
+            window.draw(np.zeros((360, 640, 3), np.uint8), "NO PICTURE FROM THE CAR", (0, 0, 255), ())
+        places = [call.args[3] for call in written.call_args_list if call.args[1] == "NO PICTURE FROM THE CAR"]
+        self.assertEqual(1, len(places))
+        self.assertGreater(places[0], hv.cockpit.MIRROR[1] + hv.cockpit.MIRROR[3])
+        for eyes, seen, there in ((play.eyes, camera.view, True), (play.eyes, None, False), (SimpleNamespace(state="HOLD"), camera.view, False)):
+            camera.eyes, camera.view = eyes, seen
+            word = window.values("YOU DRIVE 3.0 s 0.5 laps", None)["word"]
+            self.assertEqual((there, not there), (hv.mirrored(camera), bool(word)))
 
     def test_tc_hnd_28_practise_without_the_car(self) -> None:
         """TC-HND-28: no car is there, so no picture comes from it. The hands do not drive and the window says so, but wheel and gear stick follow the hands: the person can practise at home."""
