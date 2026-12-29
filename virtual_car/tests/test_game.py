@@ -179,5 +179,21 @@ class GameTest(unittest.TestCase):
                 self.assertEqual(pass_by(g, name, stand, red), right)
 
 
+    def test_tc_vir_51_slow_signs(self):
+        """TC-VIR-51: at SPEED 50, people and bump the referee looks how fast the car passes; END allows everything and is not counted."""
+        for name, v, right in (("limit_50", 45.0, (1, 0)), ("limit_50", 60.0, (0, 1)), ("people", 30.0, (1, 0)), ("people", 45.0, (0, 1)), ("bump", 26.0, (1, 0)), ("bump", 40.0, (0, 1)), ("end", 90.0, (0, 0))):
+            with self.subTest(name=name, v=v):
+                g = game.Game(game.Plan(**BOARD, what="road"))
+                c, i = g.cars[0], dict(g.plan.signs())[name]
+                at, end = i - 20 / c.board.step, i + 12 / c.board.step
+                c.put(round(at))
+                while at < end:
+                    at += v * sim.STEP / c.board.step
+                    k = int(at) % c.board.n
+                    c.car.update(x=c.board.mid[k, 0] - sim.MIDDLE * math.cos(c.board.way[k]), y=c.board.mid[k, 1] - sim.MIDDLE * math.sin(c.board.way[k]), th=c.board.way[k], v=v)
+                    g.step()
+                self.assertEqual((c.tell()["obeyed"], c.tell()["missed"]), right)
+
+
 if __name__ == "__main__":
     unittest.main()

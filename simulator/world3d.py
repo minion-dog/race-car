@@ -263,6 +263,7 @@ class Card:
         self.car_at, self.car_big, self.car_sun = (1e4, 1e4, 1.0, 0.0), 1.0, np.eye(4)
         self.board, self.paper = (9e3, 9e3, 9e3 + 1, 9e3 + 1), (0.8, 0.8, 0.8)
         self.crowd, self.crowds = None, {}                                                         # what stands around the board outside, as one mesh; the last ones that were on the card
+        self.built = {}                                                                          # solid things that stand there (Scene.stands): id of the shape -> (the shape, its Mesh)
         self.lies, self.things_sun, self.laid = [], None, []                                     # what lies around the board that is on the card now; laid = (scene, its textures, its places to draw) of the last boards
         self.samplers()
         self.places()
@@ -775,6 +776,7 @@ class Scene(car3d.Scene):
         self.world = WORLDS[getattr(board, "world", 0) % len(WORLDS)]                              # which room it is (worlds.py)
         self.cloud, self.owed, self.puff_at, self.dice = np.zeros((0, 9)), 0.0, 0.0, np.random.default_rng(3)      # smoke, dust or snow behind the wheels
         self.paint, self.others, self.big, self.eyes = None, [], 1.0, deque(maxlen=LATE + 1)      # its paint; more cars: (x, y, heading, steer, turn of the wheels, paint, their way or None); the cameras of the last pictures
+        self.stands = []                                                                         # solid things that stand on the board or beside it and may change from picture to picture: ((corners, order, unit), x, y, facing)
         self.aside = 0                                                                           # so many pixels further to the right is the car (for a page with something on the left)
         self.around, self.crowds = self.things_around(), {}
         self.middle, self.on_card, self.before, self.lean, self.dip, self.pace, self.seen_at = (self.lo + self.hi) / 2, None, None, 0.0, 0.0, None, 0.0
@@ -882,11 +884,18 @@ class Scene(car3d.Scene):
             broken(e)
             return super().behind(x, y, th, steer, trail, plan)
 
+    def begin(self, x, y, th):
+        """Before the first picture: the car and the finish line are here. draw() does this by itself, but the view of the car's own camera may come first"""
+        if self.start is None:
+            self.follow(x, y, th, 0.0, False)
+            self.start, self.line_at = (x, y, th), self.across(x, y, th)
+
     def sky(self, x, y, th, rows):
         """What the car's own camera sees of the room: the upper rows of its picture (the board below comes from the simulated camera)"""
         card = the_card()
         if card is None:
             return super().sky(x, y, th, rows)
+        self.begin(x, y, th)
         c, s = math.cos(th), math.sin(th)
         try:
             return self.shoot(card, "camera", Eye(x + 3 * c - self.middle[0], y + 3 * s - self.middle[1], 3.4, th, -0.055, 580.0, 644.0, 360.0), x, y, th, 0.0, None, None)[:rows]
@@ -991,6 +1000,9 @@ class Scene(car3d.Scene):
             card.ground_pose = pose(ox - m[0], oy - m[1], turn, big)
             card.draw_car(card.p["fall"](view=M, paper=lies, unit=card.car.unit, sun=card.sun, patchWide=card.wide, least=0.4), card.ground_pose, wheel, turned)
         card.ground_pose = ours
+        for shape, at in self.standing(card):
+            card.p["fall"](view=M, paper=lies, model=at, unit=shape.unit, sun=card.sun, patchWide=card.wide, least=0.0)
+            shape.draw()
         gl.DepthMask(0)
         card.show("roomMap", card.thing_map)
         for way, color, wide, z, dashes in ((trail, self.way_color(self.paint), 0.30, 0.10, False), (plan, ORANGE, 0.26, 0.12, True), *self.others_ways()):
@@ -1034,10 +1046,20 @@ class Scene(car3d.Scene):
         if card.lies:
             p(unit=card.things.unit, kind=2)
             card.draw_things(p)
+        for shape, at in self.standing(card):
+            p(model=at, unit=shape.unit, kind=2)
+            shape.draw()
         if flag is not None:
             card.flag.fill(flag)
             p(model=np.eye(4), unit=card.flag.unit, kind=3)
             card.flag.draw()
+
+    def standing(self, card):
+        """Every solid thing that stands there: its shape on the card (made once) and its place"""
+        for shape, x, y, th in self.stands:
+            if id(shape) not in card.built:
+                card.built[id(shape)] = shape, Mesh(card.gl, *shape)
+            yield card.built[id(shape)][1], pose(x - self.middle[0], y - self.middle[1], th, self.big)
 
     # ---- things that are new in every picture
     def way_color(self, paint):

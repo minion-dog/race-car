@@ -19,7 +19,9 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import car_view  # noqa: E402
 import game  # noqa: E402
+import paint  # noqa: E402
 import sim  # noqa: E402
+import traffic  # noqa: E402
 
 try:
     import car3d  # noqa: E402
@@ -36,6 +38,7 @@ PAPER = 235, 235, 235
 SKY, MISTY = 392, 70                                   # as in the simulator: so many rows of the camera picture are above the floor; over so many the floor goes over into the room
 PLACES = dict(oval="RACE TRACK", bean="CITY", rectangle="SPORTS HALL", triangle="SPACE", free="BEACH", L="JUNGLE", pink="PALM CITY", white1="VOLCANO", long="SNOW MOUNTAIN", **{"deep bean": "SUNSET"})
 AT_NIGHT = "CITY AT NIGHT"
+FACE = 58                                              # so large is a sign in the view from above (pixels)
 LATE_S = 0.045                                         # the window shows the game so much later: then there is always a state before and one after
 
 
@@ -91,7 +94,7 @@ class Stage:
         self.board = plan.board()
         names = [q["name"] for q in WORLDS]
         self.place = names.index(place or (AT_NIGHT if plan.night else PLACES.get(plan.shape, names[0])))
-        self.things = plan.things() if plan.what == "signs" else []
+        self.things = plan.things() if plan.signed else []
         grey = np.arange(256)[:, None] / 170.0
         self.tint = np.clip(grey * (0.35 * np.array(PAPER) + 0.65 * 200), 0, 255).astype(np.uint8)[None]
         self.much = np.repeat(np.linspace(1, 0, MISTY, dtype=np.float32)[:, None] ** 1.5, W, 1)
@@ -125,8 +128,8 @@ class Stage:
         return out
 
     # ---- the pictures
-    def shot(self, view, me, cars, trails):
-        """One picture of the 3D world with all cars in it"""
+    def shot(self, view, me, cars, trails, t=0.0):
+        """One picture of the 3D world with all cars and signs in it. t: second of the game, for the traffic light"""
         for i, q in enumerate(cars):
             if self.last and i < len(self.last):
                 step = math.hypot(q["x"] - self.last[i][0], q["y"] - self.last[i][1])
@@ -136,6 +139,7 @@ class Stage:
         s, q = self.scene, cars[me]
         s.paint = PAINTS[me]
         s.others = [(*axle(c), c["th"], steered(c), self.rolls[i], PAINTS[i], way(i)) for i, c in enumerate(cars) if i != me]
+        s.stands = [(traffic.solid(p.name, p.wide, self.plan.night), p.x, p.y, p.facing) for p in (thing(t) for thing in self.things)]
         x, y = axle(q)
         gas = q.get("gas", 128)
         return s.draw(dict(x=x, y=y, th=q["th"], v=q["v"], steer=steered(q), back=q["v"] < -0.5 or gas < 120), view, way(me), None, self.start)
@@ -153,57 +157,33 @@ class Stage:
         return (float(p[0, 0]), float(p[0, 1])), float(far[0])
 
     def pin_signs(self, img, t):
-        """From above one would only see the upper edge of a sign: its face is shown beside a pin where it stands"""
+        """From above one would only see the upper edge of a sign: its face and its word are shown beside it"""
         for q in (thing(t) for thing in self.things):
-            if q is None:
-                continue
             (u, v), far = self.dot(q.x, q.y)
             u, v = int(u), int(v)
             if far <= 0 or not (0 <= u < W and 0 <= v < H):
                 continue
-            h, w = q.img.shape[:2]
-            k = 58 / max(h, w)
-            face = cv2.resize(q.img, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
-            h, w = face.shape[:2]
+            face, there = traffic.head(q.name, FACE)
+            word = traffic.short(q.name)
+            wide = cv2.getTextSize((W, H), word, (0, 0), paint.SANS, 13, 650)[2] + 14
+            w, h = max(FACE, wide), FACE + 22
             mid = self.board.mid[int(np.argmin(np.hypot(*(self.board.mid - (q.x, q.y)).T)))]
             (a, b), _ = self.dot(*mid)                                              # away from the road, so that it never lies over a car
             far = max(math.hypot(u - a, v - b), 1.0)
-            x, y = int(u + (u - a) / far * (14 + w / 2) - w / 2), int(v + (v - b) / far * (14 + h / 2) - h / 2)
+            x, y = int(u + (u - a) / far * (16 + w / 2) - w / 2), int(v + (v - b) / far * (16 + h / 2) - h / 2)
             x, y = min(max(x, 4), W - w - 4), min(max(y, 4), H - h - 4)
-            cv2.line(img, (u, v), (x + w // 2, y + h // 2), (40, 40, 40), 3, cv2.LINE_AA)
+            cv2.line(img, (u, v), (x + w // 2, y + FACE // 2), (40, 40, 40), 3, cv2.LINE_AA)
             cv2.circle(img, (u, v), 5, (40, 40, 40), -1, cv2.LINE_AA)
-            img[y:y + h, x:x + w] = face[:H - y, :W - x]
-            cv2.rectangle(img, (x - 1, y - 1), (x + w, y + h), (255, 255, 255), 2, cv2.LINE_AA)
-
-    def put_signs(self, img, t):
-        """The phones with their signs, where they stand"""
-        m, eye = self.scene.middle, self.eye()
-        for q in (thing(t) for thing in self.things) if eye is not None else ():
-            if q is None:
-                continue
-            facing = q.facing
-            a, b = -math.sin(facing) * q.wide / 2, math.cos(facing) * q.wide / 2
-            P = np.array([(q.x + s * a - m[0], q.y + s * b - m[1], z) for s, z in ((-1, q.up + q.high), (1, q.up + q.high), (1, q.up), (-1, q.up))])
-            p, far = eye.see(P)
-            if far.min() < 3 or p.min() < -3000 or p.max() > 4000:
-                continue
-            h, w = q.img.shape[:2]
-            here = eye.at - (q.x - m[0], q.y - m[1], 0)
-            front = here[0] * math.cos(facing) + here[1] * math.sin(facing) > 0
-            face = q.img if front else np.full_like(q.img, 38)                       # its back is a dark phone
-            M = cv2.getPerspectiveTransform(np.float32([(0, 0), (w, 0), (w, h), (0, h)]), np.float32(p))
-            x0, y0, x1, y1 = (int(v) for v in (max(p[:, 0].min() - 1, 0), max(p[:, 1].min() - 1, 0), min(p[:, 0].max() + 2, W), min(p[:, 1].max() + 2, H)))
-            if x1 - x0 < 2 or y1 - y0 < 2:
-                continue
-            M = np.array([[1, 0, -x0], [0, 1, -y0], [0, 0, 1.0]]) @ M
-            small = max(int(w / max(x1 - x0, 1) / 1.5), 1)
-            face, S = cv2.blur(face, (small, small)), (x1 - x0, y1 - y0)
-            a = cv2.warpPerspective(np.full((h, w), 1.0, np.float32), M, S, flags=cv2.INTER_LINEAR)[..., None]
-            part = img[y0:y1, x0:x1]
-            part[:] = (part * (1 - a) + cv2.warpPerspective(face, M, S, flags=cv2.INTER_LINEAR) * a).astype(np.uint8)
+            x0, m = x + (w - FACE) // 2, there[..., None].astype(np.float32) / 255
+            dark = img[y + 4:y + 4 + FACE, x0 + 4:x0 + 4 + FACE]                      # its shadow on the picture
+            dark[:] = (dark * (1 - 0.35 * m[:dark.shape[0], :dark.shape[1]])).astype(np.uint8)
+            part = img[y:y + FACE, x0:x0 + FACE]
+            part[:] = (part * (1 - m) + face * m).astype(np.uint8)
+            paint.sheet(img, x + (w - wide) // 2, y + FACE + 3, wide, 18, paint.INK, 1)
+            paint.text(img, word, x + w / 2, y + FACE + 17, 13, paint.WHITE, 650, "center")
 
     def above(self, cars, trails, t):
-        img = self.shot("above", 0, cars, trails)
+        img = self.shot("above", 0, cars, trails, t)
         self.pin_signs(img, t)
         return img
 
@@ -215,7 +195,8 @@ class Stage:
         if self.scene is None:
             return img
         img = cv2.LUT(img, self.tint)
-        self.scene.others = []
+        self.scene.begin(*self.start)
+        self.scene.others, self.scene.stands = [], []   # the camera itself has seen them
         room, true = self.scene.sky(*axle(q), q["th"], SKY + MISTY), None
         if seen[1] is not None:                        # another car or a sign stands there: that stays as the camera has seen it
             true = img[:SKY + MISTY].copy()
@@ -234,8 +215,7 @@ class Stage:
             img = self.camera(q, seen)
             img = wheels.draw(img, q.get("k"), steered(q)) if self.scene is not None else img
         else:
-            img = self.shot("behind", me, cars, trails)
-            self.put_signs(img, t)
+            img = self.shot("behind", me, cars, trails, t)
         if self.hud is None:
             self.hud = direction.WayHud()
         b = self.board

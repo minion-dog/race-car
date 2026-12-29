@@ -40,6 +40,8 @@ BESIDE = 4.5                                           # a sign stands so far ou
 SIZE = 3.0                                             # and is so wide (cm)
 LIGHT_S = dict(light_red=7.0, light_green=9.0, light_yellow=2.0)
 STOOD_S, BEFORE = 1.0, 45.0                             # a STOP sign is obeyed by who stood for so long, at most so far before it (cm)
+ROAD = "limit_50", "people", "bump", "end"              # the second choice of signs, in the order in which a car comes to them
+FAST = dict(limit_50=0.5 * 90 + 6, people=30.0 + 6, bump=26.0 + 6)      # who passes such a sign is at most so fast (cm/s): what signs/rules.py says, and a little for the speed that no car holds exactly
 CARDS, FLOOR, FOUND = 90.0, 240.0, 45.0                # the four QR cards stand on a square of this size, in the middle of so much free floor. A car that comes so near to the next card has found it (cm)
 
 
@@ -52,7 +54,7 @@ class Plan:
     race: bool = False                                 # False = ghosts
     night: bool = False
     night_eyes: bool = True                            # and then every program gets the night eyes of dark/night.py (join.py)
-    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "qr" = QR cards on free floor and no road at all
+    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "road" = the signs of ROAD, "qr" = QR cards on free floor and no road at all
     cars: int = 1
     seed: int = 1                                      # which car and camera: every number is a slightly different one
 
@@ -69,8 +71,13 @@ class Plan:
 
     @property
     def shines(self):
-        """The signs are shown on a phone, which has its own light. Everything else is paper"""
-        return self.what == "signs"
+        """The signs can be seen at night too: they throw back the lamps of the car, and the traffic light shines. Everything else is paper"""
+        return self.signed
+
+    @property
+    def signed(self):
+        """Are there traffic signs?"""
+        return self.what in ("signs", "road")
 
     def board(self):
         return board_of(self.shape, self.number, self.reverse)
@@ -84,21 +91,23 @@ class Plan:
 
     def signs(self):
         """[(name, the point of the middle line beside which it stands)]"""
+        if self.what == "road":
+            return list(zip(ROAD, sorted(quiet_places(self.board(), len(ROAD)))))
         return list(zip(("stop", "light"), quiet_places(self.board(), 2))) if self.what == "signs" else []
 
     def things(self):
         """What stands beside the road: functions of the time that give a cards.Plate, or None when there is nothing at this moment"""
-        if self.what != "signs":
+        if not self.signed:
             return []
-        import cards
+        import traffic
         b, out = self.board(), []
         for name, i in self.signs():
             x, y, facing = beside(b, i)
             if name == "light":
-                lamps = {q: cards.sign(q, x, y, facing, SIZE * 1.4, back="phone") for q in LIGHT_S}
+                lamps = {q: traffic.plate(q, x, y, facing, SIZE * 1.4) for q in LIGHT_S}
                 out.append(lambda t, lamps=lamps: lamps[light(t)])
             else:
-                plate = cards.sign(name, x, y, facing, SIZE, back="phone")
+                plate = traffic.plate(name, x, y, facing, SIZE)
                 out.append(lambda t, plate=plate: plate)
         return out
 
@@ -248,14 +257,14 @@ class Car(sim.Race):
             self.signs[name][1] = to
             if was < 0 <= to < was + 30 and self.driven - last > self.board.lap / 2:        # its nose passes the sign
                 self.signs[name][2] = self.driven
-                good = light(self.t) != "light_red" if name == "light" else self.driven - self.stood < BEFORE
-                if r.laps60 is None:
+                good = light(self.t) != "light_red" if name == "light" else abs(self.car["v"]) < FAST[name] if name in FAST else self.driven - self.stood < BEFORE
+                if r.laps60 is None and name != "end":            # END allows everything
                     r.obeyed, r.missed = r.obeyed + good, r.missed + (not good)
         if r.laps >= len(r.times) + 1:
             r.times += (r.s - sum(r.times),)
         if r.laps60 is None and r.s >= RACE_S:
             r.laps60, r.outs60, r.hits60, r.passed60 = r.laps, len(self.outs) - r.outs, self.hits - r.hits, self.passed - r.passed
-        if self.still > (SIGN_S if self.plan.what == "signs" else REST_S):
+        if self.still > (SIGN_S if self.plan.signed else REST_S):
             self.end_run()
 
     def end_run(self):
