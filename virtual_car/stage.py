@@ -95,6 +95,8 @@ class Stage:
         names = [q["name"] for q in WORLDS]
         self.place = names.index(place or (AT_NIGHT if plan.night else PLACES.get(plan.shape, names[0])))
         self.things = plan.things()
+        if any(name == "person" for name, _ in plan.signs()) and self.things:      # all pictures of the walk now: later each would cost a moment while somebody drives
+            traffic.ready(plan.number)
         grey = np.arange(256)[:, None] / 170.0
         self.tint = np.clip(grey * (0.35 * np.array(PAPER) + 0.65 * 200), 0, 255).astype(np.uint8)[None]
         self.much = np.repeat(np.linspace(1, 0, MISTY, dtype=np.float32)[:, None] ** 1.5, W, 1)
@@ -139,7 +141,11 @@ class Stage:
         s, q = self.scene, cars[me]
         s.paint = PAINTS[me]
         s.others = [(*axle(c), c["th"], steered(c), self.rolls[i], PAINTS[i], way(i)) for i, c in enumerate(cars) if i != me]
-        s.stands = [(traffic.solid(p.name, p.wide, self.plan.night), p.x, p.y, p.facing) for p in (thing(t) for thing in self.things)]
+        s.stands = []
+        for thing in self.things:
+            p = thing(t)
+            facing, pose = traffic.walking(thing, t) if p.name == "person" else (p.facing, None)
+            s.stands.append((traffic.solid(p.name, p.wide, self.plan.night, self.plan.number, pose), p.x, p.y, facing))
         x, y = axle(q)
         gas = q.get("gas", 128)
         return s.draw(dict(x=x, y=y, th=q["th"], v=q["v"], steer=steered(q), back=q["v"] < -0.5 or gas < 120), view, way(me), None, self.start)

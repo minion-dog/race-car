@@ -1,5 +1,6 @@
 """The window of the virtual cars, who can drive, and the whole way with a race program.
 Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
+import math
 import os
 import shutil
 import socket
@@ -306,6 +307,26 @@ class StageTest(unittest.TestCase):
         red = (img[..., 2] > 1.8 * img[..., 1]) & (img[..., 2] > 1.8 * img[..., 0]) & (img[..., 2] > 60)
         self.assertGreater(int(red.sum()), 60)
         self.assertTrue(eye.over.any())
+
+    def test_tc_vir_57_the_person_walks(self):
+        """TC-VIR-57: the person looks to the cars while they wait. When they cross they look the way they go, on the way back too, and their legs move: all eight pictures of two steps are shown, each on the floor."""
+        plan = game.Plan(shape="oval", number=7, what="objects")
+        i = dict(plan.signs())["person"]
+        thing = [q for q in plan.things() if q(0.0).name == "person"][0]
+        facing, pose = vc.traffic.walking(thing, 1.0)
+        self.assertIsNone(pose)
+        self.assertAlmostEqual(math.cos(facing - thing(1.0).facing), 1.0, places=6)
+        for begin in (game.WAIT_S, 2 * game.WAIT_S + game.WALK_S):
+            poses = set()
+            for t in np.linspace(begin + 0.4, begin + game.WALK_S - 0.4, 200):
+                facing, pose = vc.traffic.walking(thing, t)
+                a, b = thing(t), thing(t + 0.05)
+                self.assertGreater(math.cos(facing - math.atan2(b.y - a.y, b.x - a.x)), 0.999)
+                poses.add(pose)
+            self.assertEqual(poses, set(range(8)))
+        for pose in range(8):
+            v, order, unit = vc.traffic.solid("person", 2.9, pose=pose)
+            self.assertAlmostEqual(float(v["pos"][:, 2].min()) / 32767 * unit, 0.0, delta=0.01)
 
     def test_tc_vir_47_smooth(self):
         """TC-VIR-47: between two states a car goes on evenly, over the end of the circle too; a car that was put back to the start jumps there at once."""
