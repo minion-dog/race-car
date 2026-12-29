@@ -76,7 +76,10 @@ class EyesTest(unittest.TestCase):
                 self.assertEqual((21, 2), next(q for q in play.camera.eyes.found if q).points.shape)
 
     def test_tc_hnd_2_takes_hold_anywhere(self) -> None:
-        """TC-HND-2: both hands take hold where they are held still, wherever that is: wheel straight, stick in N, in less than a second. With one hand alone nothing begins, and the window says which one is missing."""
+        """TC-HND-2: both hands take hold where they are held still, wherever that is: wheel straight, stick in N, in less than a second. A hand that still moves takes
+        hold of nothing. With one hand alone nothing begins, and the window says which one is missing."""
+        wheel = hs.Wheel()
+        self.assertFalse(any(wheel.see(place(1.0 * i), i / FPS) for i in range(20)), "it took hold while the hand moved")
         for left, right in ((WHEEL, STICK), ((-22.0, -6.0, 55.0), (8.0, 9.0, 55.0)), ((-12.0, 8.0, 48.0), (20.0, -4.0, 60.0))):
             with self.subTest(left=left):
                 play = Play(PERSONS["long sleeves"])
@@ -96,11 +99,11 @@ class EyesTest(unittest.TestCase):
                 self.assertIn(missing, hv.advice(play.camera)[0])
 
     def test_tc_hnd_5_a_hand_goes_away(self) -> None:
-        """TC-HND-5: a hand leaves the picture: it is not seen any more, and the other hand is not taken for it, also when that one is near the middle of the picture."""
+        """TC-HND-5: a hand leaves the picture: it is not seen any more, and the other hand is not taken for it, also when that one has gone a little over the middle of the picture."""
         for gone in (0, 1):
             with self.subTest(gone=gone):
                 play = Play(PERSONS["bare arms"]).ready()
-                near = [(-5.0, 5.0, 55.0), (5.0, 5.0, 55.0)]
+                near = [(3.0, 5.0, 55.0), (-3.0, 5.0, 55.0)]      # over the middle, on the side of the other one
                 near[gone] = play.now[gone]
                 play.go(0.6, *near)
                 near[gone] = None
