@@ -10,11 +10,13 @@ import time
 import unittest
 from multiprocessing import shared_memory
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent)]
 os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
-import cv2  # noqa: E402
+import cv2
+import numpy as np  # noqa: E402
 import game  # noqa: E402
 import virtual_car as vc  # noqa: E402
 
@@ -248,6 +250,54 @@ TITLE, main = m.TITLE, m.main
                 return s
             time.sleep(0.05)
         self.fail("not within %d s: %s\n%s" % (seconds, s, (vc.HERE / "logs" / "car_1.txt").read_text(errors="replace")[-800:]))
+
+
+
+class LookTest(unittest.TestCase):
+    """Both pages in the look of the simulator. Until 29 Dec they were plain white paper, and the user saw it at once."""
+
+    def setUp(self):
+        self.words, real = [], vc.paint.text
+
+        def text(img, words, x, y, size=22, color=vc.paint.TEXT, weight=500, align="left", face=vc.paint.SANS):
+            wide = real(img, words, x, y, size, color, weight, align, face)
+            left = x - wide / 2 if align == "center" else x - wide if align == "right" else x
+            self.words.append((words, left, left + wide, y))
+            return wide
+
+        patch = mock.patch.object(vc.paint, "text", text)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def check(self, img, places):
+        """places: (from, to, lowest) columns: a word that begins there also ends there"""
+        self.assertEqual(img.shape, (vc.H, vc.W, 3))
+        self.assertLess(np.mean(img.min(2) > 225), 0.12, "white paper")
+        for words, left, right, y in self.words:
+            self.assertTrue(0 <= left and right <= vc.W and 0 < y < vc.H, words)
+            for a, b, low in places:
+                if a <= left < b and y < low:
+                    self.assertLessEqual(right, b, words)
+        self.words.clear()
+
+    def test_tc_vir_42_one_look(self):
+        """TC-VIR-42: the first page and the page of the race have the paint of the simulator, nothing on them is white paper, and every word stays on its plate: every choice of the first page, and four cars with the longest names."""
+        repo = Path(vc.__file__).resolve().parents[1]
+        self.assertEqual(len({(repo / q).read_text(encoding="utf-8") for q in ("virtual_car/paint.py", "menu/ui.py", "simulator/ui.py")}), 1, "one paint for all")
+        can = [vc.Driver("Race Car 27"), vc.Driver("Race Car that obeys signs"), vc.Driver(vc.PHONE), vc.Driver(vc.BRIDGES), vc.Driver(vc.SLOW), vc.Driver("You, with the arrow keys"), vc.GUEST]
+        menu = vc.Menu(can)
+        for row, (_, choices, _) in enumerate(menu.rows):
+            for _ in choices:
+                self.check(menu.draw(), [(738, 922, 540), (944, 1230, 540)])
+                menu.change(row, 1)
+        for what, race, night in (("signs", True, True), ("", False, False), ("qr", True, False)):
+            plan = game.Plan(shape="bean", number=7, race=race, night=night, night_eyes=False, what=what, cars=4)
+            who = [can[1], can[5], can[4], vc.GUEST]
+            car = dict(x=40.0, y=40.0, th=1.0, v=50.0, moving=True, out=True, outs=12, laps=12.34, laps60=None, s=59.0, best=14.25, hits=11, passed=12, obeyed=18, missed=19)
+            state = dict(cars=[dict(car, x=40.0 + 6 * i, laps=12.3 - i) for i in range(4)], watched=[True, False, True, False], ready=True, trouble=["127.0.0.2:23458"])
+            sheet = vc.Sheet(plan, vc.W - vc.SIDE - 28, vc.H - vc.FOOT - 124, 20, 72)
+            note = "60 seconds: " + "    ".join("%d. %s 12.34 laps" % (i + 1, vc.short(q.name)) for i, q in enumerate(who))
+            self.check(vc.show_game(plan, who, sheet, state, [[(40.0, 40.0), (44.0, 46.0)]] * 4, note), [(20, vc.W - vc.SIDE, 668), (vc.W - vc.SIDE + 8, vc.W - 14, 668)])
 
 
 if __name__ == "__main__":

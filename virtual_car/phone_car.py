@@ -19,6 +19,7 @@ sys.path[:0] = [str(HERE.parent / "manual_car"), str(HERE.parent / "phone")]
 import manual_car as mc  # noqa: E402
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
+import paint  # noqa: E402
 from phone import LETTERS, Answer, open_at  # noqa: E402
 from radio import own_addresses  # noqa: E402
 
@@ -171,21 +172,28 @@ class Keys:
 @functools.lru_cache(4)
 def card(address, number, which, of, late, high, wide):
     """The window as long as no phone is there: the code to scan, and what to do"""
-    out = np.full((high, wide, 3), 255, np.uint8)
+    out, edge = cv2.resize(paint.floor(), (wide, high)), high // 24
     if address:
         how = cv2.QRCodeEncoder_Params()
         how.correction_level = cv2.QRCODE_ENCODER_CORRECT_LEVEL_M
         ink = cv2.QRCodeEncoder_create(how).encode(address) == 0
         (a, b), (c, d) = np.argwhere(ink).min(0), np.argwhere(ink).max(0) + 1
         cells = np.pad(ink[a:c, b:d], 4)                # four empty cells around it belong to the code
-        k = high // len(cells)
-        out[:k * len(cells), :k * len(cells)][np.kron(cells, np.ones((k, k), bool))] = 0
-        lines = (("1  Same WiFi as this PC", 1.3), ("2  Scan the code", 1.3), ("3  Press DRIVE on the phone", 1.3), ("Windows asks? Allow Python.", 1.3), (address, 1.0),
-                 *([("No page? Press N: address %d of %d" % (which, of), 1.1)] if of > 1 else [("No page? Is it the same WiFi?", 1.1)] if late else []))
+        k = (high - 2 * edge) // len(cells)
+        code = np.where(np.kron(cells, np.ones((k, k), bool)), 0, 255).astype(np.uint8)       # black on white: it has to be scanned
+        out[edge:edge + len(code), edge:edge + len(code)] = code[..., None]
+        lines = [("1", "Same WiFi as this PC", 44), ("2", "Scan the code", 44), ("3", "Press DRIVE on the phone", 44), ("", "Windows asks? Allow Python.", 40), ("", address, 34)]
+        lines += [("", "No page? Press N: address %d of %d" % (which, of), 38)] if of > 1 else [("", "No page? Is it the same WiFi?", 38)] if late else []
     else:
-        lines = ("THIS PC IS IN NO WIFI", 1.3), ("Turn on the hotspot of the phone,", 1.1), ("then connect this PC to it.", 1.1)
-    for i, (text, size) in enumerate((("CAR %d: DRIVE BY PHONE" % number, 1.6), *lines)):
-        cv2.putText(out, text, (high + 6, 90 + 96 * i), cv2.FONT_HERSHEY_SIMPLEX, size, (150, 80, 20) if i == 0 else (38, 32, 28), 4 if i == 0 else 3, cv2.LINE_AA)
+        lines = [("", "THIS PC IS IN NO WIFI", 44), ("", "Turn on the hotspot of the phone,", 40), ("", "then connect this PC to it.", 40)]
+    for i, (step, text, size) in enumerate([("", "CAR %d: DRIVE BY PHONE" % number, 54), *lines]):
+        x, y = high + 6, 90 + 96 * i
+        if step:
+            cv2.fillConvexPoly(out, paint.slant(x + 8, x + 52, y - 38, y + 10, 0.2), paint.YELLOW, cv2.LINE_AA, 4)
+            paint.text(out, step, x + 26, y, 40, paint.INK, 700, "center")
+            x += 70
+        long = cv2.getTextSize((wide, high), text, (0, 0), paint.SANS, size, 700)[2]
+        paint.text(out, text, x, y, min(size, size * (wide - x - 16) / long), paint.YELLOW if i == 0 else paint.TEXT, 700, "left", paint.ITALIC if i == 0 else paint.SANS)
     return out
 
 
