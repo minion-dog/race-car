@@ -53,6 +53,7 @@ class Parts(unittest.TestCase):
             for seen in (away, holes):
                 two = parking.side_by_side(WAYS, seen)
                 self.assertIsNotNone(two, "two cars %d cm ahead, %d cm to the left" % (x, y))
+                self.assertTrue(all(np.isfinite(P).all() for P in two), "a hole is no point of the outline")
                 a, b, c, d = parking.corners(*two)
                 self.assertAlmostEqual(math.hypot(*(b - c)), wide, delta=0.4)
                 self.assertLess(math.hypot(*((b + c) / 2 - (x, y))), 0.6)
