@@ -1,15 +1,43 @@
 # I2SE Ex4: a race car that learns the road by itself
 
-Assignment 4 of Introduction to Software Engineering, Ariel University, fall 2026.
-By Maor and Noam.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg) ![Windows](https://img.shields.io/badge/runs%20on-Windows-blue.svg)
+
+A small toy car with a camera. It has never seen the road before. It drives **one** slow lap, learns the road with nothing but its own camera, computes the fastest way inside the lines, and then races for 60 seconds. Nobody touches it.
+
+**Our best race with the real car: 15.21 laps in 60 seconds** (Race Car 25, 28 Dec 2026).
+
+Assignment 4 of Introduction to Software Engineering, Ariel University, fall 2026. By Maor and Noam.
+
+![The first page of our simulator, with the car on the finish line](docs/simulator_start.jpg)
+
+| The program in the middle of a race | Four programs race each other in the virtual car |
+|---|---|
+| ![The window of the race program](docs/window.png) | ![The virtual car: menu, from above, from behind and through the camera](docs/virtual_car.jpg) |
+| **Fourteen worlds to drive in, here nine of them** | **Driving with the hands in the air** |
+| ![Nine of the worlds of the simulator](docs/simulator_places.jpg) | ![The window of the hand steering, with a drawn person](hand_steering/window.jpg) |
+
+All these pictures are from the **simulation**. Only the tables under [results of the real car](#results) are results of the real car.
 
 <div dir="rtl">
+
+**בדף הזה:** [הרעיון](#idea) · [איך מפעילים](#run) · [התוספות](#extras) · [הרכב הווירטואלי](#virtual) · [תוצאות של הרכב האמיתי](#results) · [בדיקות](#tests) · [מה עוד לא טוב](#not-yet) · [מה יש בפרויקט](#folders) · [קרדיט ורישיון](#credit)
+
+## איזו גרסה כאן:
 
 התוכנה כאן היא **Race Car 27**. **היא עוד לא נסעה על הרכב האמיתי.** בערב הגמר, 28.12.2026, נסענו עם **Race Car 25**, והיא גם נסעה את המרוץ הכי טוב שלנו. היא שמורה ב-commit `75e813e`, ושם הקובץ שמפעיל אותה הוא `Race Car 25.bat`. בחצי הגמר נסעה Race Car 12, מ-[התג `race-car-12`](https://github.com/minion-dog/race-car/tree/race-car-12). ליד כל תוצאה של הרכב כתובה הגרסה שנסעה.
 
 מה חדש בכל גרסה: [`docs/DESIGN.md`](docs/DESIGN.md), חלק 8. Race Car 12: החלטות D23 עד D28. Race Car 13: D29 עד D33. Race Car 14 עד 17: D34 עד D45. Race Car 18 עד 22: D46 עד D65. Race Car 23 עד 27: D66 עד D76.
 
-**המרוץ הכי טוב שלנו:** 15.21 הקפות ב-60 שניות, עם Race Car 25, על הטבעת הוורודה הקלה, 28.12.2026 בשעה 17:52.
+**המרוצים הכי טובים שלנו עם הרכב האמיתי, הקפות ב-60 שניות:**
+
+| לוח | הקפות | גרסה |
+|---|---|---|
+| הטבעת הוורודה הקלה | **15.21** | Race Car 25, 28.12.2026 בשעה 17:52 |
+| לבן, מודפס | **12.25** | Race Car 15, 27.12.2026 |
+| הלבן הארוך | **12.1** | Race Car 13, 27.12.2026 |
+| הכחול הארוך, שהמרצה הוציא מהמבחן | **2.11** | Race Car 25, 28.12.2026, עם 26 נסיעות אחורה |
+
+<a id="idea"></a>
 
 ## הרעיון:
 
@@ -37,6 +65,8 @@ By Maor and Noam.
 6. רגע לפני שהרכב היה חוצה קו: פונים ממנו. אם זה לא מספיק, עוצרים, נמשכים כמה ס"מ אחורה ונוסעים שוב. על הרכב האמיתי זה נסע עם Race Car 19 ו-20. לאט זה עבד, אבל ממהירות של 52 ס"מ לשנייה העצירה סובבה את הרכב. לכן מאז Race Car 21 הרכב רק מאט כשהוא מהיר מדי. ככה נסעו Race Car 22 ו-25 על אותו לוח, והן סיימו שם את כל ה-60 שניות.
 
 ההסבר המלא: [`docs/DESIGN.md`](docs/DESIGN.md). התרשימים: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+<a id="run"></a>
 
 ## איך מפעילים:
 
@@ -105,9 +135,11 @@ python race_car.py <video file> 127.0.0.1
 | רווח | עצירה, והנסיעה נשמרת ב-`manual_car/Drives` |
 | `Q` | יציאה, רק כשהרכב עומד |
 
+<a id="extras"></a>
+
 ### ארבע תוספות, לא למרוץ:
 
-כל אחת בתיקייה משלה, עם README. הן לא משנות שום קובץ ב-`race_car`, ולכן המרוץ נשאר אותו מרוץ. **בדקנו אותן רק בסימולציה, עם ציורים ועם נסיעות מוקלטות. על הרכב עוד לא ניסינו אף אחת מהן.**
+כל אחת בתיקייה משלה, עם README. הן לא משנות שום קובץ ב-`race_car`, ולכן המרוץ נשאר אותו מרוץ. **על הרכב האמיתי אף אחת מהן עוד לא עבדה.** ב-28.12.2026 ניסינו עליו את התמרורים, את עיני הלילה ואת הידיים: הוא לא עצר ב-STOP ולא באדום, התמונה בחושך נשארה חשוכה, והידיים כמעט לא זוהו. תיקנו את שלושתם, ואת התיקונים בדקנו רק בסימולציה, עם ציורים ועם נסיעות מוקלטות.
 
 | מה | לחיצה כפולה על | מה קורה |
 |---|---|---|
@@ -118,12 +150,15 @@ python race_car.py <video file> 127.0.0.1
 
 **כל התוספות בחלון אחד:** `python menu/pack.py race_car <תיקייה חדשה>` עושה תיקייה אחת עם תוכנת המרוץ ועם כל התוספות. שם לוחצים לחיצה כפולה על `Race Car Extras.bat`, מדליקים את המתגים שרוצים ולוחצים START: שני רכבים, קונוסים ואנשים, תמרורים, שמות, עיניים ללילה, ומראה של משחק מרוצים. [ההסבר](menu/README.md). עם `simulator` בסוף הפקודה יוצאת תוכנה אחת עם הכול: `START Race Car.bat` פותח את עמוד הפתיחה, וממנו מגיעים לרכב האמיתי, למפות, לנסיעות הקודמות ולרכב הווירטואלי.
 
+<a id="virtual"></a>
+
 ### הרכב הווירטואלי, כשאין רכב:
 
 לחיצה כפולה על `Virtual Car.bat` בתיקייה `virtual_car`, או הלוחית VIRTUAL CAR בעמוד הפתיחה של הסימולטור. המחשב מצייר לוח ורכבים, ומדבר עם התוכנות כמו הרכב האמיתי: אותן פקודות, אותה מצלמה. תוכנת המרוץ השלמה נוסעת בו, **ואף שורה בה לא השתנתה**. [ההסבר המלא](virtual_car/README.md).
 
-- עד 4 רכבים. בכל אחד נוהג מי שבוחרים: כל Race Car מ-9 והלאה, אתם עם החצים, רכב איטי שצריך לעקוף, הנהג שמציית לתמרורים, גשרי QR, או טלפון.
+- עד 4 רכבים. בכל אחד נוהג מי שבוחרים: כל Race Car מ-9 והלאה, אתם עם החצים או עם הידיים מול המצלמה, רכב איטי שצריך לעקוף, הנהג שמציית לתמרורים, גשרי QR, או טלפון.
 - `Ghosts`: הרכבים נוסעים אחד דרך השני, כדי להשוות תוכנות. `Race`: הם רואים אחד את השני, מתנגשים ועוקפים.
+- אותו עולם תלת ממדי כמו בסימולטור: מלמעלה, מאחורי הרכב, או דרך המצלמה שלו. לוחצים על רכב ורואים מה שהוא רואה.
 - יום או לילה, STOP ורמזור, או כרטיסי QR בלי כביש.
 - מחשב אחר יכול להתחבר ב-WiFi, כאילו זה רכב אמיתי. **עם מחשב שני עוד לא ניסינו.**
 - טלפון מצטרף בלי להתקין כלום: סורקים את קוד ה-QR שבחלון של הרכב, רואים מה המצלמה שלו רואה, ונוהגים עם שני אגודלים. **עם טלפון אמיתי עוד לא ניסינו.**
@@ -153,6 +188,8 @@ python race_car.py <video file> 127.0.0.1
 | `about.txt` | הגרסה, ההילוך והסוללה של המחשב |
 
 ההקלטות לא ב-git, כי הן גדולות. עוד אין קישור אליהן.
+
+<a id="results"></a>
 
 ## תוצאות של הרכב האמיתי:
 
@@ -309,6 +346,8 @@ python race_car.py <video file> 127.0.0.1
 - מספר ההקפות בא מ-`drive.csv`. בדקנו את המונה מול ההקלטות. לפני Race Car 11 הוא היה נכון ב-18 מ-20 מרוצים, ובשניים שבהם הרכב איבד את המקום שלו הוא טעה ב-0.9 וב-1.0 הקפה. ב-Race Car 11 תיקנו את זה (`TC-CNT-1`). בחמשת המרוצים שאחריהם, שלושה של Race Car 11 ושניים של Race Car 9, הוא היה נכון. במרוצים של Race Car 12 עד 15 עוד לא בדקנו אותו.
 - הטבלאות לא מודדות אם גלגל עבר קו: את זה רואים רק בסרטון.
 
+<a id="tests"></a>
+
 ## בדיקות:
 
 לחיצה כפולה על `Run Tests.bat`. לא צריך רכב, ושום דבר לא נשלח לרכב.
@@ -323,6 +362,8 @@ python race_car.py <video file> 127.0.0.1
 | הרכב האמיתי | 12 בדיקות ידניות, M1 עד M12 | הנסיעות: בטבלאות למעלה. מה עוד לא נבדק: [`docs/TESTING.md`](docs/TESTING.md), חלק ב.11 |
 
 כל הרצה כותבת דוח קצר ל-`docs/test-reports/`. דוחות ישנים נשארים. מה אדום ולמה: [`docs/TESTING.md`](docs/TESTING.md), חלק ב.12.
+
+<a id="not-yet"></a>
 
 ## מה עוד לא טוב:
 
@@ -346,6 +387,8 @@ python race_car.py <video file> 127.0.0.1
 - **הקוד עצמו:** יש בו חלקים גדולים מדי, וקוד שאף אחד לא משתמש בו. הרשימה: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), חלק 8.
 - אם ה-WiFi מתנתק באמצע נסיעה, גם פקודת עצירה לא מגיעה לרכב. צריך לתפוס אותו ביד.
 - ניסינו את התוכנה רק על Windows, והבדיקות רצות רק שם.
+
+<a id="folders"></a>
 
 ## מה יש בפרויקט:
 
@@ -391,10 +434,14 @@ python race_car.py <video file> 127.0.0.1
 
 כל גרסה עד Race Car 14 שמורה ב-git עם תג, מ-`race-car-1` עד `race-car-14`. לאחרונות עוד אין תג: Race Car 15 היא ה-commit `fd9c4d6`, Race Car 16 היא `5e47085`, Race Car 17 היא `d20e5d1`, Race Car 18 היא `16e5956`, Race Car 19 היא `baf0016`, Race Car 20 היא `0d2f660`, Race Car 21 היא `45791c5`, ו-Race Car 22 היא `d4b379e`. ב-commits של 20 ו-21 חסר הקובץ `foresee.npz`: הוא נכנס רק ב-`6fe804d`, ורק נסיעה עם רכב שני צריכה אותו.
 
-## קרדיט:
+<a id="credit"></a>
+
+## קרדיט ורישיון:
 
 - מבנה הפקודה והכתובות של הרכב באים מקוד הפתיחה של הקורס: [naomital/my-car-control](https://github.com/naomital/my-car-control).
 - קראנו מה קבוצות אחרות פרסמו על אותו רכב, בלי לקחת קוד: [shiral2571-alt](https://github.com/shiral2571-alt/SoftwareEngineering_Ex4) (מדידות של הרכב) ו-`bnayaamitay` (מספרים של המצלמה, ורעיון: לזהות פניית פרסה מוקדם, לפי הקו שמתקפל חזרה). בדקנו את הרעיון: הרכב שלנו כבר יודע על הפנייה 23 עד 45 ס"מ לפני שהיא מתחילה, ולכן לא הוספנו אותו.
 - את הקוד, הסימולטור, הבדיקות והמסמכים כתב Claude של Anthropic, לפי ההוראות, ההחלטות והנסיעות שלנו: [`docs/AI_USAGE.md`](docs/AI_USAGE.md).
+- העולמות של הסימולטור הם ציורים שלנו, והשירים שבו נעשו בקוד שלנו (`simulator/songs.py`). גופנים ושירים של אחרים לא נמצאים כאן.
+- **רישיון:** [MIT](LICENSE). מותר להשתמש, לשנות ולהפיץ, גם למטרה מסחרית, כל עוד משאירים את שורת הזכויות ואת הרישיון. אין אחריות. OpenCV, numpy ו-Pillow לא נמצאות כאן, ולכל אחת מהן הרישיון שלה.
 
 </div>
