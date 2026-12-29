@@ -141,6 +141,18 @@ class ReportTest(unittest.TestCase):
 # HELPERS
 # =====================================================================
 
+    def test_tc_cod_10_planted_mistakes_fit(self) -> None:
+        """TC-COD-10: the text of every planted mistake (tools/planted_bugs.py) stands in its file, exactly once. If the program is newer than the list, the mistake cannot be planted any more, and nobody notices until the long run."""
+        sys.path.insert(0, str(ROOT / "tools"))
+        import planted_bugs
+        for name, bugs in [("the race program", planted_bugs.BUGS), *planted_bugs.EXTRAS.items()]:
+            for k, (what, file, pairs, *_) in enumerate(bugs, 1):
+                text = (ROOT / "race_car" / file).resolve().read_text(encoding="utf-8-sig")
+                for right, wrong in pairs:
+                    with self.subTest(part=name, number=k, bug=what, text=right[:70]):
+                        self.assertEqual(text.count(right), 1)
+                    text = text.replace(right, wrong)
+
 
 class LooksAtADrive(unittest.TestCase):
     """A made-up test for TC-COD-6. unittest does not run it: its name does not begin with test."""
