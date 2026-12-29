@@ -73,6 +73,20 @@ class PageTest(unittest.TestCase):
             vc.from_words(["19"], can)
         self.assertIn("Race Car 19", str(e.exception))
 
+    def test_tc_vir_56_opened_by_the_simulator(self):
+        """TC-VIR-56: the buttons of the simulator open the first page with their choice made. Nothing starts by itself, and what is not there is left out."""
+        can = [vc.Driver("Race Car 27"), vc.Driver(vc.SLOW), vc.Driver(vc.PHONE), vc.Driver(vc.OBEYS), vc.GUEST]
+        got = {}
+        for words in (("race", "slow"), ("signs",), ("objects",), ("race", "guest"), ("race", "phone"), ("night", "road")):
+            menu = vc.Menu(can).preset(words)
+            menu.draw()
+            plan, who = menu.plan()
+            got[words[-1]] = plan.race, plan.night, plan.what, [d.name for d in who]
+            self.assertFalse(menu.done)
+        self.assertEqual(got, dict(slow=(True, False, "", [vc.SLOW, "Race Car 27"]), signs=(False, False, "signs", [vc.OBEYS]), objects=(False, False, "objects", ["Race Car 27"]), guest=(True, False, "", ["Race Car 27", "Another PC"]),
+                                   phone=(True, False, "", ["Race Car 27", vc.PHONE]), road=(False, True, "road", [vc.OBEYS])))
+        self.assertEqual([d.name for d in vc.Menu([vc.Driver("Race Car 27"), vc.GUEST]).preset(("race", "phone")).plan()[1]], ["Race Car 27", "Race Car 27"])
+
     def test_tc_vir_20_order(self):
         """TC-VIR-20: the order is by the laps that count, and the gap is in seconds. What a car drives after its 60 seconds changes nothing."""
         def car(laps, s, laps60=None):

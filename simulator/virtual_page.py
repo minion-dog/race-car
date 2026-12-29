@@ -16,9 +16,10 @@ def there():
 class Page(extras_page.Page):
     """Waits like the page of the real car, but here is nothing to choose: the Virtual Car has a first page of its own"""
 
-    def __init__(self, app):
+    def __init__(self, app, words=()):
+        """words: what is already chosen on its first page, see Menu.preset in virtual_car.py"""
         self.app, self.race, self.step, self.t, self.old, self.mine, self.log, self.sorry = app, None, "choose", 0.0, {}, None, None, False
-        more = [q for q in os.environ.get("VIRTUAL_ARGS", "").split("|") if q]      # only for testing
+        more = [q for q in os.environ.get("VIRTUAL_ARGS", "").split("|") if q] or (["menu", *words] if words else [])      # the first only for testing
         self.open([sys.executable, "-X", "utf8", str(FOLDER / "virtual_car.py"), *more], FOLDER, os.environ, FOLDER / "last_run.txt")
 
     def over(self, say=""):

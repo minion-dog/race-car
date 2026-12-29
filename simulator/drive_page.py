@@ -19,6 +19,7 @@ import direction
 import options
 import world3d
 import ui
+import virtual_page
 import wheels
 from worlds import WORLDS
 from engine import RACE_S, Engine, standing
@@ -133,6 +134,9 @@ class Follow:
             out.update({k: a[k] + f * (b[k] - a[k]) for k in ("x", "y", "v", "k", "steer", "throttle")}, th=a["th"] + f * math.remainder(b["th"] - a["th"], 2 * math.pi))
         return out
 
+MORE = ("MORE CARS, A RACE", ("race", "slow")), ("SIGNS AND TRAFFIC LIGHT", ("signs",)), ("PEOPLE AND OBJECTS", ("objects",)), ("ANOTHER PC (WIFI)", ("race", "guest")), ("A PHONE (QR CODE)", ("race", "phone"))
+MORE_KEYS = "67890"
+
 
 class Page:
     def __init__(self, app, board, who="program", reverse=False):
@@ -147,6 +151,7 @@ class Page:
         wide = 441 // len(self.drivers) - 9
         self.b_who = [ui.Button(words, x + 24 + (wide + 9) * i, y + 176, wide, 52, ui.BLUE, 16) for i, (_, words) in enumerate(self.drivers)]
         self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 17), ui.Button("ANTI-CLOCKWISE", x + 244, y + 276, 212, 52, ui.BLUE, 17)]
+        self.b_more = [ui.Button(words, 896, 148 + 50 * i, 332, 42, ui.BLUE, 17) for i, (words, _) in enumerate(MORE)] if virtual_page.there() else []
         self.b_start = ui.Button("START", x + 24, y + 364, w - 48, 84, ui.YELLOW, 42)
         self.b_world = ui.Button("", x + 24, y + 466, 268, 40, size=17)
         self.b_back = ui.Button("OTHER MAP", x + 300, y + 466, 156, 40, size=17)
@@ -322,6 +327,13 @@ class Page:
         self.b_world.words = "5  WORLD: %s" % WORLDS[self.map.world]["name"]
         self.b_world.draw(img, self.app.at)
         self.b_back.draw(img, self.app.at)
+        if self.b_more:
+            ui.sheet(img, 872, 96, 380, 346, lift=7)
+            ui.stripe(img, 872, 99, 379)
+            ui.text(img, "ADD TO THE ROAD   " + "  ".join(MORE_KEYS), 896, 134, 17, ui.BLUE, 650)
+            for b in self.b_more:
+                b.draw(img, self.app.at)
+            ui.text(img, "Opens the Virtual Car. It has boards of its own.", 1062, 420, 14, ui.SOFT, 500, "center")
         ui.sheet(img, 28, 636, 480, 36, lift=3)
         ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "START = the laptop's camera goes on. Nothing is saved." if self.hands else "ENTER = start.   Drive with %s or the mouse" % self.key_words(), 268, 660, 14, ui.SOFT, 500, "center")
 
@@ -430,6 +442,11 @@ class Page:
             self.who, self.reverse = who, reverse
             self.new_world()
 
+    def add(self, i):
+        """More on the road: that is the Virtual Car, with this choice already made"""
+        self.no_camera()
+        self.app.go("virtual", words=MORE[i][1])
+
     def no_camera(self):
         """The laptop's camera is closed"""
         if self.cam:
@@ -471,6 +488,8 @@ class Page:
                 self.choose(reverse=not self.reverse)
             elif k == ord("5"):
                 self.other_world()
+            elif self.b_more and 0 < k < 128 and chr(k) in MORE_KEYS:
+                self.add(MORE_KEYS.index(chr(k)))
             elif k in (ui.LEFT, ui.RIGHT):
                 names = [q for q, _ in self.drivers]
                 self.choose(who=names[min(max(names.index(self.driver()) + (1 if k == ui.RIGHT else -1), 0), len(names) - 1)])
@@ -497,6 +516,9 @@ class Page:
             for (who, _), b in zip(self.drivers, self.b_who):
                 if b.hit(event, x, y):
                     return self.choose(who=who)
+            for i, b in enumerate(self.b_more):
+                if b.hit(event, x, y):
+                    return self.add(i)
             for i, b in enumerate(self.b_way):
                 if b.hit(event, x, y):
                     return self.choose(reverse=bool(i))

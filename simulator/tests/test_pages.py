@@ -176,6 +176,23 @@ class DriveTest(PagesTest):
         self.assertNotEqual(world, page.map.world)
         page.map.world = world
 
+    def test_tc_pag_6_more_on_the_road(self) -> None:
+        """TC-PAG-6: more cars, signs, people and objects, another PC and a phone each have a button and a key on the page before the start. They open the Virtual Car with that choice; without its folder they are not there."""
+        went = []
+        with mock.patch.object(drive_page.virtual_page, "there", lambda: True):
+            page = self.page()
+        page.app.go = lambda name, **more: went.append((name, more["words"]))
+        self.assertEqual(5, len(page.b_more))
+        for i, b in enumerate(page.b_more):
+            press(page, b)
+            page.key(ord(drive_page.MORE_KEYS[i]))
+        self.assertEqual([("virtual", words) for _, words in drive_page.MORE for _ in range(2)], went)
+        with mock.patch.object(drive_page.virtual_page, "there", lambda: False):
+            page = self.page()
+        self.assertEqual([], page.b_more)
+        page.key(ord("6"))
+        self.assertEqual([], page.app.went)
+
     def test_tc_pag_2_the_start_light(self) -> None:
         """TC-PAG-2: three red lamps, one after the other, each with a beep; then GO with a higher one. It waits while the simulator is not ready. The numbers 3 2 1 and GO are drawn too, so nobody needs the colours."""
         page, seen = self.page("you"), []

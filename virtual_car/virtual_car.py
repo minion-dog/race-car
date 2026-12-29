@@ -64,6 +64,7 @@ class Driver:
 GUEST = Driver("Another PC")
 PHONE = "A phone, by QR code"
 HANDS = "You, with your hands"
+OBEYS = "Race Car that obeys signs"
 BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
 THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("A cone and a person", "objects"), ("QR cards and no road", "qr")
@@ -86,7 +87,7 @@ def drivers():
     for name, file, env in (("You, with the arrow keys", HERE.parent / "manual_car" / "manual_car.py", {}),
                             (HANDS, HERE.parent / "hand_steering" / "hand_car.py", {}),
                             (PHONE, HERE / "phone_car.py", {}),
-                            ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
+                            (OBEYS, HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
                             (BRIDGES, HERE.parent / "qr_bridges" / "bridges.py", {})):
         if file.exists():
             out.append(Driver(name, file, env))
@@ -532,6 +533,28 @@ class Menu:
         self.go = paint.Button("START", 738, 546, 518, 58, paint.YELLOW, 32)
         self.b_world, self.stage, self.stages = paint.Button("", 40, 562, 250, 32, size=16), None, {}
 
+    def preset(self, words):
+        """The simulator has a button for each of these: the first page opens with that choice made. race, night, the words of THINGS, slow, guest, phone"""
+        rows = {q: (1, 1) for q in ("race",)} | {"night": (2, 1)} | {q: (3, i) for i, (_, q) in enumerate(THINGS) if q}
+        names = [q.name for q in self.can]
+        for q in words:
+            if q in rows:
+                row, at = rows[q]
+                self.change(row, at - self.rows[row][2])
+                self.on = row
+                if q in ("signs", "road", "objects"):  # one car, and one that knows what to do there
+                    self.rows[4][2] = names.index(OBEYS) if q != "objects" and OBEYS in names else self.rows[4][2]
+                    self.rows[5][2] = 0
+            else:
+                name = dict(slow=SLOW, guest=GUEST.name, phone=PHONE)[q]
+                if name not in names:
+                    continue
+                if q == "slow":                        # it starts in front, the usual driver comes from behind
+                    self.rows[5][2], self.rows[4][2], self.on = self.rows[4][2], names.index(name), 4
+                else:
+                    self.rows[5][2], self.on = names.index(name), 5
+        return self
+
     def plan(self):
         b, race, night, what = (q[2] for q in self.rows[:4])
         who = [self.can[q[2]] for q in self.rows[4:] if q[2] > 0]
@@ -632,7 +655,7 @@ class Menu:
         if plan.empty:
             hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
         if plan.objects:
-            hint = "A red cone stands on the road, and a person walks across it. The car has to drive past the cone and to stand for the person: Race Car 26 or newer."
+            hint = "A cone stands on the road, and a person walks across it. The car drives past the cone and stands for the person (Race Car 26 or newer)."
         paint.glass(out, 24, 616, W - 48, 58, paint.NIGHT, 0.55)
         write(out, hint, 40, 621, 18, paint.TEXT, room=W - 80)
         if any(d.name == PHONE for d in who):
@@ -648,9 +671,9 @@ def closed():
     return cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1
 
 
-def choose(can):
-    """The first page. Returns (plan, drivers, the world around the board), or None = quit"""
-    menu = Menu(can)
+def choose(can, words=()):
+    """The first page. words: what is already chosen on it. Returns (plan, drivers, the world around the board), or None = quit"""
+    menu = Menu(can).preset(words)
     cv2.imshow(TITLE, menu.draw())
     cv2.setMouseCallback(TITLE, menu.mouse)
     while True:
@@ -783,9 +806,11 @@ def main():
     cv2.moveWindow(TITLE, 0, 0)
     if stage.ready():
         stage.world3d.begin()                          # the 3D world is read while the first page is already there
-    given = from_words(sys.argv[1:], can) if len(sys.argv) > 1 else None
+    words = sys.argv[1:]
+    given, words = (None, words[1:]) if words[:1] == ["menu"] else (from_words(words, can) if words else None, ())
     while True:
-        chosen, given = given or choose(can), None
+        chosen, given = given or choose(can, words), None
+        words = ()
         if chosen is None or not play(*chosen):
             break
     cv2.destroyAllWindows()
