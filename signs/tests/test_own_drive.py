@@ -1,4 +1,4 @@
-"""How the car keeps count of its own drive before a sign and how big it thinks that the sign is. Calculated, without the real car.
+"""How the car keeps count of its own drive before a sign, how big it thinks that the sign is, and where it stands then. Calculated, without the real car.
 Run: python -m unittest discover -s signs/tests"""
 import math
 import sys
@@ -10,6 +10,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(q) for q in (HERE, HERE.parent) if str(q) not in sys.path]
+import rules  # noqa: E402
 from test_driver import OnTheRoad, sign_driver  # noqa: E402
 
 
@@ -41,6 +42,27 @@ class OwnDrive(unittest.TestCase):
                 bad += card.size is not None and not 0.85 * 4 < card.size < 1.15 * 4
             self.assertEqual(bad, 0, wrong)
             self.assertAlmostEqual(card.size, 4.0, delta=0.4)
+
+    def test_tc_sgn_56_stands_too_early(self):
+        """TC-SGN-56: the first looks said that the sign is 25 cm nearer than it is, and the car stands. Then it goes on to the right place. A mistake of a few cm does not make it creep."""
+        for error, name in ((25.0, "no_entry"), (25.0, "stop"), (3.0, "no_entry")):
+            R, t, cm, v, stood = rules.Rules(), 0.0, 0.0, 45.0, []
+            while t < 9.0:
+                along = 90.0 - cm
+                R.see(t, cm, v, [(name, along - (error if t < 1.9 else 0.0), 1, rules.STAND)] if along > 6 else [])
+                want = 45.0 if R.most is None else min(R.most, 45.0)
+                for _ in range(4):
+                    v += min(max(want - v, -1.6), 1.1)
+                    cm += max(v, 0.0) * 0.01
+                if v < 1.0 and (not stood or cm - stood[-1] > 2.0):
+                    stood.append(cm)
+                t += 0.04
+            places = [90.0 - rules.STAND - q for q in stood]
+            if error > 20:
+                self.assertEqual(len(stood), 2, (name, places))
+                self.assertGreater(places[0], 15.0)
+            self.assertLess(abs(places[-1]), 5.0, (name, places))
+            self.assertEqual(cm > 90.0, name == "stop")
 
 
 if __name__ == "__main__":

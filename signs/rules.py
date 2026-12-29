@@ -38,6 +38,7 @@ LIGHTS = "light_red", "light_yellow", "light_green"
 SLOW, SLOW_CM = dict(people=30.0, bump=26.0), 30.0          # at a warning triangle at most so fast (cm/s), from the sign on until so many cm behind it
 SLOW_FROM, CROSS_STAND = dict(people=36.0, bump=NOSE), 25.0  # it is that slow already so many cm before the sign; and if somebody waits there it stands so far before it: nearer, who stands beside the sign would be at the edge of the picture
 THERE_S, PATIENT_S = 1.2, 20.0                             # somebody who was not seen for so long (s) has crossed or is gone; and never wait longer than this: maybe it is a post
+TOO_EARLY = 8.0                                            # it stands so far before its place (cm): that is no small mistake any more
 WAITS = "no_entry", "light_red", "light_yellow"            # it stands as long as it sees one of these
 SAYS = dict(stop="STOP SIGN: stands 2 s", no_entry="NO ENTRY: stands", light_red="RED LIGHT (top lamp): stands", light_yellow="YELLOW LIGHT (middle lamp): stands", light_green="GREEN LIGHT (bottom lamp): goes",
             people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", limit_30="LIMIT 30", limit_60="LIMIT 60", end="END OF THE LIMIT")
@@ -53,6 +54,7 @@ class Sign:
         self.new()
 
     def new(self):
+        self.short = 0                                     # so many looks in a row say that the car stands much too far before it
         self.stands, self.t_zero, self.t_stand, self.done = False, None, None, False      # the car will stand here; since when it is told to; since when it does; this sign has had its turn
 
     def far(self, name, at, card=None):
@@ -179,6 +181,9 @@ class Rules:
             q.done = t - q.t_seen > (GONE_S if left > -HIDDEN[0] else HIDDEN[1])
         if q.done:
             return None
+        q.short = q.short + 1 if q.t_zero is not None and left > TOO_EARLY else 0
+        if q.short >= AGREE:                               # the first looks were wrong, it stands much too far away: go on to the right place
+            q.t_zero = q.t_stand = None
         most = math.sqrt(2 * SLOWS * max(left - v * LATE_S, 0.0))
         if q.t_zero is None and (most < CRAWL or q.t_stand is not None):
             q.t_zero = t                                   # from here on it stands: no more little steps, even if the sign seems to be a cm further away in the next picture
