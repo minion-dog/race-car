@@ -107,6 +107,19 @@ class VersionTest(unittest.TestCase):
         self.assertIn("foresee.npz", here)
 
 
+class FrontPageTest(unittest.TestCase):
+    """What somebody sees first on GitHub."""
+
+    def test_tc_cod_12_licence_pictures_and_links(self) -> None:
+        """TC-COD-12: the MIT licence is there and the README links to it, and every picture, file and place on the page that the README names is really there."""
+        self.assertTrue((ROOT / "LICENSE").read_text(encoding="utf-8").startswith("MIT License"))
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        links = set(re.findall(r"\]\(([^)\s]+)\)", text))
+        self.assertIn("LICENSE", links)
+        self.assertEqual([], sorted(q for q in links if not q.startswith(("http", "#")) and not (ROOT / q.split("#")[0]).exists()), "no such file")
+        self.assertEqual([], sorted(q for q in links if q.startswith("#") and f'<a id="{q[1:]}"></a>' not in text), "no such place on the page")
+
+
 class ReportTest(unittest.TestCase):
     """Nothing in the repository shows on whose laptop it was made. That happened: two reports of 26 Dec had the folder of Python in them."""
 
