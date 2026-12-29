@@ -74,7 +74,7 @@ WAYS = "Clockwise", "Anti-clockwise"
 SIGNS = ("No signs", ""), ("STOP and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("All of them", "signs+road")
 THINGS = ("Nothing", ""), ("A cone and a person", "objects"), ("QR cards and no road", "qr")
 BOARD, WAY, CARS, LIGHT, SIGN, THING, CAR = range(7)    # the rows of the first page; from CAR on the four cars
-READY_S, STANDS_S, LATE_S = 1.5, 4.0, 45.0             # a program has seen the road when its camera has run for so long. After the warm-up the race begins when all have stood for so long, or so long after the first one was ready
+READY_S, STANDS_S, LATE_S = 1.5, 4.0, 12.0             # a program has seen the road when its camera has run for so long. After the warm-up the race begins when all have stood for so long, or so long after the first one was ready
 
 
 def drivers():
