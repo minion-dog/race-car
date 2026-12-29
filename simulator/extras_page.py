@@ -80,6 +80,13 @@ class Page:
             u.SetForegroundWindow(wintypes.HWND(self.mine))
         self.app.slow, self.race, self.step, self.log = False, None, "choose", None
 
+    def same_place(self):
+        """The new window comes exactly where this one is, as if it were the same"""
+        box = wintypes.RECT()
+        if self.mine and u.GetWindowRect(wintypes.HWND(self.mine), ctypes.byref(box)):
+            for h in set(windows()) - set(self.old):
+                u.SetWindowPos(wintypes.HWND(h), None, box.left, box.top, 0, 0, 0x0001 | 0x0004)      # not its size, not its order
+
     def look(self):
         """How is the race?"""
         code = self.race.poll()
@@ -94,7 +101,9 @@ class Page:
             self.over(say)
         elif self.step == "starting" and set(windows()) - set(self.old):
             self.step, self.t = "opening", time.perf_counter()
+            self.same_place()
         elif self.step == "opening" and time.perf_counter() - self.t > 0.6:
+            self.same_place()                                       # once more: some windows go to their own place after they have opened
             self.step, self.app.slow = "racing", True               # this window needs the laptop no more: four pictures a second, small in the bar
             if self.mine:
                 u.ShowWindow(wintypes.HWND(self.mine), 7)

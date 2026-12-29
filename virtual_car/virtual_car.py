@@ -64,9 +64,10 @@ class Driver:
 GUEST = Driver("Another PC")
 PHONE = "A phone, by QR code"
 HANDS = "You, with your hands"
+OBEYS = "Race Car that obeys signs"
 BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
-THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("QR cards and no road", "qr")
+THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("A cone and a person", "objects"), ("QR cards and no road", "qr")
 
 
 def drivers():
@@ -86,7 +87,7 @@ def drivers():
     for name, file, env in (("You, with the arrow keys", HERE.parent / "manual_car" / "manual_car.py", {}),
                             (HANDS, HERE.parent / "hand_steering" / "hand_car.py", {}),
                             (PHONE, HERE / "phone_car.py", {}),
-                            ("Race Car that obeys signs", HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
+                            (OBEYS, HERE.parent / "signs" / "race_with_signs.py", dict(RACE_OTHERS="1", RACE_SMALL="1")),
                             (BRIDGES, HERE.parent / "qr_bridges" / "bridges.py", {})):
         if file.exists():
             out.append(Driver(name, file, env))
@@ -115,7 +116,7 @@ def map_for_phone(plan):
 
 def told(plan, driver, size, place):
     """What a program is told by its surroundings: where its window stands, that there are other cars, that it is dark"""
-    return dict(VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place, **(dict(RACE_OTHERS="1") if plan.race else {}), **(dict(VIRTUAL_NIGHT="1") if plan.night and plan.night_eyes else {}), **driver.env)
+    return dict(VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place, **(dict(RACE_OTHERS="1") if plan.race or plan.objects else {}), **(dict(RACE_SMALL="1") if plan.objects else {}), **(dict(VIRTUAL_NIGHT="1") if plan.night and plan.night_eyes else {}), **driver.env)
 
 
 class Table:
@@ -319,9 +320,9 @@ class Sheet:
         cv2.rectangle(out, (x, y), (x + w - 1, y + h - 1), paint.WHITE, 2)
         if self.plan.empty:
             return self.draw_cards(out)
-        if self.plan.signed:
+        if self.plan.shown:
             for name, i in self.plan.signs():
-                a, b, _ = game.beside(self.b, i)
+                a, b, _ = self.plan.spot(name, i)
                 u, v = self.dot(a, b)
                 cv2.circle(out, (u, v), 8, paint.WHITE, -1, cv2.LINE_AA)
                 cv2.circle(out, (u, v), 8, paint.INK, 2, cv2.LINE_AA)
@@ -419,7 +420,7 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         write(out, "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-"), x + 24 + used, y + 70, 17, paint.TEXT, True)
         cv2.rectangle(out, (x + 14, y + 101), (x + wide - 14, y + 109), paint.NIGHT, -1)
         cv2.rectangle(out, (x + 14, y + 101), (x + 14 + int((wide - 28) * min(q["s"] / game.RACE_S, 1.0)), y + 109), paint.BLUE, -1)
-        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.signed else "")
+        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   %s %d of %d" % ("not touched" if plan.objects else "signs", q["obeyed"], q["obeyed"] + q["missed"]) if plan.shown else "")
         write(out, text.strip(), x + 14, y + 119, 17, paint.TEXT, room=wide - 28)
         y += 158
     room = W - SIDE - 28
@@ -532,6 +533,28 @@ class Menu:
         self.go = paint.Button("START", 738, 546, 518, 58, paint.YELLOW, 32)
         self.b_world, self.stage, self.stages = paint.Button("", 40, 562, 250, 32, size=16), None, {}
 
+    def preset(self, words):
+        """The simulator has a button for each of these: the first page opens with that choice made. race, night, the words of THINGS, slow, guest, phone"""
+        rows = {q: (1, 1) for q in ("race",)} | {"night": (2, 1)} | {q: (3, i) for i, (_, q) in enumerate(THINGS) if q}
+        names = [q.name for q in self.can]
+        for q in words:
+            if q in rows:
+                row, at = rows[q]
+                self.change(row, at - self.rows[row][2])
+                self.on = row
+                if q in ("signs", "road", "objects"):  # one car, and one that knows what to do there
+                    self.rows[4][2] = names.index(OBEYS) if q != "objects" and OBEYS in names else self.rows[4][2]
+                    self.rows[5][2] = 0
+            else:
+                name = dict(slow=SLOW, guest=GUEST.name, phone=PHONE)[q]
+                if name not in names:
+                    continue
+                if q == "slow":                        # it starts in front, the usual driver comes from behind
+                    self.rows[5][2], self.rows[4][2], self.on = self.rows[4][2], names.index(name), 4
+                else:
+                    self.rows[5][2], self.on = names.index(name), 5
+        return self
+
     def plan(self):
         b, race, night, what = (q[2] for q in self.rows[:4])
         who = [self.can[q[2]] for q in self.rows[4:] if q[2] > 0]
@@ -542,9 +565,9 @@ class Menu:
         plan, who = self.plan()
         if plan.empty or not stage.ready() or not stage.world3d.prepare() or "broken" in stage.world3d._state:
             return None
-        key = plan.shape, plan.number, plan.night, plan.what if plan.signed else ""
+        key = plan.shape, plan.number, plan.night, plan.what if plan.shown else ""
         if key not in self.stages:
-            side, free = (W - CUT) // 2, 76 if plan.signed else 0
+            side, free = (W - CUT) // 2, 76 if plan.shown else 0
             while len(self.stages) > 3:
                 self.stages.pop(next(iter(self.stages)))
             self.stages[key] = stage.Stage(plan, panels=((0, 0, side + free, H), (W - side - free, 0, W, H), (0, 0, W, 20 + free), (side, H - 80 - free, side + 440, H), (0, H - free - 1, W, H)))
@@ -631,6 +654,8 @@ class Menu:
         hint = "Ghosts drive through each other: that compares programs." if not plan.race else "A race: they start one behind the other, see each other and can crash. A slow car as car 1 has to be overtaken."
         if plan.empty:
             hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
+        if plan.objects:
+            hint = "A cone stands on the road, and a person walks across it. The car drives past the cone and stands for the person (Race Car 26 or newer)."
         paint.glass(out, 24, 616, W - 48, 58, paint.NIGHT, 0.55)
         write(out, hint, 40, 621, 18, paint.TEXT, room=W - 80)
         if any(d.name == PHONE for d in who):
@@ -646,9 +671,9 @@ def closed():
     return cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1
 
 
-def choose(can):
-    """The first page. Returns (plan, drivers, the world around the board), or None = quit"""
-    menu = Menu(can)
+def choose(can, words=()):
+    """The first page. words: what is already chosen on it. Returns (plan, drivers, the world around the board), or None = quit"""
+    menu = Menu(can).preset(words)
     cv2.imshow(TITLE, menu.draw())
     cv2.setMouseCallback(TITLE, menu.mouse)
     while True:
@@ -678,7 +703,7 @@ def world_of(plan, place=None):
     if not stage.ready():
         return None
     try:
-        return stage.Stage(plan, place, PANELS_SIGNS if plan.signed else PANELS)
+        return stage.Stage(plan, place, PANELS_SIGNS if plan.shown else PANELS)
     except Exception as e:                             # a race on a flat board is better than no race
         print("No 3D world: %r" % e, file=sys.stderr)
         return None
@@ -750,14 +775,14 @@ def play(plan, who, place=None, plan_of_keys=None):
 
 
 def from_words(words, can):
-    """The plan of a start without the first page: ghosts or race, night or dark, signs or road or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, hands, phone, obeys, bridges, guest"""
+    """The plan of a start without the first page: ghosts or race, night or dark, signs or road or objects or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, hands, phone, obeys, bridges, guest"""
     plan, who = game.Plan(), []
     for q in words:
         if q in ("race", "ghosts", "day", "night"):
             plan.race, plan.night = q == "race" or plan.race and q != "ghosts", q == "night" or plan.night and q != "day"
         elif q == "dark":
             plan.night, plan.night_eyes = True, False
-        elif q in ("signs", "road", "qr"):
+        elif q in ("signs", "road", "objects", "qr"):
             plan.what = q
         elif "=" in q:
             name, value = q.split("=", 1)
@@ -781,9 +806,11 @@ def main():
     cv2.moveWindow(TITLE, 0, 0)
     if stage.ready():
         stage.world3d.begin()                          # the 3D world is read while the first page is already there
-    given = from_words(sys.argv[1:], can) if len(sys.argv) > 1 else None
+    words = sys.argv[1:]
+    given, words = (None, words[1:]) if words[:1] == ["menu"] else (from_words(words, can) if words else None, ())
     while True:
-        chosen, given = given or choose(can), None
+        chosen, given = given or choose(can, words), None
+        words = ()
         if chosen is None or not play(*chosen):
             break
     cv2.destroyAllWindows()

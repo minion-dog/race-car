@@ -26,7 +26,7 @@ from planted_extras import EXTRAS
 # =====================================================================
 
 ROOT = Path(__file__).resolve().parents[1]
-PARTS = ("race_car", "sim", "tests", "tools", "manual_car", "phone", "simulator", *EXTRAS)                                  # what the tests need
+PARTS = ("race_car", "sim", "tests", "tools", "manual_car", "phone", "simulator", "menu", *EXTRAS)                                  # what the tests need
 OWN_FOLDER = {"TC-MAN": "manual_car", "TC-SGN": "signs/tests", "TC-QRB": "qr_bridges/tests", "TC-DRK": "dark/tests", "TC-HND": "hand_steering", "TC-VIR": "virtual_car/tests", "TC-WEB": "web/tests"}      # the tests that do not lie in tests/
 FEW = 5                              # for so few tests the first run, without a bug, only computes the drives that they ask for: seconds, not ten minutes
 LONGEST_S, FIRST_S = 400, 1500      # no test needs longer than this. The first run, without a bug, has all of these tests in it

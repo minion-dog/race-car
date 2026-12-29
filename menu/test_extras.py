@@ -86,9 +86,16 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(p.q["on"], ["cars"])
         for k, *_ in S.DRIVERS[1:]:
             p.key(S.ui.DOWN)
-            p.key(ord("2"))                                          # does nothing here
             p.draw()
             self.assertEqual((p.q["driver"], p.q["on"]), (k, ["cars"]))
+        for driver, *_ in S.DRIVERS[1:]:                             # TC-SET-13: a switch always does something: THE PROGRAM drives then, and the switch is on
+            for i, b in enumerate(p.rows):
+                for before in ([], [S.EXTRAS[i][0]]):
+                    page = S.Page(dict(driver=driver, on=before, seconds=60))
+                    page.mouse(cv2.EVENT_LBUTTONDOWN, b.x + 600, b.y + 30)
+                    page.mouse(cv2.EVENT_LBUTTONUP, b.x + 600, b.y + 30)
+                    self.assertEqual("program", page.q["driver"])
+                    self.assertIn(S.EXTRAS[i][0], page.q["on"])
         p.key(S.ui.ENTER)
         self.assertEqual(p.done, "start")
 

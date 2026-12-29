@@ -228,6 +228,11 @@ EXTRAS = {
         ("A lost hand is only looked for where it was learned", "../hand_steering/hand_eyes.py", [("min(1.6 + 3 * lost, AGAIN)", "1.6")], "TC-HND-31"),
     ],
     "virtual_car": [
+        ("The person never crosses the road", "../virtual_car/game.py", [("max(t - WAIT_S, 0.0) / WALK_S", "0.0")], "TC-VIR-54"),
+        ("Nobody counts who touches the cone or the person", "../virtual_car/game.py", [("self.touched.add(name)", "pass")], "TC-VIR-54"),
+        ("The cone and the person are not in the picture of the camera", "../virtual_car/car_view.py", [("img, _ = self.upright.put(img, pose[:3], now, light=self.bright)", "pass")], "TC-VIR-55"),
+        ("With a cone and a person the programs do not get the eyes for them", "../virtual_car/virtual_car.py", [('dict(RACE_SMALL="1") if plan.objects', 'dict(RACE_SMALL="1") if plan.empty')], "TC-VIR-21"),
+        ("The button for signs brings a driver who does not obey them", "../virtual_car/virtual_car.py", [('if q != "objects" and OBEYS in names', 'if q == "nothing"')], "TC-VIR-56"),
         ("A command with a wrong check byte is obeyed", "../virtual_car/radio.py", [(" and p[14] == p[9] ^ p[10] ^ p[11]", "")], "TC-VIR-1"),
         ("Nobody can tell where a picture ends", "../virtual_car/radio.py", [("26 | (0x80 if i == len(parts) - 1 else 0)", "26")], "TC-VIR-2"),
         ("The packets are too big for a network", "../virtual_car/radio.py", [("MOST = 1400", "MOST = 1600")], "TC-VIR-2"),

@@ -1,8 +1,7 @@
 """What the driver with the hands sees, in the design of the simulator: the car's own picture fills the window, over it lie a big steering wheel and the big boxes of the gears, and in them the real hands of the
 person, cut out of the picture of the laptop's camera. Only drawing: nothing here steers. Hand Car (hand_car.py) and the simulator use it."""
-import importlib
+import importlib.util
 import math
-import sys
 import time
 from pathlib import Path
 
@@ -14,29 +13,16 @@ import hand_stick as hs
 from hand_camera import GONE_S
 
 
-def paint():
-    """(ui, WayHud): the paint of all pages and the instruments, as in the simulator. The Race Car has older files with the same names: they stay what they are for it. Without the folder of the simulator there are no
-    instruments (None), everything else works"""
-    names, root = ("ui", "hud_art", "hud", "direction"), Path(__file__).resolve().parent.parent
-    inside = hasattr(sys.modules.get("ui"), "DEEP")      # in the simulator itself they are already there
-    kept, folders = {} if inside else {q: sys.modules.pop(q) for q in names if q in sys.modules}, [str(root / "simulator"), str(root / "menu")]
-    sys.path[:0] = folders
-    try:
-        ui = importlib.import_module("ui")
-        try:
-            return ui, importlib.import_module("direction").WayHud
-        except ImportError:
-            return ui, None
-    finally:
-        for q in folders:
-            sys.path.remove(q)
-        if not inside:
-            for q in names:
-                sys.modules.pop(q, None)
-            sys.modules.update(kept)
+def design():
+    """menu/skin.py: the design of the simulator for all windows"""
+    spec = importlib.util.spec_from_file_location("race_skin", Path(__file__).resolve().parent.parent / "menu" / "skin.py")
+    out = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(out)
+    return out
 
 
-ui, WayHud = paint()
+skin = design()
+ui, WayHud, line, plate = skin.ui, skin.WayHud, skin.line, skin.plate
 
 W, H, DOWN = 1280, 720, 50                               # the window; so many pixels lower than in the camera's picture everything lies: above are the laps and the round map
 BUTTON = 380, 300, 900, 400                              # the button that switches the laptop's camera on: x, y, x, y
@@ -46,12 +32,6 @@ WHEEL = 220                                              # radius of the wheel (
 def at(x, y):
     """From a place in the camera's picture (shares of its width) to pixels of the window"""
     return x * W, y * W + DOWN
-
-
-def line(out, words, x, y, size, room, color, weight=600):
-    """One line of text in the middle of x, made smaller when it is wider than room"""
-    wide = cv2.getTextSize((W, H), words, (0, 0), ui.SANS, size, weight)[2]
-    ui.text(out, words, x, y, size if wide <= room else int(size * room / wide), color, weight, "center")
 
 
 def whole(view):
@@ -152,18 +132,6 @@ def advice(camera, ready=True, road=True):
     if not ready:
         return "MOVE YOUR RIGHT HAND TO N, then your hands drive", "Up = 1 3 5.   Down = 2 4 6 and R (back).   Middle = N = stop."
     return "", ""
-
-
-def plate(out, big, small, y=62):
-    """The words for the person on a dark plate, at the top in the middle"""
-    if big:
-        size = 27 if len(big) < 42 else 21
-        wide = 640 if len(big) < 42 else 700
-        ui.sheet(out, 640 - wide // 2, y, wide, 74 if small else 48, lift=5)
-        cv2.rectangle(out, (640 - wide // 2, y), (640 - wide // 2 + 7, y + (73 if small else 47)), ui.YELLOW, -1)
-        line(out, big, 640, y + 33, size, wide - 40, ui.TEXT, 700)
-        if small:
-            line(out, small, 640, y + 60, 16, wide - 40, ui.SOFT, 500)
 
 
 def draw(out, camera, ready=True, road=True, v=None, photo=True, at_mouse=(-1, -1), car=None):

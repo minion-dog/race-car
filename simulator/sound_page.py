@@ -87,7 +87,7 @@ class Page:
 
     def key(self, k):
         if k == ui.ESC:
-            self.app.go("start")
+            self.app.go("settings")
         elif k in (ord("m"), ord("M")):
             self.set(music=not options.get("music"))
         elif k in (ui.LEFT, ui.RIGHT):
@@ -100,7 +100,7 @@ class Page:
             return
         hit = lambda b: b.inside(x, y)
         if hit(self.back):
-            self.app.go("start")
+            self.app.go("settings")
         elif hit(self.on):
             self.set(music=not options.get("music"))
         elif hit(self.moves):

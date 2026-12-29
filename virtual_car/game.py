@@ -42,6 +42,10 @@ LIGHT_S = dict(light_red=7.0, light_green=9.0, light_yellow=2.0)
 STOOD_S, BEFORE = 1.0, 45.0                             # a STOP sign is obeyed by who stood for so long, at most so far before it (cm)
 ROAD = "limit_50", "people", "bump", "end"              # the second choice of signs, in the order in which a car comes to them
 FAST = dict(limit_50=0.5 * 90 + 6, people=30.0 + 6, bump=26.0 + 6)      # who passes such a sign is at most so fast (cm/s): what signs/rules.py says, and a little for the speed that no car holds exactly
+WIDE = dict(cone=1.6, person=2.9)                      # the cone and the person: so wide (cm), as in tests/test_small.py
+CONE_ASIDE = 0.5                                       # the cone stands so far left of the middle line (share of the way to the solid line), so there is room to its right
+WALK_S, WAIT_S, WAITS = 5.0, 9.0, 4.0                  # the person crosses the road in so many seconds, then waits for so many, so far outside the solid line (cm)
+PAST = 2.0                                             # a car has passed a thing when its tail is so far behind it (cm)
 CARDS, FLOOR, FOUND = 90.0, 240.0, 45.0                # the four QR cards stand on a square of this size, in the middle of so much free floor. A car that comes so near to the next card has found it (cm)
 
 
@@ -54,7 +58,7 @@ class Plan:
     race: bool = False                                 # False = ghosts
     night: bool = False
     night_eyes: bool = True                            # and then every program gets the night eyes of dark/night.py (join.py)
-    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "road" = the signs of ROAD, "qr" = QR cards on free floor and no road at all
+    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "road" = the signs of ROAD, "objects" = a cone on the road and a person who walks across it, "qr" = QR cards on free floor and no road at all
     cars: int = 1
     seed: int = 1                                      # which car and camera: every number is a slightly different one
 
@@ -79,6 +83,16 @@ class Plan:
         """Are there traffic signs?"""
         return self.what in ("signs", "road")
 
+    @property
+    def objects(self):
+        """Do a cone and a person stand in the way?"""
+        return self.what == "objects"
+
+    @property
+    def shown(self):
+        """Does anything stand at the road that the window has to show?"""
+        return self.signed or self.objects
+
     def board(self):
         return board_of(self.shape, self.number, self.reverse)
 
@@ -91,18 +105,36 @@ class Plan:
 
     def signs(self):
         """[(name, the point of the middle line beside which it stands)]"""
+        if self.objects:
+            b = self.board()
+            cone, *more = quiet_places(b, 4)
+            return [("cone", cone), ("person", max(more, key=lambda i: room_to_wait(b, i)))]
         if self.what == "road":
             return list(zip(ROAD, sorted(quiet_places(self.board(), len(ROAD)))))
         return list(zip(("stop", "light"), quiet_places(self.board(), 2))) if self.what == "signs" else []
 
+    def spot(self, name, i, t=0.0):
+        """Where it stands in second t of the game: x, y, facing. Everything shows to the cars that come"""
+        b = self.board()
+        if name == "cone":
+            x, y = b.mid[i] + CONE_ASIDE * b.half_left[i] * b.normal[i]
+        elif name == "person":
+            x, y = b.mid[i] + across(b, i, t) * b.normal[i]
+        else:
+            return beside(b, i)
+        return float(x), float(y), float(b.way[i]) + math.pi
+
     def things(self):
         """What stands beside the road: functions of the time that give a cards.Plate, or None when there is nothing at this moment"""
-        if not self.signed:
+        if not self.shown:
             return []
         import traffic
-        b, out = self.board(), []
+        out = []
         for name, i in self.signs():
-            x, y, facing = beside(b, i)
+            if name in traffic.THINGS:
+                out.append(lambda t, name=name, i=i: traffic.thing(name, *self.spot(name, i, t)))
+                continue
+            x, y, facing = self.spot(name, i)
             if name == "light":
                 lamps = {q: traffic.plate(q, x, y, facing, SIZE * 1.4) for q in LIGHT_S}
                 out.append(lambda t, lamps=lamps: lamps[light(t)])
@@ -154,6 +186,20 @@ def beside(b, i):
     return float(x), float(y), float(b.way[i]) + math.pi
 
 
+def room_to_wait(b, i):
+    """How much room the person has on the narrower side of the road at point i (cm): another piece of the road may be near"""
+    return min(np.hypot(*(b.mid - (b.mid[i] + side * (half[i] + WAITS) * b.normal[i])).T).min() - half[i] for side, half in ((1, b.half_left), (-1, b.half_right)))
+
+
+def across(b, i, t):
+    """How far left of the middle line the person is in second t (cm): waits on the left, crosses, waits on the right, crosses back"""
+    left, right = b.half_left[i] + WAITS, -b.half_right[i] - WAITS
+    t %= 2 * (WAIT_S + WALK_S)
+    if t >= WAIT_S + WALK_S:
+        t, left, right = t - WAIT_S - WALK_S, right, left
+    return float(left + (right - left) * max(t - WAIT_S, 0.0) / WALK_S)
+
+
 @dataclass
 class Run:
     """One drive of a car, from the moment it moves until it stands again"""
@@ -182,6 +228,7 @@ class Car(sim.Race):
         self.cards, self.first = plan.cards() if plan.empty else ((), None)
         self.signs = {name: [i, -1, -1e9] for name, i in plan.signs()}                       # where it stands, how far the nose was from it a moment ago (points), and the way driven when it was passed last
         self.stood = -1e9                              # the way driven when it stood last
+        self.touched = set()                           # the cone, the person: hit since they were passed last
         super().__init__(plan.board(), None, plan.seed_of(number), **plan.more())
         self.referee = False
         self.habits["grip"] = float(np.random.default_rng([self.seed, 9]).uniform(*TYRES))
@@ -199,6 +246,7 @@ class Car(sim.Race):
         self.command, self.run_ = (0x80, 0x80, ""), None
         self.todo.clear()
         self.stood = -1e9
+        self.touched.clear()
         for q in self.signs.values():
             q[1:] = -1, -1e9
 
@@ -251,21 +299,35 @@ class Car(sim.Race):
         r.s, r.laps = self.t - r.t, self.done() - r.before
         if self.still >= STOOD_S:
             self.stood = self.driven
+        if self.plan.objects:
+            self.touch()
         for name, (i, was, last) in self.signs.items():
             n = self.board.n
+            i += round((toy.LONG + PAST) / self.board.step) if self.plan.objects else 0         # a thing is passed with the tail, a sign with the nose
             to = (self.place + round(toy.LONG / 2 / self.board.step) - i + n // 2) % n - n // 2
             self.signs[name][1] = to
             if was < 0 <= to < was + 30 and self.driven - last > self.board.lap / 2:        # its nose passes the sign
                 self.signs[name][2] = self.driven
-                good = light(self.t) != "light_red" if name == "light" else abs(self.car["v"]) < FAST[name] if name in FAST else self.driven - self.stood < BEFORE
+                good = name not in self.touched if self.plan.objects else light(self.t) != "light_red" if name == "light" else abs(self.car["v"]) < FAST[name] if name in FAST else self.driven - self.stood < BEFORE
                 if r.laps60 is None and name != "end":            # END allows everything
                     r.obeyed, r.missed = r.obeyed + good, r.missed + (not good)
+                self.touched.discard(name)
         if r.laps >= len(r.times) + 1:
             r.times += (r.s - sum(r.times),)
         if r.laps60 is None and r.s >= RACE_S:
             r.laps60, r.outs60, r.hits60, r.passed60 = r.laps, len(self.outs) - r.outs, self.hits - r.hits, self.passed - r.passed
-        if self.still > (SIGN_S if self.plan.signed else REST_S):
+        if self.still > (SIGN_S if self.plan.shown else REST_S):
             self.end_run()
+
+    def touch(self):
+        """Is the cone or the person under the car now? (This is only counted: in the simulation the car drives on)"""
+        x, y = self.middle()
+        c, s = math.cos(self.car["th"]), math.sin(self.car["th"])
+        for name, (i, _, _) in self.signs.items():
+            a, b, _ = self.plan.spot(name, i, self.t)
+            a, b, half = a - x, b - y, WIDE[name] / 2
+            if abs(a * c + b * s) < toy.LONG / 2 + half and abs(b * c - a * s) < toy.WIDE / 2 + half:
+                self.touched.add(name)
 
     def end_run(self):
         if self.run_ is not None and self.run_.s > 1.0:
