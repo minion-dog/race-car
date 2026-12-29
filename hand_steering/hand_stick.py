@@ -1,22 +1,34 @@
 """From the places of the two hands to steering and gear. Only numbers, no pictures.
 
-The wheel hand moves to the left or right of the place where it was learned: 10 cm = wheels all the way, and around the middle it steers gently. The stick hand moves as on a real gear stick:
+The wheel hand moves to the left or right of the place where it was learned: 10 cm = wheels all the way, and around the middle it steers gently. The stick hand moves over big boxes in the picture, and where it is, that gear is in:
 
-    1   3   5      pushed forward, to the screen: the hand gets bigger
-    |   |   |
-    +---N---+      the middle: no gear, throttle off
-    |   |   |
-    2   4   6      pulled back, to you: the hand gets smaller
+    +---+---+---+
+    | 1 | 3 | 5 |          the hand is lifted
+    +---+---+---+---+
+    |       N       |      in the middle: no gear, throttle off
+    +---+---+---+---+
+    | 2 | 4 | 6 | R |      the hand is lowered. R = backwards, it can only be reached from N
+    +---+---+---+---+
+
+Until 29 Dec 2026 a gear was "closer to the camera" or "further away". In a real try the hand went up, down and sideways all over the picture, but its size changed by 13 % at most and 15 % were needed: no gear came.
 
 How far a hand moved to the side in cm is computed from its place AND its size: a hand that only comes closer also moves in the picture, away from the middle, but it does not steer."""
 import math
 
 FIST = 4.0                                               # radius of a fist (cm)
 FULL, STRAIGHT, GENTLE = 10.0, 0.09, 1.4                             # so many cm to the side = all the way; this share around the middle is still straight on; above 1 = a small turn of the hand turns the wheels even less. On 28 Dec, with 8 cm and no GENTLE, the car left the road after 2.5 s
-COLUMN = 7.0                                             # cm from one row of gears to the next
-INTO, OUT = 0.14, 0.08                                   # the hand must be so much bigger or smaller (logarithm: 0.14 = 15 %) for a gear, and less than that to leave it
-HOLD_S, CHANGE_S, CLEAR = 0.10, 0.25, 2.5                # a gear counts after so long; so long the hand must be so close (cm) to another row before it jumps there without N
-ROWS = {(-1, 1): 1, (-1, -1): 2, (0, 1): 3, (0, -1): 4, (1, 1): 5, (1, -1): 6}
+COLUMNS, WIDE = (0.605, 0.715, 0.825, 0.935), 0.11      # the middles of the four columns of boxes and the width of a box, in shares of the width of the picture. A fist is 0.08 to 0.11 wide
+N_AT, N_HALF, HIGH = 0.345, 0.055, 0.12                  # the middle of the row N, half its height, and the height of the boxes over and under it
+INTO, OUT = N_HALF, 0.038                                # the hand must be so far over or under the middle for a gear, and less than that to leave it
+HOLD_S, CHANGE_S, CLEAR = 0.12, 0.20, 0.042              # a gear counts after so long; so long the hand must be so close to the middle of another column before the gear changes without N
+R = -1                                                   # the "gear" backwards
+ROWS = {(0, 1): 1, (0, -1): 2, (1, 1): 3, (1, -1): 4, (2, 1): 5, (2, -1): 6, (3, -1): R}
+
+
+def box(column, row):
+    """Where a gear is in the picture: x, y, x, y in shares of its width. row: 1 = up, -1 = down"""
+    x, y = COLUMNS[column] - WIDE / 2, N_AT - N_HALF - HIGH if row > 0 else N_AT + N_HALF
+    return x, y, x + WIDE, y + HIGH
 
 
 class Smooth:
@@ -56,34 +68,31 @@ class Wheel:
 
 
 class Stick:
-    """gear: 0 = N, 1 to 6. side: cm to the right, deep: above 0 = pushed forward"""
+    """gear: 0 = N, 1 to 6, R = backwards. x: where the hand is, up: so far over the middle of N (shares of the width of the picture)"""
 
     def __init__(self):
-        self.size, self.place, self.side, self.deep = Smooth(3.0, 10.0), Smooth(3.0, 0.4), 0.0, 0.0
-        self.row = self.column = self.gear = self.meant = 0
-        self.since = self.other = None
-        self.shut = 0                                    # after a new middle: 1 = the gears in front, -1 = the gears behind do not count yet
+        self.across, self.high, self.x, self.up = Smooth(3.0, 12.0), Smooth(3.0, 12.0), COLUMNS[1], 0.0
+        self.row = self.gear = self.meant = 0
+        self.column, self.since, self.other, self.shut = 1, None, None, False      # shut: it came from R or wants to go there without N, so N first
 
-    def see(self, hand, rest, t):
-        r = self.size(hand.r, t)
-        self.side, self.deep = self.place(aside(hand.x, r, rest), t), math.log(r / rest.r)
-        near = max(-1, min(1, round(self.side / COLUMN)))
-        old = self.row
-        if self.row and self.row * self.deep < OUT:
+    def see(self, hand, t):
+        self.x, self.up = self.across(hand.x, t), N_AT - self.high(hand.y, t)
+        near = max(0, min(len(COLUMNS) - 1, round((self.x - COLUMNS[0]) / WIDE)))
+        if self.row and self.row * self.up < OUT:
             self.row = 0
-        if not self.row and abs(self.deep) > INTO:
-            self.row = 1 if self.deep > 0 else -1
-        if self.row != old:                              # through the gate: which column it is, is decided here
-            self.column, self.other = near, None
-        elif self.row and near != self.column and abs(self.side - near * COLUMN) < CLEAR:
+        if not self.row:
+            self.shut = False
+            self.row = 1 if self.up > INTO else -1 if self.up < -INTO else 0
+        if self.gear == 0:                               # still on its way: the column where it stops counts
+            self.column, self.other = near if abs(self.x - COLUMNS[self.column]) > WIDE / 2 + 0.012 else self.column, None      # a hand that trembles on the line between two boxes stays in one
+        elif near == self.column or abs(self.x - COLUMNS[near]) > CLEAR:
+            self.other = None
+        else:
             self.other = t if self.other is None else self.other
             if t - self.other >= CHANGE_S:
+                self.shut = self.shut or R in (self.gear, ROWS.get((near, self.row)))      # never from forwards to backwards while it drives
                 self.column, self.other = near, None
-        else:
-            self.other = None
-        if self.row == -self.shut:                       # it was in a gear of the other side: the new middle is right
-            self.shut = 0
-        meant = ROWS[self.column, self.row] if self.row and self.row != self.shut else 0
+        meant = 0 if self.shut or not self.row else ROWS.get((self.column, self.row), 0)
         if meant != self.meant:
             self.meant, self.since = meant, t
         if meant == 0 or t - self.since >= HOLD_S:       # out of gear at once, into a gear a moment later

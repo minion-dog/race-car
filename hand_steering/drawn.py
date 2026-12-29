@@ -25,6 +25,7 @@ class Person:
         self.room = self.draw_room(room)
         self.body, self.alpha = self.draw_body()
         self.sway = self.dice.uniform(0, 6, 4)
+        self.lean, self.near = (0.0, 0.0), 1.0                                          # head and body so many pixels beside their place, and so many times bigger: the person leans over, or comes closer
 
     def draw_room(self, room):
         out = np.full((H, W, 3), tuple(self.skin * 0.93) if room == "skin" else (178, 186, 190), np.float32)
@@ -130,7 +131,9 @@ class Person:
             cv2.rectangle(out, (x - 48, 130), (x + 48, H), (50.0, 45.0, 160.0), -1)
         a, b, c, d = self.sway
         M = np.float32([[1, 0, 4 * math.sin(0.9 * t + a) + 2 * math.sin(2.3 * t + b)], [0, 1, 2.5 * math.sin(1.4 * t + c)]])
-        x0, y0, x1, y1 = 185, 35, 455, H                 # only here is something of the body
+        k, (u, v) = self.near, self.lean
+        M = np.float32([[k, 0, k * M[0, 2] + u + (1 - k) * W / 2], [0, k, k * M[1, 2] + v + (1 - k) * 140]])
+        x0, y0, x1, y1 = max(int(W / 2 + u - 135 * k), 0), max(int(140 + v - 105 * k), 0), min(int(W / 2 + u + 135 * k), W), H      # only here is something of the body
         M[:, 2] -= x0, y0
         body, alpha = cv2.warpAffine(self.body, M, (x1 - x0, y1 - y0), borderMode=cv2.BORDER_REPLICATE), cv2.warpAffine(self.alpha, M, (x1 - x0, y1 - y0))[:, :, None]
         out[y0:y1, x0:x1] += alpha * (body - out[y0:y1, x0:x1])
