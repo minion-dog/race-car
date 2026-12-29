@@ -239,7 +239,7 @@ EXTRAS = {
         ("Nobody counts how often a car left the road", "../virtual_car/game.py", [("else len(self.outs) - r.outs", "else 0")], "TC-VIR-10"),
         ("A command works before it has arrived", "../virtual_car/game.py", [("(self.t if t is None else t, steer, gas)", "(self.t, steer, gas)")], "TC-VIR-11"),
         ("The other cars are not in the picture", "../virtual_car/car_view.py", [("            self.add(img, pose, q)", "            pass")], "TC-VIR-12"),
-        ("At night a phone is as dark as paper", "../virtual_car/game.py", [("return self.what == \"signs\"", "return False")], "TC-VIR-13"),
+        ("At night a phone is as dark as paper", "../virtual_car/game.py", [("        return self.signed\n", "        return False\n")], "TC-VIR-13"),
         ("The signs stand on the road", "../virtual_car/game.py", [("BESIDE = 4.5", "BESIDE = -4.5")], "TC-VIR-14"),
         ("The traffic light never gets green", "../virtual_car/game.py", [("t %= sum(LIGHT_S.values())", "t %= 5.0")], "TC-VIR-15"),
         ("A version that cannot be plugged in is in the list", "../virtual_car/virtual_car.py", [("int(name[1]) >= OLDEST and ", "")], "TC-VIR-16"),
@@ -272,6 +272,9 @@ EXTRAS = {
         ("On the phone the laps go on after the 60 seconds", "../virtual_car/virtual_car.py", [("* float(counted(q))", '* float(q["laps"])')], "TC-VIR-39"),
         ("A click on a car from above does nothing", "../virtual_car/virtual_car.py", [("(u - 34, v - 34, u + 34, v + 34)", "(u, v, u, v)")], "TC-VIR-44"),
         ("The 3D picture stays in the old game when a new one begins", "../virtual_car/stage.py", [('state["t"] < self.q[-1]["t"]:', 'state["t"] < -1:')], "TC-VIR-47"),
+        ("The referee lets everybody pass a speed limit", "../virtual_car/game.py", [('abs(self.car["v"]) < FAST[name] if name in FAST', 'True if name in FAST')], "TC-VIR-51"),
+        ("The solid signs stand with their backs to the cars", "../virtual_car/traffic.py", [("np.tile((-1.0 if back else 1.0, 0, 0)", "np.tile((1.0 if back else -1.0, 0, 0)")], "TC-VIR-52"),
+        ("In the camera view every sign stands twice", "../virtual_car/stage.py", [("self.scene.others, self.scene.stands = [], [] ", "self.scene.others = [] ")], "TC-VIR-53"),
     ],
     "web": [
         # ---- a mistake that really happened: a comment in the middle of the line cut off its end, and the page did not start

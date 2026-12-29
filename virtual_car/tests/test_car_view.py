@@ -16,6 +16,7 @@ import game  # noqa: E402
 import toy  # noqa: E402
 
 BOARD = dict(shape="bean", number=7)
+EYES = {}      # the camera of a plan is made only once, that takes seconds
 
 
 class PictureTest(unittest.TestCase):
@@ -57,15 +58,16 @@ class PictureTest(unittest.TestCase):
         self.assertGreater(spot[0], 30)
         self.assertGreater(spot[0], 3 * spot[2])
         plan = game.Plan(**BOARD, night=True, what="signs")
-        self.assertIn("stop", self.read(signs, plan, 0, 0.0))
+        self.assertIn("stop", self.read(signs, plan, dict(plan.signs())["stop"], 0.0))
 
     @staticmethod
     def read(signs, plan, which, t):
-        """What the reader of the sign program reads on the way to this sign"""
-        g, eye = game.Game(plan), car_view.Eye(plan, 0)
+        """What the reader of the sign program reads on the way to the sign at this point of the road"""
+        g, eye = game.Game(plan), EYES.setdefault(id(plan), (plan, None))[1] or car_view.Eye(plan, 0)
+        EYES[id(plan)] = plan, eye
         reader, car, out = signs.Reader((*eye.camera.lens, eye.camera.mount[2])), g.cars[0], set()
         for cm in (22, 26, 30, 34):
-            car.put(game.quiet_places(car.board, 2)[which] - round(cm / car.board.step))
+            car.put(which - round(cm / car.board.step))
             out.update(q.name for q in reader.read(cv2.imdecode(np.frombuffer(eye.see(t, car.pose()), np.uint8), 1)) if q.sure > 0.7)
         return out
 
@@ -80,7 +82,20 @@ class PictureTest(unittest.TestCase):
                 self.assertGreater(np.hypot(*(b.mid - (x, y)).T).min(), min(b.half_left.min(), b.half_right.min()) + 2.5, shape)
                 self.assertLess(math.cos(facing - b.way[i]), -0.99)
         plan = game.Plan(**BOARD, what="signs")
-        self.assertEqual([self.read(signs, plan, which, t) for which, t in ((0, 0.0), (1, 1.0), (1, 9.0))], [{"stop"}, {"light_red"}, {"light_green"}])
+        self.assertEqual([self.read(signs, plan, dict(plan.signs())[which], t) for which, t in (("stop", 0.0), ("light", 1.0), ("light", 9.0))], [{"stop"}, {"light_red"}, {"light_green"}])
+
+    def test_tc_vir_50_more_signs(self):
+        """TC-VIR-50: the second choice of signs: SPEED 50, people, bump and END stand in this order along the road, beside it, and the reader of the sign program reads every one of them, by day and at night."""
+        import signs
+        for night in (False, True):
+            plan = game.Plan(**BOARD, what="road", night=night)
+            b, stand = plan.board(), plan.signs()
+            self.assertEqual([name for name, _ in stand], ["limit_50", "people", "bump", "end"])
+            self.assertEqual([i for _, i in stand], sorted(i for _, i in stand))
+            for name, i in stand:
+                x, y, _ = game.beside(b, i)
+                self.assertGreater(np.hypot(*(b.mid - (x, y)).T).min(), min(b.half_left.min(), b.half_right.min()) + 2.5)
+                self.assertIn(name, self.read(signs, plan, i, 0.0), "night" if night else "day")
 
     def test_tc_vir_15_lights(self):
         """TC-VIR-15: the traffic light goes from red to green to yellow and begins again."""

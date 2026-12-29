@@ -31,6 +31,7 @@ import car_view  # noqa: E402
 import game  # noqa: E402
 import paint  # noqa: E402
 import stage  # noqa: E402
+import traffic  # noqa: E402
 from radio import own_addresses  # noqa: E402
 
 TITLE = "Virtual Car, SIMULATION"
@@ -65,7 +66,7 @@ PHONE = "A phone, by QR code"
 HANDS = "You, with your hands"
 BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
-THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("QR cards and no road", "qr")
+THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("QR cards and no road", "qr")
 
 
 def drivers():
@@ -318,13 +319,14 @@ class Sheet:
         cv2.rectangle(out, (x, y), (x + w - 1, y + h - 1), paint.WHITE, 2)
         if self.plan.empty:
             return self.draw_cards(out)
-        if self.plan.what == "signs":
+        if self.plan.signed:
             for name, i in self.plan.signs():
                 a, b, _ = game.beside(self.b, i)
                 u, v = self.dot(a, b)
                 cv2.circle(out, (u, v), 8, paint.WHITE, -1, cv2.LINE_AA)
                 cv2.circle(out, (u, v), 8, paint.INK, 2, cv2.LINE_AA)
-                label(out, name.upper(), u - wide_of(name.upper(), 13) / 2 - 7, v - 34, x + w, 13)
+                word = "LIGHT" if name == "light" else traffic.short(name)
+                label(out, word, u - wide_of(word, 13) / 2 - 7, v - 34, x + w, 13)
 
     def draw_cards(self, out):
         """Every QR card on the free floor as a line with its number"""
@@ -417,7 +419,7 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         write(out, "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-"), x + 24 + used, y + 70, 17, paint.TEXT, True)
         cv2.rectangle(out, (x + 14, y + 101), (x + wide - 14, y + 109), paint.NIGHT, -1)
         cv2.rectangle(out, (x + 14, y + 101), (x + 14 + int((wide - 28) * min(q["s"] / game.RACE_S, 1.0)), y + 109), paint.BLUE, -1)
-        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
+        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.signed else "")
         write(out, text.strip(), x + 14, y + 119, 17, paint.TEXT, room=wide - 28)
         y += 158
     room = W - SIDE - 28
@@ -540,9 +542,9 @@ class Menu:
         plan, who = self.plan()
         if plan.empty or not stage.ready() or not stage.world3d.prepare() or "broken" in stage.world3d._state:
             return None
-        key = plan.shape, plan.number, plan.night, plan.what == "signs"
+        key = plan.shape, plan.number, plan.night, plan.what if plan.signed else ""
         if key not in self.stages:
-            side, free = (W - CUT) // 2, 76 if plan.what == "signs" else 0
+            side, free = (W - CUT) // 2, 76 if plan.signed else 0
             while len(self.stages) > 3:
                 self.stages.pop(next(iter(self.stages)))
             self.stages[key] = stage.Stage(plan, panels=((0, 0, side + free, H), (W - side - free, 0, W, H), (0, 0, W, 20 + free), (side, H - 80 - free, side + 440, H), (0, H - free - 1, W, H)))
@@ -676,7 +678,7 @@ def world_of(plan, place=None):
     if not stage.ready():
         return None
     try:
-        return stage.Stage(plan, place, PANELS_SIGNS if plan.what == "signs" else PANELS)
+        return stage.Stage(plan, place, PANELS_SIGNS if plan.signed else PANELS)
     except Exception as e:                             # a race on a flat board is better than no race
         print("No 3D world: %r" % e, file=sys.stderr)
         return None
@@ -748,14 +750,14 @@ def play(plan, who, place=None, plan_of_keys=None):
 
 
 def from_words(words, can):
-    """The plan of a start without the first page: ghosts or race, night or dark, signs or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, hands, phone, obeys, bridges, guest"""
+    """The plan of a start without the first page: ghosts or race, night or dark, signs or road or qr, shape=.., number=.., seed=.., numbers of versions, slow, manual, hands, phone, obeys, bridges, guest"""
     plan, who = game.Plan(), []
     for q in words:
         if q in ("race", "ghosts", "day", "night"):
             plan.race, plan.night = q == "race" or plan.race and q != "ghosts", q == "night" or plan.night and q != "day"
         elif q == "dark":
             plan.night, plan.night_eyes = True, False
-        elif q in ("signs", "qr"):
+        elif q in ("signs", "road", "qr"):
             plan.what = q
         elif "=" in q:
             name, value = q.split("=", 1)

@@ -97,13 +97,13 @@ class PageTest(unittest.TestCase):
         """TC-VIR-24: with QR cards the first page puts QR Bridges into car 1 and nobody else, and with a road the usual drivers come back."""
         menu = vc.Menu([vc.Driver("Race Car 27"), vc.Driver("Race Car 25"), vc.Driver(vc.BRIDGES), vc.GUEST])
         got = []
-        for _ in range(3):
+        for _ in range(4):
             menu.change(3, 1)
             menu.draw()
             plan, who = menu.plan()
             got.append((plan.what, [d.name for d in who]))
         both = ["Race Car 27", "Race Car 25"]
-        self.assertEqual(got, [("signs", both), ("qr", ["QR Bridges"]), ("", both)])
+        self.assertEqual(got, [("signs", both), ("road", both), ("qr", ["QR Bridges"]), ("", both)])
         menu.change(2, 1), menu.change(2, 1)
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
 
@@ -227,6 +227,45 @@ class StageTest(unittest.TestCase):
         want = cv2.LUT(true, self.world.tint)[:there.shape[0]]
         self.assertLess(float(np.abs(small[there].astype(int) - want[there]).mean()), 8)
         self.assertEqual(len(np.unique(self.world.camera(q["cars"][1], None))), 1)
+
+    def test_tc_vir_52_solid_signs(self):
+        """TC-VIR-52: every sign is a solid thing: it stands on the floor, its face is as large and as high as the one that the camera of the car sees, and it shows to the front. Of the traffic light the top lamp shines at red, the middle one at yellow, the bottom one at green."""
+        lamp = {}
+        for name in vc.traffic.cards.NAMES:
+            with self.subTest(name):
+                wide = 4.0
+                v, order, unit = vc.traffic.solid(name, wide)
+                P, N = v["pos"][:, :3] / 32767 * unit, v["normal"][:, :3] / 127
+                self.assertAlmostEqual(float(P[:, 2].min()), 0.0, delta=0.01)
+                self.assertLess(int(order.max()), len(v))
+                plate = vc.traffic.plate(name, 0, 0, 0, wide)
+                rows = np.flatnonzero(plate.there.max(1) > 128)
+                self.assertAlmostEqual(float(P[:, 2].max()), plate.high * (1 - rows[0] / len(plate.there)), delta=0.1)
+                front = (N[:, 0] > 0.9) & (P[:, 0] > 0)
+                self.assertGreater(int(front.sum()), 10)
+                a, b, c = (P[order.reshape(-1, 3)[:, k]] for k in range(3))
+                face = front[order.reshape(-1, 3)].all(1)
+                self.assertTrue((np.cross(b - a, c - a)[face][:, 0] > -1e-3).all(), "a triangle that shows to the back")
+                if name in vc.traffic.cards.LAMPS:
+                    on = v["stuff"][:, 2] == 255
+                    lamp[name] = float(P[on, 2].mean())
+        self.assertGreater(lamp["light_red"], lamp["light_yellow"] + 0.5)
+        self.assertGreater(lamp["light_yellow"], lamp["light_green"] + 0.5)
+
+    def test_tc_vir_53_signs_in_the_picture(self):
+        """TC-VIR-53: in the picture from behind the STOP sign stands where the game has it, and in the camera view only as the camera has seen it, not a second time from the 3D room."""
+        c, i = self.game.cars[1], dict(self.plan.signs())["stop"]
+        c.put((i - round(24 / c.board.step)) % c.board.n)
+        for q in (self.game.cars[0], *self.game.cars[2:]):
+            q.put((i + c.board.n // 2 + 60 * q.number) % c.board.n)
+        red = lambda img: (img[..., 2].astype(int) > 120) & (img[..., 1] < 70) & (img[..., 0] < 80)
+        behind, s = self.picture("behind", 1, 6)
+        x, y, _ = game.beside(c.board, i)
+        (u, v), far = self.world.dot(x, y, vc.traffic.LIFT + game.SIZE / 2)
+        self.assertGreater(far, 0)
+        self.assertGreater(int(red(behind)[int(v) - 14:int(v) + 15, int(u) - 14:int(u) + 15].sum()), 150)
+        self.picture("camera", 1)
+        self.assertEqual(self.world.scene.stands, [])
 
     def test_tc_vir_47_smooth(self):
         """TC-VIR-47: between two states a car goes on evenly, over the end of the circle too; a car that was put back to the start jumps there at once."""
