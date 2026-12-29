@@ -1,14 +1,18 @@
-"""Makes signs.html out of the drawings in cards.py: the traffic signs on a phone. One file, no internet, nothing to install.
+"""Makes signs.html out of the drawings in cards.py: the traffic signs on a phone. One file, no internet, nothing to install. And signs.png, all of them in one picture for the README.
 
-    python page.py            writes signs.html beside this file
+    python page.py            writes both beside this file
 
 On the phone every sign fills the screen, a tap (or a swipe) shows the next one. The last page is a traffic light that changes by itself.
 Printed from a computer the same file gives cards to cut out, 6 cm wide. Tap and wake lock need a script, all the rest works without one (some phones only show a preview of the file)."""
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 import cards
 
 RED_S, GREEN_S, YELLOW_S = 8, 10, 2                    # so long the lamps of the light that changes by itself shine
+WIDE, HIGH, BIG, ACROSS = 210, 215, 160, 6             # the picture for the README: one field with its sign and its name (pixels), so many fields in a row
 
 STYLE = """
 * { margin: 0; box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent }
@@ -72,7 +76,26 @@ def page():
     return '<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n<title>Signs for the car</title>\n<style>%s</style></head>\n<body>\n%s\n<script>%s</script>\n</body></html>\n' % (style, "\n".join(parts), SCRIPT)
 
 
+def picture():
+    """All the signs with their names in one picture"""
+    rows = -(-len(cards.NAMES) // ACROSS)
+    img = np.full((rows * HIGH, ACROSS * WIDE, 3), cards.bgr(cards.BACK["phone"]), np.uint8)
+    for i, name in enumerate(cards.NAMES):
+        y, x = i // ACROSS * HIGH, i % ACROSS * WIDE
+        a, b = y + 15, x + (WIDE - BIG) // 2
+        face, there = (cv2.resize(q, (BIG, BIG), interpolation=cv2.INTER_AREA) for q in cards.face(name))
+        m = there[..., None] / 255.0
+        img[a:a + BIG, b:b + BIG] = face * m + img[a:a + BIG, b:b + BIG] * (1 - m)
+        how = cv2.FONT_HERSHEY_DUPLEX, 0.55, 1
+        wide = cv2.getTextSize(cards.WORDS[name], *how)[0][0]
+        cv2.putText(img, cards.WORDS[name], (x + (WIDE - wide) // 2, y + HIGH - 15), how[0], how[1], (242, 236, 232), how[2], cv2.LINE_AA)
+    return img
+
+
 if __name__ == "__main__":
     file = Path(__file__).resolve().parent / "signs.html"
     file.write_text(page(), encoding="utf-8", newline="\n")
+    print("written:", file.name, file.stat().st_size // 1024, "KB")
+    file = file.with_suffix(".png")
+    file.write_bytes(cv2.imencode(".png", picture(), [cv2.IMWRITE_PNG_COMPRESSION, 9])[1].tobytes())       # cv2.imwrite cannot write into every folder
     print("written:", file.name, file.stat().st_size // 1024, "KB")
