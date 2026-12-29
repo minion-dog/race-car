@@ -19,11 +19,11 @@ CARD, LIFT = 6.0, 0.8                                  # a sign is so wide and s
 PERCENT = 20, 30, 40, 50, 60, 70, 80, 90, 100          # the speed limits: so many percent of the top speed of the car
 LIMITS = tuple("limit_%d" % q for q in PERCENT)
 CLOSED = dict(closed_60="b0", closed_90="q0")          # in many typefaces the 6 and the 9 are nearly closed: only for the reader, they mean limit_60 and limit_90
-NAMES = "stop", "no_entry", *LIMITS, "end", "people", "bump", "light_red", "light_yellow", "light_green"
-WORDS = dict({q: "SPEED " + q[6:] for q in LIMITS}, stop="STOP", no_entry="NO ENTRY", end="END OF SPEED LIMIT", people="PEOPLE CROSS HERE", bump="BUMP AHEAD", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
+NAMES = "stop", "no_entry", *LIMITS, "end", "people", "bump", "parking", "light_red", "light_yellow", "light_green"
+WORDS = dict({q: "SPEED " + q[6:] for q in LIMITS}, stop="STOP", no_entry="NO ENTRY", end="END OF SPEED LIMIT", people="PEOPLE CROSS HERE", bump="BUMP AHEAD", parking="PARKING", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
 MEANS = dict({"limit_%d" % q: "at most %d %% of the top speed" % q if q < 100 else "100 %: as fast as you can" for q in PERCENT},
              stop="stand 2 seconds, then go on", no_entry="stand until the sign is gone", end="100 % again: as fast as you can",
-             people="slow; if somebody stands beside this sign: wait until they have crossed", bump="slow until 30 cm behind the sign",
+             people="slow; if somebody stands beside this sign: wait until they have crossed", bump="slow until 30 cm behind the sign", parking="park between the two cars, if there is room",
              light_red="stand (top lamp)", light_yellow="stand (middle lamp)", light_green="go (bottom lamp)")
 RED, BLUE, WHITE, BLACK, DARK = "#d21419", "#0046c8", "#f5f5f5", "#141414", "#2d2d2d"
 LAMPS = dict(light_red="#ff3228", light_yellow="#ffe13c", light_green="#50ff6e")
@@ -95,6 +95,8 @@ def parts(name):
         legs = [("line", BLACK, 0.042, [(0.505, 0.60), (x, 0.725)]) for x in (0.435, 0.57)]
         arms = [("line", BLACK, 0.03, [(0.50, 0.50), (x, y)]) for x, y in ((0.43, 0.575), (0.57, 0.565))]
         return out + [("disc", BLACK, (0.51, 0.435), 0.034), ("line", BLACK, 0.062, [(0.505, 0.50), (0.505, 0.60)]), *legs, *arms, *[("area", BLACK, block(x, 0.745, x + 0.055, 0.785)) for x in (0.29, 0.38, 0.47, 0.56, 0.65)]]
+    if name == "parking":
+        return [("area", WHITE, block(0.01, 0.01, 0.99, 0.99)), ("area", BLUE, block(0.035, 0.035, 0.965, 0.965)), *write("P", 0.52, 0.5, 0.30, 0.56, 0.0, 0.13, WHITE)]
     if name in LAMPS:                                  # black box in a blue frame, three lamps, one shines
         a, b, c, d = FRAME
         out = [("area", WHITE, block(a - 0.02, b - 0.02, c + 0.02, d + 0.02)), ("area", BLUE, block(*FRAME)), ("area", BLACK, block(a + 0.115, b + 0.09, c - 0.115, d - 0.09))]

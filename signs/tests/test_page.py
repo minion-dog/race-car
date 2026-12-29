@@ -7,6 +7,9 @@ from pathlib import Path
 
 SIGNS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIGNS))
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
 import cards  # noqa: E402
 import page  # noqa: E402
 
@@ -70,6 +73,14 @@ class Page(unittest.TestCase):
             order += on * (not order or order[-1] != on[0])
         self.assertEqual(order, ["top", "low", "middle"])
         self.assertEqual([TEXT.index('class="%s"' % q) for q in ("top", "middle", "low")], sorted(TEXT.index('class="%s"' % q) for q in ("top", "middle", "low")))
+
+    def test_tc_sgn_75_picture_for_the_readme(self):
+        """TC-SGN-75: signs.png in the README shows every sign as it is drawn today, and no name is wider than its field. It showed the signs of the day before, 30 and 60 as the only speed limits, and nobody noticed."""
+        there, now = cv2.imdecode(np.frombuffer((SIGNS / "signs.png").read_bytes(), np.uint8), cv2.IMREAD_COLOR), page.picture()
+        self.assertEqual(there.shape, now.shape)
+        self.assertLess(np.abs(there.astype(int) - now).max(), 3)
+        for name in cards.NAMES:
+            self.assertLess(cv2.getTextSize(cards.WORDS[name], cv2.FONT_HERSHEY_DUPLEX, 0.55, 1)[0][0], page.WIDE, name)
 
 
 if __name__ == "__main__":
