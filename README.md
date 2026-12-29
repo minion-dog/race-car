@@ -8,6 +8,16 @@ A small toy car with a camera. It has never seen the road before. It drives **on
 
 Assignment 4 of Introduction to Software Engineering, Ariel University, fall 2026. By Maor and Noam.
 
+## REAL CAR
+
+| REAL CAR: the car on one of our boards | REAL CAR: 14 seconds of the 15.21-lap race, what its camera saw |
+|---|---|
+| <img src="docs/real_car.jpg" alt="REAL CAR: the small yellow car on a white board, seen from above" width="260"> | <img src="docs/real_car_lap.webp" alt="REAL CAR: three laps through the camera of the car, with the road, map and speed that the program found" width="480"> |
+
+Everything above the floor is blurred, because people stood around the board. Whole races, a failed one too: [Race recordings](https://github.com/minion-dog/race-car/releases/tag/race-recordings).
+
+## SIMULATION
+
 ![The first page of our simulator, with the car on the finish line](docs/simulator_start.jpg)
 
 | The program in the middle of a race | Four programs race each other in the virtual car |
@@ -16,7 +26,7 @@ Assignment 4 of Introduction to Software Engineering, Ariel University, fall 202
 | **Fourteen worlds to drive in, here nine of them** | **Driving with the hands in the air** |
 | ![Nine of the worlds of the simulator](docs/simulator_places.jpg) | ![The window of the hand steering, with a drawn person](hand_steering/window.jpg) |
 
-All these pictures are from the **simulation**. Only the tables under [results of the real car](#results) are results of the real car.
+All pictures under SIMULATION are from the **simulation**. Results of the real car are only in the part REAL CAR and in the tables under [results of the real car](#results).
 
 <div dir="rtl">
 
@@ -187,7 +197,7 @@ python race_car.py <video file> 127.0.0.1
 | `commands.csv` | כל פקודה שנשלחה לרכב, והזמן שלה |
 | `about.txt` | הגרסה, ההילוך והסוללה של המחשב |
 
-ההקלטות לא ב-git, כי הן גדולות. עוד אין קישור אליהן.
+ההקלטות לא ב-git, כי הן גדולות. תשע נסיעות של הרכב האמיתי, גם אחת שנכשלה, נמצאות ב-[Race recordings](https://github.com/minion-dog/race-car/releases/tag/race-recordings). מה שמעל הרצפה מטושטש שם, כי אנשים עמדו ליד הלוח.
 
 <a id="results"></a>
 
