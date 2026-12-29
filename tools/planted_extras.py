@@ -17,7 +17,7 @@ EXTRAS = {
          [("return None                                # too late", "pass                                # too late")], "TC-SGN-7"),
         ("A sign that cannot be read for half a second counts as taken away", "../signs/rules.py", [("GONE_S, HIDDEN = 3.0", "GONE_S, HIDDEN = 0.5")], "TC-SGN-8"),
         ("A STOP sign holds the car for ever when its speed is measured wrong", "../signs/rules.py", [("STOP_S, LONGEST_S = 2.0, 5.0", "STOP_S, LONGEST_S = 2.0, 500.0")], "TC-SGN-9"),
-        ("When the place of a sign jumps, it begins to stand anew", "../signs/rules.py", [("(left < NEAR or q.t_zero is not None)", "left < NEAR")], "TC-SGN-10"),
+        ("It sees that it stands too far away, but goes on only a second later", "../signs/rules.py", [("if q.short >= AGREE:", "if q.short >= 10 * AGREE:")], "TC-SGN-10"),
         ("Only a perfect STOP sign is read", "../signs/signs.py", [("cards.CLOSED), 0.72), stop=0.76", "cards.CLOSED), 0.72), stop=0.99")], "TC-SGN-11"),
         ("STOP has its old thin letters again", "../signs/cards.py", [("0.12, 0.29, 0.066, 0.058, WHITE", "0.10, 0.15, 0.06, 0.05, WHITE")], "TC-SGN-12"),
         ("A light is read by its place alone: a green lamp at the top is a red light", "../signs/signs.py", [("return LIGHTS[k] if color == LIGHTS[k] else None", "return LIGHTS[k]")], "TC-SGN-13"),

@@ -196,7 +196,7 @@ class Rules:
             if rest > (q.at - STAND / 2 if q.name == "light_yellow" else q.at):
                 return None                                # too late, it would stand behind the sign
             q.stands = True
-        if q.t_stand is None and v < STILL and (left < NEAR or q.t_zero is not None):
+        if q.t_stand is None and v < STILL and left < NEAR:
             q.t_stand = t                                  # it stands at this sign (and not somewhere before it for another reason)
         if q.name == "stop":
             q.done = q.t_stand is not None and t - q.t_stand >= STOP_S or q.t_zero is not None and t - q.t_zero >= LONGEST_S
