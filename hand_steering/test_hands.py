@@ -569,7 +569,9 @@ class ProgramTest(unittest.TestCase):
             self.assertAlmostEqual(6.0, card.r / he.MARKER_R * sheet.shape[1] / 300 * 2.54, delta=0.05)
 
     def test_tc_hnd_26_other_cameras(self) -> None:
-        """TC-HND-26: cameras with other pictures, 640 x 480 (higher than usual) and 1920 x 1080: the hands are learned, and gear 3 comes."""
+        """TC-HND-26: cameras with other pictures, 640 x 480 (higher than usual) and 1920 x 1080: the hands are learned, gear 3 comes, and the lifted hand is seen at the same height as in the usual picture."""
+        usual = Play(PERSONS["long sleeves"]).learned()
+        usual.go(0.4, WHEEL, (STICK[0], STICK[1] + LIFTED, STICK[2])).stay(0.3)
         for name, other in (("640 x 480", lambda img: cv2.copyMakeBorder(img, 0, 120, 0, 0, cv2.BORDER_REPLICATE)), ("1920 x 1080", lambda img: cv2.resize(img, (1920, 1080)))):
             with self.subTest(name):
                 play = Play(PERSONS["long sleeves"])
@@ -577,6 +579,7 @@ class ProgramTest(unittest.TestCase):
                 play.up()
                 self.assertEqual("FOLLOW", play.eyes.state, play.eyes.hint)
                 self.assertEqual(3, (play.shift(0.4, WHEEL, (STICK[0], STICK[1] + LIFTED, STICK[2])) + play.shift(0.3, *play.now))[-1])
+                self.assertLess(abs(play.eyes.found[1].y - usual.eyes.found[1].y), 0.02, "the lifted hand is seen at another height")
 
 
 # =====================================================================
