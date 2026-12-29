@@ -32,7 +32,7 @@ SHAPE = 0.55, 1.35                                         # width : height of a
 UP = 1.5, 8.5                                              # the middle of a sign is so high above the floor (cm)
 FARTHEST = 85.0                                            # and it stands at most so far away (cm)
 CARDS, HIGHEST = (cards.CARD, 4.5, 3.4, 2.5, 1.8, 1.3), 13.0           # so big can a sign be (cm), and so high can the middle of a small one be: on the screen of a phone that stands on the floor
-SURE = dict(dict.fromkeys((*cards.LIMITS, *cards.CLOSED), 0.72), stop=0.76, stop_hand=0.83, no_entry=0.76, end=0.74, people=0.74, bump=0.74, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
+SURE = dict(dict.fromkeys((*cards.LIMITS, *cards.CLOSED), 0.72), stop=0.76, stop_hand=0.83, no_entry=0.76, end=0.74, people=0.74, bump=0.74, parking=0.76, light=0.56)      # so well it has to fit (1 = the same picture). In 105 000 pictures of real drives without signs the best was 0.65, for NO ENTRY. The frame of the traffic light may fit worse: one of its lamps has to shine too
 LEAST_FIT = 0.34                                           # a patch that fits worse than this at the first look is not looked at again
 CLEAR = 0.20                                               # and so clearly it must be this sign and not another one (1 = as clear as the drawings, 0 = in the middle between both)
 CORNER = 0.28                                              # a red box with something white in it looks like the STOP sign with the hand. But all red signs are round, have eight sides or a tip: the corners of their box are not so red (the mean; 1 = as red as the edge). Drawn signs: 98 % below 0.24, red boxes: 0.31 and more
@@ -44,7 +44,7 @@ MOVES = (1, 0, 0, 0), (-1, 0, 0, 0), (0, 1, 0, 0), (0, -1, 0, 0), (0, 0, 1, 0), 
 STEPS = 0.06, 0.03                                         # by such a part of the box, first more, then less
 CLOSE = np.ones((5, 3), np.uint8)                          # white letters or a white bar can cut a small sign into an upper and a lower half: such a gap is closed (pixels of the half-size picture)
 ROUND, INNER = (np.hypot(*(np.mgrid[0:N, 0:N] - (N - 1) / 2)) < q * N for q in (0.44, 0.267))       # a patch without its corners; what lies inside the coloured ring
-RED, BLUE = ("stop", "stop_hand", "no_entry", "limit_30", "limit_60", "people", "bump"), ("end", "light")
+RED, BLUE = ("stop", "stop_hand", "no_entry", "limit_30", "limit_60", "people", "bump"), ("end", "parking", "light")
 NUMBERS = (*cards.LIMITS, *cards.CLOSED)                   # at the first look all speed limits are the same, two of them are enough. Only when it is one, all numbers are compared: that takes time
 MEANS = dict(stop_hand="stop", closed_60="limit_60", closed_90="limit_90")          # two drawings, one meaning
 STANDS, BLURRED = ("stop", "stop_hand", "no_entry"), 24    # at all of these the car has to stand. When a sign of fewer pixels is one of them, and only not clear which one, it counts as STOP

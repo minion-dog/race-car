@@ -14,6 +14,7 @@ NO ENTRY            stands until the sign is gone.
 SPEED 20 to 100     from the sign on not faster than so many percent of the top speed of the car, until another one or END. 100 and END: as fast as it can.
 PEOPLE              slow from the sign on until 30 cm behind it. If somebody stands beside the sign: stands before it until they have crossed or are gone, but not longer than 20 seconds.
 BUMP                slow from the sign on until 30 cm behind it.
+PARKING             slow until it is beside the sign, so that the car finds the place to park. What it does there says parking.py.
 LIGHT               red (top lamp) and yellow (middle lamp): stands. Green (bottom lamp): goes. If it is too near to stop before the light, it goes on.
 
 One look is not enough: a sign counts when 3 of the last 5 looks at this place of the road say the same.
@@ -39,10 +40,11 @@ LIGHTS = "light_red", "light_yellow", "light_green"
 SLOW, SLOW_CM = dict(people=30.0, bump=26.0), 30.0          # at a warning triangle at most so fast (cm/s), from the sign on until so many cm behind it
 SLOW_FROM, CROSS_STAND = dict(people=36.0, bump=NOSE), 25.0  # it is that slow already so many cm before the sign; and if somebody waits there it stands so far before it: nearer, who stands beside the sign would be at the edge of the picture
 THERE_S, PATIENT_S = 1.2, 20.0                             # somebody who was not seen for so long (s) has crossed or is gone; and never wait longer than this: maybe it is a post
+PARK_V, PARK_CM = 24.0, 75.0                               # near the sign PARKING at most so fast (cm/s), already so many cm before it: the two cars may stand before the sign
 TOO_EARLY = 8.0                                            # it stands so far before its place (cm): that is no small mistake any more
 WAITS = "no_entry", "light_red", "light_yellow"            # it stands as long as it sees one of these
 SAYS = dict(stop="STOP SIGN: stands 2 s", no_entry="NO ENTRY: stands", light_red="RED LIGHT (top lamp): stands", light_yellow="YELLOW LIGHT (middle lamp): stands", light_green="GREEN LIGHT (bottom lamp): goes",
-            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", end="END OF THE LIMIT")
+            people="PEOPLE CROSS HERE: slow", bump="BUMP: slow", parking="PARKING: looks for two cars", waits="SOMEBODY WANTS TO CROSS: waits", stood="A SIGN STOOD HERE: ready to stop", end="END OF THE LIMIT")
 SAYS.update({q: "LIMIT %s %%" % q[6:] for q in LIMITS if q != "end"})
 
 
@@ -133,6 +135,16 @@ class Rules:
         self.signs = [q for q in self.signs if q.card != card and not (q.looks[-1][1] == "no_entry" and abs(q.at - at) < SAME_NAME)]
         self.places.at = [q for q in self.places.at if abs(q - at) > SAME_NAME]
 
+    @property
+    def parking(self):
+        """Is a place to park near, and the car has not tried it yet?"""
+        return any(q.name == "parking" and not q.done for q in self.signs)
+
+    def parked(self):
+        """The sign PARKING has had its turn: the car stands there, or it was no place for it"""
+        for q in self.signs:
+            q.done = q.done or q.name == "parking"
+
     def somebody(self, t):
         """Somebody stands beside the sign PEOPLE CROSS HERE"""
         self.t_there = t
@@ -147,6 +159,10 @@ class Rules:
             return self.slower(q, cm, v)
         if q.name in SLOW:
             return self.warned(q, t, cm, v)
+        if q.name == "parking":
+            q.done = cm > q.at                             # it drove past the sign and found no place
+            left = q.at - PARK_CM - cm - v * LATE_S
+            return None if q.done else (math.sqrt(PARK_V ** 2 + 2 * EASES * max(left - v * EARLY_S, 0.0)), False, SAYS[q.name])
         return self.stand(q, t, cm, v)
 
     def slower(self, q, cm, v):
