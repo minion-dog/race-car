@@ -3,6 +3,7 @@ G = go, SPACE = stop and save the drive, Q or the X of the window = quit. It see
 It stops by itself at a card that says LAST, when it finds no card for 25 seconds, when it does not move, and when no picture comes.
 Tested in simulation only, not on the car: a hand on the space bar, and free floor all around. It sees cards, but no walls, legs or stairs."""
 import copy
+import importlib.util
 import math
 import socket
 import sys
@@ -22,6 +23,7 @@ import pilot as pl  # noqa: E402
 
 TITLE = "QR Bridges"
 rc.TITLE, rc.HERE = TITLE, HERE                          # its window and its Drives folder
+skin = None                                              # the design of the simulator, see dress()
 SEND_S = 0.04                                            # a command goes to the car after every picture, and one more when the last is this old
 MISTAKES = 8                                             # so many pictures in a row may go wrong, then it stops
 HANGS = 2.0                                              # the window does not answer for so long (somebody drags it with the mouse, or it hangs): SPACE would not work, so the car stops by itself (s)
@@ -194,6 +196,8 @@ def chart(out: np.ndarray, p: pl.Pilot, trail: list) -> None:
 def window(img: np.ndarray, seen: list, driver: SimpleNamespace, now: float, begun: float | None, note: str) -> np.ndarray:
     """The whole window. driver: as Driver.now() gives it"""
     p = driver.pilot
+    if skin:
+        return race_window(img, seen, driver, now, begun, note)
     out = rc.draw(img, "%s:  %s" % (p.word, p.text), rc.RED if p.word in ("STOPPED", "CARD NOT READ") else rc.GREEN,
                   (("CARDS SO FAR: %s" % (" > ".join(str(q) for q in p.path[-14:]) or "none"), rc.YELLOW), ("%s%s   %2.0f cm/s" % (count(p.path), "   %.0f s" % (now - begun) if begun else "", p.car.X[3]), rc.WHITE)),
                   "ERROR " + driver.error if driver.error else note or KEYS)
@@ -201,6 +205,33 @@ def window(img: np.ndarray, seen: list, driver: SimpleNamespace, now: float, beg
     out[rc.BAR:, :big.shape[1]] = big
     chart(out[rc.BAR:, big.shape[1]:], p, driver.trail)
     return out
+
+
+def race_window(img: np.ndarray, seen: list, driver: SimpleNamespace, now: float, begun: float | None, note: str) -> np.ndarray:
+    """The same in the design of the simulator: the picture is big, the map of the cards takes the place of the round map"""
+    p, ui = driver.pilot, skin.ui
+    out = skin.look.show(marks(img, seen, p), dict(source=skin.look.source(), flag=False, lift=20, v=float(p.car.X[3])))
+    ui.glass(out, 1026, 20, 230, 250, ui.NIGHT, 0.72)
+    chart(out[20:270, 1026:1256], p, driver.trail)
+    cv2.rectangle(out, (1026, 20), (1256, 270), ui.BLUE, 2, cv2.LINE_AA)
+    ui.sheet(out, 24, 20, 330, 84, lift=4)
+    ui.text(out, "%s%s" % (count(p.path).upper(), "   %.0f s" % (now - begun) if begun else ""), 40, 56, 30, ui.TEXT, 700, face=ui.ITALIC)
+    ui.text(out, " > ".join(str(q) for q in p.path[-7:]) or "none read so far", 40, 90, 20, ui.YELLOW, 650)
+    skin.plate(out, "%s:  %s" % (p.word, p.text), "", 634)
+    skin.foot(out, "ERROR " + driver.error if driver.error else "%s     %s" % (note or KEYS, rc.laptop()[0]))
+    return out
+
+
+def dress() -> None:
+    """The design of the simulator for this window (menu/skin.py), when its files are there"""
+    global skin
+    try:
+        spec = importlib.util.spec_from_file_location("race_skin", HERE.parent / "menu" / "skin.py")
+        files = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(files)
+        files.look, skin = files.Skin(rc), files
+    except Exception as e:                               # driving matters more than how it looks
+        print("The new look does not work on this computer (%s: %s). The plain window goes on." % (type(e).__name__, e), flush=True)
 
 
 def main() -> None:
@@ -269,4 +300,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    dress()
     main()

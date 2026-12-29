@@ -18,7 +18,7 @@ EXTRAS = (("cars", "TWO CARS", "looks for another car, stays behind it or passes
           ("names", "OUTLINES AND NAMES", "shows cars, objects, signs and their names"),
           ("night", "NIGHT EYES", "for a dark room; in normal light nothing changes"),
           ("look", "RACING LOOK", "the window looks like a racing game"))
-DRIVERS = (("program", "THE PROGRAM", "", "menu/race_with_extras.py"),
+DRIVERS = (("program", "BY ITSELF", "", "menu/race_with_extras.py"),
            ("keys", "YOU, WITH KEYS", "arrow keys and gears 1 to 6", "manual_car/manual_car.py"),
            ("hands", "YOU, WITH HANDS", "your hands in front of the webcam", "hand_steering/hand_car.py"),
            ("cards", "QR CARDS", "no road: from card to card", "qr_bridges/bridges.py"))
@@ -73,7 +73,7 @@ class Page:
     def flip(self, i):
         """One extra on or off. The names are painted into the racing look, and small things are found by the eyes for cars: one does not go without the other"""
         k, on = EXTRAS[i][0], self.q["on"]
-        if self.q["driver"] != "program":                            # who wants a switch wants THE PROGRAM to drive: a click that does nothing helps nobody
+        if self.q["driver"] != "program":                            # who wants a switch wants the car to drive by itself: a click that does nothing helps nobody
             self.q, on = dict(self.q, driver="program"), [q for q in on if q != k]
         on = [q for q in on if q != k] if k in on else [*on, k]
         if k == "look" and k not in on:
@@ -107,7 +107,7 @@ class Page:
             b.on = mine
             b.draw(img, self.at, mine and self.q["seconds"] == s)
         self.start.draw(img, self.at)
-        ui.text(img, "The switches work when THE PROGRAM drives. Click one: then it drives." if not mine else "ENTER = start     ESC = " + self.leave.lower() + "     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
+        ui.text(img, "The switches work when the car drives BY ITSELF. Click one: then it does." if not mine else "ENTER = start     ESC = " + self.leave.lower() + "     most laps in 60 s: use the usual race file", 640, 672, 17, ui.TEXT, 600, "center")
         if self.say:
             ui.text(img, self.say[:110], 640, 700, 17, ui.ALERT, 650, "center")
         return img

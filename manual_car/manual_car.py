@@ -3,6 +3,7 @@ Arrow keys (or W A S D) = drive as long as they are held, let go = the car stops
 The program helps a little: it holds the speed of the gear (read from the floor by the camera), turns the wheels smoothly, and learns where "straight" is on this car.
 Every drive is saved in Drives like those of the Race Car (films, drive.csv, commands.csv, zip), with time, laps and the way it drove."""
 import ctypes
+import importlib.util
 import math
 import os
 import socket
@@ -23,6 +24,7 @@ from turned import Turned  # noqa: E402
 
 TITLE = "Manual Car"
 rc.TITLE, rc.HERE = TITLE, HERE                          # its window and its Drives folder
+skin = None                                              # the design of the simulator, see dress()
 UP, DOWN, LEFT, RIGHT, SPACE = (0x26, 0x57), (0x28, 0x53), (0x25, 0x41), (0x27, 0x44), (0x20,)      # Windows key codes: arrow, and the letter in the same place on every keyboard (also a Hebrew one)
 GEARS = 20.0, 30.0, 40.0, 55.0, 70.0, 999.0              # cm/s; the last one is all the throttle there is
 BACK = 0x66, 0x62, 0x5C, 0x5C, 0x5C, 0x5C                # throttle backwards in every gear: 0x64 rolls back with 20 to 25 cm/s
@@ -156,11 +158,25 @@ def arrows(out, hands):
     cv2.putText(out, "GEAR %d" % hands.gear, (x + 160, y + 58), cv2.FONT_HERSHEY_SIMPLEX, 1.0, rc.YELLOW, 2, cv2.LINE_AA)
 
 
+def dress():
+    """The design of the simulator for this window (menu/skin.py), when its files are there. Not for Hand Car: that has its own"""
+    global arrows, skin
+    try:
+        spec = importlib.util.spec_from_file_location("race_skin", HERE.parent / "menu" / "skin.py")
+        files = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(files)
+        skin, arrows = files.Skin(rc), lambda *_: None
+    except Exception as e:                                 # driving matters more than how it looks
+        print("The new look does not work on this computer (%s: %s). The plain window goes on." % (type(e).__name__, e), flush=True)
+
+
 def main():
     door = rc.only_one()
     rc.first_in_line()
     cam = rc.Camera(rc.SOURCE, rc.IS_FILE)
     doctor, hands = rc.Doctor(cam), Hands(Keys(sys.argv[4] if len(sys.argv) > 4 else None))
+    if skin:
+        skin.driver = hands
     keep = rc.when_black_window_closes(lambda: (setattr(hands, "on", False), hands.join(1.0), hands.stop()))  # noqa: F841
     moved, turned, black = Moved(), Turned(), np.zeros((360, 640, 3), np.uint8)
     last, t_pic, rec, stops, note, result, name = 0, 0.0, None, 0, "", "", lambda g: "%.0f cm/s" % GEARS[g - 1] if GEARS[g - 1] < 900 else "FULL THROTTLE"
@@ -250,4 +266,5 @@ def main():
 
 
 if __name__ == "__main__":
+    dress()
     main()
