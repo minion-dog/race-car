@@ -8,10 +8,12 @@ It works with every program that uses race_car.py for camera and commands: Race 
 - its drives are saved in virtual_car/drives, never beside those of the real car, and its window says SIMULATION
 - the window of the game can press its keys (W, G, SPACE, Q), so all cars start at the same moment
 - a mistake in its driver is written into logs/car_<number>.txt with the line where it happened"""
+import ctypes
 import functools
 import importlib
 import multiprocessing as mp
 import os
+import select
 import socket
 import sys
 import time
@@ -19,7 +21,8 @@ import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DOOR, KEYS = 47300, 47400                              # + number of the car. The door of the real programs is 47123: a window that is open for the real car stays open
+APART = int(os.environ.get("VIRTUAL_APART", "0"))      # only for tests, see virtual_car.py
+DOOR, KEYS = 47300 + APART, 47400 + APART                              # + number of the car. The door of the real programs is 47123: a window that is open for the real car stays open
 if len(sys.argv) > 3:                                  # Windows starts the processes of the program anew and reads this file again there: what it needs to know must be where they find it
     os.environ["VIRTUAL_CAR"] = "|".join((sys.argv[1], sys.argv[2], str(Path(sys.argv[3]).resolve())))
 if "VIRTUAL_CAR" not in os.environ:
@@ -27,6 +30,7 @@ if "VIRTUAL_CAR" not in os.environ:
 ADDRESS, NUMBER, FILE = os.environ["VIRTUAL_CAR"].split("|")
 NUMBER, FILE = int(NUMBER), Path(FILE)
 SIZE = float(os.environ.get("VIRTUAL_SIZE", "1"))      # its window is so big
+HIDDEN, GAME = bool(os.environ.get("VIRTUAL_HIDDEN")), int(os.environ.get("VIRTUAL_GAME", "0"))      # no window of its own: the window of the game shows everything. And the process of the game: when it is gone, this one ends too
 PLACE = [int(q) for q in os.environ.get("VIRTUAL_PLACE", "0,0").split(",")]
 sys.argv = [str(FILE)]                                 # the program must not take our arguments for its own
 RACE = next((q for q in (FILE.parent, FILE.parent.parent / "race_car", FILE.parent / "program", FILE.parent.parent / "prog") if (q / "race_car.py").exists()), None)
@@ -103,8 +107,25 @@ class Window:
         self.ears = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.ears.bind(("127.0.0.1", KEYS + NUMBER))
         self.ears.setblocking(False)
+        self.game, self.looked = ctypes.windll.kernel32.OpenProcess(0x00100000, False, GAME) if HIDDEN and GAME else None, 0.0
+        if HIDDEN:
+            nothing = lambda *_, **__: None
+            cv2.namedWindow = cv2.imshow = cv2.moveWindow = cv2.resizeWindow = cv2.setWindowTitle = cv2.setMouseCallback = cv2.destroyWindow = cv2.destroyAllWindows = nothing
+            cv2.getWindowProperty, cv2.getWindowImageRect, cv2.waitKey, cv2.waitKeyEx = lambda *_: 1.0, lambda *_: (0, 0, 1440, 720), self.listen, self.listen
+            return
         self.show, self.key, self.click, self.placed = cv2.imshow, cv2.waitKey, cv2.setMouseCallback, False
         cv2.imshow, cv2.waitKey, cv2.setMouseCallback = self.imshow, self.wait, self.mouse
+
+    def listen(self, ms=0):
+        """Instead of cv2.waitKey: only the keys of the game. When the game is gone nobody could close this program any more, so it ends"""
+        if self.game and time.perf_counter() - self.looked > 1.0:
+            self.looked = time.perf_counter()
+            if ctypes.windll.kernel32.WaitForSingleObject(self.game, 0) == 0:
+                return ord("q")
+        try:
+            return self.ears.recv(8)[0] if select.select([self.ears], [], [], max(ms, 1) / 1000)[0] else -1
+        except (OSError, IndexError):
+            return -1
 
     def mouse(self, title, do, *more):
         """The window is smaller than the program thinks: a click counts where it is in the program's own picture"""
@@ -126,8 +147,19 @@ class Window:
         return key
 
 
+def keys_of_the_game():
+    """You with the arrow keys: they count while the window of the game is in front, because this program shows none"""
+    def front(self):
+        whose = ctypes.c_ulong()
+        self.user.GetWindowThreadProcessId(self.user.GetForegroundWindow(), ctypes.byref(whose))
+        return whose.value == GAME
+    if HIDDEN and GAME and FILE.stem == "manual_car":
+        program.Keys.front = front
+
+
 def main():
     rc.only_one = door
+    keys_of_the_game()
     rc.on_screen = lambda: None                        # it has its place already
     rc.HERE.mkdir(parents=True, exist_ok=True)
     window = Window()                                  # noqa: F841  must live as long as the program

@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -22,6 +23,11 @@ for shape in ("bean", "pink", "white1", "long"):
     v.Sheet(v.from_words(["shape=" + shape, "%s"], can)[0], 800, 500).ground()
 import phone_car
 print("|".join(d.name for d in can))"""
+SEES = """
+import car_view, game
+for more in (dict(night=True, race=True, cars=2), dict(night=True, what="signs"), dict(what="objects"), dict(what="qr", night=True)):
+    eye = car_view.Eye(game.Plan(shape="bean", number=7, **more), 0)
+    print(len(eye.see(0.0, (40.0, 40.0, 0.0, 0.0, 0.0, 0.0))) > 2000)"""
 PLATES = """
 import sys, types
 from pathlib import Path
@@ -73,6 +79,13 @@ class OneProgramTest(unittest.TestCase):
         wrong = [q.relative_to(new).as_posix() for q in new.rglob("*") if q.name.lower() in ("drives", "logs", "results.csv", "tests", "__pycache__", "last_run.txt", "settings.json") or q.name.startswith("test_")]
         self.assertEqual(wrong, [])
 
+    def test_tc_set_16_cameras_of_the_packed_folder(self):
+        """TC-SET-16: in the packed folder the camera of a virtual car sends its picture at night, with signs, with a cone and a person, and with QR cards.
+        (29 Dec: the file that makes the dark was left out, the cameras ended, and the window waited for them for ever.)"""
+        new = self.folder / "Race_Car_99_Full"
+        pack.pack(ROOT / "race_car", new, ROOT / "simulator")
+        self.assertEqual(self.run_in(new / "virtual_car", SEES)[:4], ["True"] * 4)
+
     def test_tc_set_11_the_virtual_car_and_back(self):
         """TC-SET-11: when the Virtual Car is closed, the opening page comes back; when it ended with a mistake, that page says so."""
         self.assertEqual(self.run_in(ROOT / "simulator", COMES_BACK, str(self.folder))[:2], ["start False opening page", "start True opening page"])
@@ -88,6 +101,32 @@ class OneProgramTest(unittest.TestCase):
             (downloads / name).mkdir(parents=True)
         with mock.patch.object(library, "places", lambda: [mine, downloads]):
             self.assertEqual([library.names(d) for d in library.find()], [("Race Car 99 Full", "2026-12-29", "13:00"), ("Race Car 25 Full", "2026-12-28", "19:25"), ("Race Car 25", "2026-12-28", "16:37")])
+
+    def test_tc_set_17_no_black_window(self):
+        """TC-SET-17: the start file starts the simulator without a console and ends; what the simulator says is kept, and a mistake is shown in a message box with its last lines."""
+        new = self.folder / "Race_Car_99_Full"
+        pack.pack(ROOT / "race_car", new, ROOT / "simulator")
+        words = (new / "START Race Car.bat").read_text(encoding="utf-8")
+        self.assertIn("simulator\\quiet.py", words)
+        self.assertNotIn("simulator\\studio.py", words)
+        self.assertEqual(words.split()[-4:], ["if", "errorlevel", "1", "pause"])
+        q = importlib.util.spec_from_file_location("quiet", new / "simulator" / "quiet.py")
+        quiet = importlib.util.module_from_spec(q)
+        q.loader.exec_module(quiet)
+        program, box = self.folder / "program.py", mock.Mock()
+        program.write_text("import ctypes, sys; print('console', ctypes.windll.kernel32.GetConsoleWindow() != 0, sys.argv[1:])")
+        self.assertEqual(quiet.run(["race"], program, box), 0)
+        self.assertIn("['race']", quiet.LOG.read_text(encoding="utf-8"))
+        box.assert_not_called()
+        program.write_text("raise ValueError('no such map')")
+        self.assertEqual(quiet.run([], program, box), 1)
+        self.assertIn("no such map", box.call_args.args[0])
+        (new / "simulator" / "studio.py").write_text("import ctypes; print('console window:', ctypes.windll.kernel32.GetConsoleWindow() and ctypes.windll.user32.IsWindowVisible(ctypes.windll.kernel32.GetConsoleWindow()))")
+        subprocess.run([sys.executable, str(new / "simulator" / "quiet.py")], timeout=30, check=True)
+        end = time.time() + 20
+        while "console window:" not in quiet.LOG.read_text(encoding="utf-8") and time.time() < end:
+            time.sleep(0.1)
+        self.assertEqual(quiet.LOG.read_text(encoding="utf-8").strip(), "console window: 0")
 
 
 if __name__ == "__main__":

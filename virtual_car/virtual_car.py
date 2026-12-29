@@ -38,13 +38,16 @@ TITLE = "Virtual Car, SIMULATION"
 W, H, SIDE, FOOT = paint.W, paint.H, 400, 44            # the window; the table on the right; the line with the keys
 COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)             # car 1 to 4, as car_view.LOOKS. The number on every car says the same
 FRAME_S = 0.033                                        # one picture: the programs that drive need the PC too
-KEYS_FROM, NEWS_FROM, OLDEST = 47400, 47500, 9         # as in join.py and phone_car.py; the first Race Car that can be plugged in like this
-KEYS = ("W", "warm-up"), ("G", "race"), ("SPACE", "stop"), ("H", "back to the start"), ("M", "menu"), ("Q", "quit")
+APART = int(os.environ.get("VIRTUAL_APART", "0"))      # only for tests: other addresses and ports, so they run beside an open Virtual Car
+KEYS_FROM, NEWS_FROM, OLDEST = 47400 + APART, 47500, 9 # as in join.py and phone_car.py; the first Race Car that can be plugged in like this
+KEYS = paint.Strip(((ord("w"), "W", "warm-up"), (ord("g"), "G", "race"), (32, "SPACE", "stop"), (ord("h"), "H", "to the start"), (ord("m"), "M", "menu"), (27, "ESC", "close")))      # under the picture, to click on
+PICKS = paint.Strip(((27, "ESC", "close"), (13, "ENTER", "start")))
 VIEWS = ("behind", "BEHIND"), ("camera", "CAMERA"), ("above", "ABOVE")      # as in the simulator
 PANELS = (0, 0, W - SIDE, 70), (W - SIDE - 6, 0, W, H), (0, H - 104, W, H)     # there the view from above has no road
 PANELS_SIGNS = (0, 0, W - SIDE, 142), PANELS[1], (0, H - 176, W, H), (0, 0, 80, H)      # with signs round the road there has to be room for their faces
 PREVIEW = (24, 122, 690, 482)                          # the board on the first page
 CUT = int(H * PREVIEW[2] / PREVIEW[3])                 # so many columns of the 3D picture are seen there
+SMALL_MAP = W - 138, 136, 112                          # middle and radius of the round map of the instruments (simulator/hud.py)
 BIG_S = 1.5                                            # the big warning goes away after so long
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
@@ -67,7 +70,11 @@ HANDS = "You, with your hands"
 OBEYS = "Race Car that obeys signs"
 BRIDGES, SLOW = "QR Bridges", "A slow car, to overtake"
 LIGHTS = "Day", "Night, with night eyes", "Night, without them"
-THINGS = ("Nothing", ""), ("STOP sign and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("A cone and a person", "objects"), ("QR cards and no road", "qr")
+WAYS = "Clockwise", "Anti-clockwise"
+SIGNS = ("No signs", ""), ("STOP and traffic light", "signs"), ("SPEED 50, people, bump, END", "road"), ("All of them", "signs+road")
+THINGS = ("Nothing", ""), ("A cone and a person", "objects"), ("QR cards and no road", "qr")
+BOARD, WAY, CARS, LIGHT, SIGN, THING, CAR = range(7)    # the rows of the first page; from CAR on the four cars
+READY_S, STANDS_S, LATE_S = 1.5, 4.0, 12.0             # a program has seen the road when its camera has run for so long. After the warm-up the race begins when all have stood for so long, or so long after the first one was ready
 
 
 def drivers():
@@ -114,9 +121,42 @@ def map_for_phone(plan):
     return json.dumps(dict(key=plan.shape, size=[float(q) for q in b.size], way=[float(b.way[0])], **{name: np.round(np.asarray(getattr(b, name))[::6], 1).tolist() for name in ("mid", "left", "right")}))
 
 
+def maps_of_the_simulator():
+    """The simulator hands over all its maps when it opens this window: they come before the boards that are only here, and each keeps its world"""
+    out = []
+    try:
+        for name, file, world in json.loads(os.environ.get("VIRTUAL_MAPS", "[]")):
+            shape = str(Path(file).with_suffix(""))
+            out.append((name, dict(shape=shape)))
+            stage.PLACES[shape] = world
+    except (ValueError, TypeError):
+        pass
+    return tuple(out) + (tuple(q for q in BOARDS if "number" in q[1]) if out else BOARDS)      # the boards of the lab are among those of the simulator
+
+
+def hidden(driver):
+    """Does its program need no window? The hands have to see themselves, and the phone needs the QR code"""
+    return driver.file is not None and driver.name not in (HANDS, PHONE)
+
+
+def called(who):
+    """What stands beside the number of every car. The version only when two different ones drive against each other"""
+    versions = {d.name for d in who if re.fullmatch(r"Race Car \d+", d.name)}
+    return [d.name if d.name in versions and len(versions) > 1 else "Race car" if d.name in versions or d.name == OBEYS else "Slow car" if d.name == SLOW else short(d.name) for d in who]
+
+
 def told(plan, driver, size, place):
     """What a program is told by its surroundings: where its window stands, that there are other cars, that it is dark"""
-    return dict(VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place, **(dict(RACE_OTHERS="1") if plan.race or plan.objects else {}), **(dict(RACE_SMALL="1") if plan.objects else {}), **(dict(VIRTUAL_NIGHT="1") if plan.night and plan.night_eyes else {}), **driver.env)
+    out = dict(VIRTUAL_SIZE="%.2f" % size, VIRTUAL_PLACE="%d,%d" % place)
+    if plan.race or plan.objects:
+        out["RACE_OTHERS"] = "1"
+    if plan.objects:
+        out["RACE_SMALL"] = "1"
+    if plan.night and plan.night_eyes:
+        out["VIRTUAL_NIGHT"] = "1"
+    if hidden(driver):
+        out.update(VIRTUAL_HIDDEN="1", VIRTUAL_GAME=str(os.getpid()))
+    return {**out, **driver.env}                       # a driver may bring the same words: the one that obeys signs, in a race
 
 
 class Table:
@@ -125,7 +165,7 @@ class Table:
     def __init__(self, plan, who, places=None, ports=(game.COMMANDS, game.CAMERA)):
         self.plan, self.who, self.state, self.waiting, self.running, self.logs = plan, who, None, False, [], []
         self.guests = own_addresses() if GUEST in who else []
-        homes = [None if d is GUEST else "127.0.0.%d" % (i + 2) for i, d in enumerate(who)]
+        homes = [None if d is GUEST else "127.0.0.%d" % (i + 2 + APART) for i, d in enumerate(who)]
         its, self.pipe = mp.Pipe()
         ends = [mp.Pipe() for _ in who]
         self.jobs = [mp.Process(target=car_view.watch, args=(plan, i, far), daemon=True) for i, (_, far) in enumerate(ends)]
@@ -253,14 +293,6 @@ def head(out, playing):
     cv2.fillConvexPoly(out, np.array([(x + 9, base - 27), (x + 149, base - 27), (x + 140, base + 3), (x, base + 3)], np.int32), paint.NIGHT, cv2.LINE_AA)
     paint.text(out, "SIMULATION", x + 75, base - 5, 19, paint.WHITE, 700, "center", paint.ITALIC)
     if playing:
-        cv2.rectangle(out, (0, H - FOOT), (W, H), paint.NIGHT, -1)
-        u = 40 + write(out, "All cars:", 20, H - FOOT + 13, 17, paint.SOFT)
-        for key, what in KEYS:
-            wide = wide_of(key, 16) + 18
-            cv2.rectangle(out, (u, H - FOOT + 9), (u + wide, H - 10), paint.WHITE, -1)
-            write(out, key, u + wide / 2, H - FOOT + 13, 16, paint.INK, True, middle=True)
-            u += wide + 8
-            u += 28 + write(out, what, u, H - FOOT + 13, 17, paint.WHITE)
         write(out, "CLICK A CAR = ITS VIEW", W - 20, H - FOOT + 13, 17, paint.YELLOW, True, right=True)
     else:
         paint.stripe(out, 0, 82, W)
@@ -368,6 +400,13 @@ def place_of(cars, i):
     return 1 + sum(counted(q) > counted(cars[i]) + 1e-6 for q in cars), (laps - counted(cars[i])) * s / laps if laps > 0 else 0.0
 
 
+def trouble_of(state):
+    """What the visitor has to know when the game cannot go on, or "" """
+    if state and state.get("broken"):
+        return "!  %s. Press M and start again." % state["broken"][0]
+    return "!  An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0] if state and state["trouble"] else ""
+
+
 def show_game(plan, who, sheet, state, trails, note, world=None):
     """One picture of the game from above. world: the 3D world (stage.Stage) and the cars in it; without it the board is drawn flat"""
     cars = state["cars"] if state else []
@@ -384,7 +423,7 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         names = []
         for i, q in enumerate(world[1][:len(cars)]):
             (u, v), _ = world[0].dot(q["x"], q["y"], 3.0)
-            words, v = "%d  %s" % (i + 1, short(who[i].name)), v - 40
+            words, v = "%d  %s" % (i + 1, called(who)[i]), v - 40
             wide = wide_of(words, 14) + 18
             while any(abs(v - y) < 25 and u < x + more and x < u + wide for x, y, more in names):       # two cars side by side: one name over the other
                 v -= 25
@@ -393,7 +432,7 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
     else:
         sheet.draw(out)
     for i, q in enumerate(cars if not world else ()):
-        sheet.car(out, q, i, short(who[i].name), trails[i], sum(math.hypot(c["x"] - q["x"], c["y"] - q["y"]) * sheet.k < 60 for c in cars[:i]))
+        sheet.car(out, q, i, called(who)[i], trails[i], sum(math.hypot(c["x"] - q["x"], c["y"] - q["y"]) * sheet.k < 60 for c in cars[:i]))
     x, y, wide = W - SIDE + 8, 26, SIDE - 22
     begun = any(q["laps"] > 0.02 for q in cars)
     for i, q in enumerate(cars):
@@ -409,7 +448,7 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         else:
             word = "! OFF THE ROAD" if q["out"] else "drives" if q["moving"] and abs(q["v"]) > 1 else "stands"
         used = write(out, word, x + wide - 14, y + 17, 15, paint.ALERT if q["out"] else paint.SOFT, q["out"], right=True)
-        write(out, who[i].name, x + 58, y + 14, 19, paint.TEXT, True, room=wide - 84 - used)
+        write(out, called(who)[i], x + 58, y + 14, 19, paint.TEXT, True, room=wide - 84 - used)
         if begun and len(cars) > 1:
             place, behind = place_of(cars, i)
             paint.italic(out, "%d." % place, x + wide - 14, y + 74, 38, paint.YELLOW, "right")
@@ -420,13 +459,14 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         write(out, "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-"), x + 24 + used, y + 70, 17, paint.TEXT, True)
         cv2.rectangle(out, (x + 14, y + 101), (x + wide - 14, y + 109), paint.NIGHT, -1)
         cv2.rectangle(out, (x + 14, y + 101), (x + 14 + int((wide - 28) * min(q["s"] / game.RACE_S, 1.0)), y + 109), paint.BLUE, -1)
-        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   %s %d of %d" % ("not touched" if plan.objects else "signs", q["obeyed"], q["obeyed"] + q["missed"]) if plan.shown else "")
+        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   %s %d of %d" % ("signs" if not plan.objects else "right" if plan.signed else "not touched", q["obeyed"], q["obeyed"] + q["missed"]) if plan.shown else "")
         write(out, text.strip(), x + 14, y + 119, 17, paint.TEXT, room=wide - 28)
         y += 158
     room = W - SIDE - 28
-    if state and state["trouble"]:
+    wrong = trouble_of(state)
+    if wrong:
         paint.glass(out, 20, 84, room, 36, paint.NIGHT, 0.85)
-        write(out, "!  An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 32, 92, 18, paint.ALERT, True, room=room - 24)
+        write(out, wrong, 32, 92, 18, paint.ALERT, True, room=room - 24)
     if note:
         paint.glass(out, 20, H - FOOT - 44, room, 36, paint.NIGHT, 0.62)
         write(out, note, 32, H - FOOT - 36, 18, paint.TEXT, True, room=room - 24)
@@ -479,6 +519,9 @@ class Look:
                     if x0 <= x < x1 and y0 <= y < y1:
                         return self.go(i)
             return
+        if event == cv2.EVENT_LBUTTONDOWN and math.hypot(x - SMALL_MAP[0], y - SMALL_MAP[1]) < SMALL_MAP[2]:      # the small round map opens the whole one
+            self.view = "above"
+            return
         for i, b in enumerate(self.b_view):
             if b.hit(event, x, y):
                 return self.go(view=VIEWS[i][0])
@@ -503,7 +546,7 @@ class Look:
         if len(now) > 1 and any(q["laps"] > 0.02 for q in now):
             place, behind = place_of(now, i)
             used = 14 + write(out, "%d. of %d%s" % (place, len(now), "   +%.1f s" % behind if place > 1 else ""), 940, 646, 17, paint.YELLOW, True, right=True)
-        write(out, who[i].name, 384, 646, 17, paint.TEXT, True, room=540 - used)
+        write(out, called(who)[i], 384, 646, 17, paint.TEXT, True, room=540 - used)
         for (name, _), b in zip(VIEWS, self.b_view):
             b.draw(out, self.at, name == self.view)
         for k, b in enumerate(self.b_car):
@@ -527,7 +570,7 @@ class Menu:
         self.can = [Driver("Nobody"), *can]
         best = 1 if len(can) > 1 else 0
         self.first = best, min(best + 1, len(can) - 1), 0, 0
-        self.rows = [["Board", [q for q, _ in BOARDS], 0], ["Cars", ["Ghosts", "Race"], 0], ["Light", list(LIGHTS), 0], ["Beside the road", [q for q, _ in THINGS], 0],
+        self.rows = [["Board", [q for q, _ in BOARDS], 0], ["Way round", list(WAYS), 0], ["Cars", ["Ghosts", "Race"], 0], ["Light", list(LIGHTS), 0], ["Signs", [q for q, _ in SIGNS], 0], ["On the road", [q for q, _ in THINGS], 0],
                      *(["Car %d" % (i + 1), [q.name for q in self.can], self.first[i]] for i in range(game.MOST))]
         self.on, self.done, self.spots, self.sheet, self.shown, self.at = 0, None, [], None, None, (-1, -1)
         self.go = paint.Button("START", 738, 546, 518, 58, paint.YELLOW, 32)
@@ -535,37 +578,49 @@ class Menu:
 
     def preset(self, words):
         """The simulator has a button for each of these: the first page opens with that choice made. race, night, the words of THINGS, slow, guest, phone"""
-        rows = {q: (1, 1) for q in ("race",)} | {"night": (2, 1)} | {q: (3, i) for i, (_, q) in enumerate(THINGS) if q}
+        rows = {"race": (CARS, 1), "night": (LIGHT, 1)} | {q: (SIGN, i) for i, (_, q) in enumerate(SIGNS) if q} | {q: (THING, i) for i, (_, q) in enumerate(THINGS) if q}
         names = [q.name for q in self.can]
         for q in words:
             if q in rows:
                 row, at = rows[q]
                 self.change(row, at - self.rows[row][2])
                 self.on = row
-                if q in ("signs", "road", "objects"):  # one car, and one that knows what to do there
-                    self.rows[4][2] = names.index(OBEYS) if q != "objects" and OBEYS in names else self.rows[4][2]
-                    self.rows[5][2] = 0
+                if row in (SIGN, THING) and "race" not in words:       # one car
+                    self.rows[CAR + 1][2] = 0
             else:
                 name = dict(slow=SLOW, guest=GUEST.name, phone=PHONE)[q]
                 if name not in names:
                     continue
                 if q == "slow":                        # it starts in front, the usual driver comes from behind
-                    self.rows[5][2], self.rows[4][2], self.on = self.rows[4][2], names.index(name), 4
+                    self.rows[CAR + 1][2], self.rows[CAR][2], self.on = self.rows[CAR][2], names.index(name), CAR
                 else:
-                    self.rows[5][2], self.on = names.index(name), 5
+                    self.rows[CAR + 1][2], self.on = names.index(name), CAR + 1
+        return self
+
+    def take(self, plan, who):
+        """The page shows this choice: that of the last game"""
+        at = [i for i, (_, q) in enumerate(BOARDS) if q["shape"] == plan.shape and q.get("number", plan.number) == plan.number]
+        kinds = plan.what.split("+")
+        signs = "+".join(q for q in ("signs", "road") if q in kinds)
+        for row, i in ((BOARD, at[0] if at else 0), (WAY, int(plan.reverse)), (CARS, int(plan.race)), (LIGHT, plan.night * (1 if plan.night_eyes else 2)), (SIGN, [q for _, q in SIGNS].index(signs)),
+                       (THING, next((i for i, (_, q) in enumerate(THINGS) if q and q in kinds), 0))):
+            self.rows[row][2] = i
+        for i, row in enumerate(self.rows[CAR:]):
+            row[2] = next((k for k, d in enumerate(self.can) if i < len(who) and d.name == who[i].name), 0)
         return self
 
     def plan(self):
-        b, race, night, what = (q[2] for q in self.rows[:4])
-        who = [self.can[q[2]] for q in self.rows[4:] if q[2] > 0]
-        return game.Plan(**BOARDS[b][1], race=race == 1, night=night > 0, night_eyes=night != 2, what=THINGS[what][1], cars=max(len(who), 1)), who
+        b, way, race, night, signs, thing = (q[2] for q in self.rows[:CAR])
+        what = THINGS[thing][1] if THINGS[thing][1] == "qr" else "+".join(q for q in (SIGNS[signs][1], THINGS[thing][1]) if q)
+        who = [self.can[q[2]] for q in self.rows[CAR:] if q[2] > 0]
+        return game.Plan(**BOARDS[b][1], reverse=way == 1, race=race == 1, night=night > 0, night_eyes=night != 2, what=what, cars=max(len(who), 1)), who
 
     def look(self):
         """The 3D world of the board that is chosen now, or None while it is not ready yet"""
         plan, who = self.plan()
         if plan.empty or not stage.ready() or not stage.world3d.prepare() or "broken" in stage.world3d._state:
             return None
-        key = plan.shape, plan.number, plan.night, plan.what if plan.shown else ""
+        key = plan.shape, plan.number, plan.reverse, plan.night, plan.what if plan.shown else ""
         if key not in self.stages:
             side, free = (W - CUT) // 2, 76 if plan.shown else 0
             while len(self.stages) > 3:
@@ -576,13 +631,20 @@ class Menu:
         return self.stage
 
     def change(self, row, by):
-        q, was = self.rows[row], self.rows[3][2]
+        q, was, signs = self.rows[row], self.rows[THING][2], self.rows[SIGN][2]
         q[2] = (q[2] + by) % len(q[1])
-        if row == 3:                                   # Race Cars need a road, QR Bridges needs cards: the drivers change with it
+        names = [d.name for d in self.can]
+        if row == SIGN and OBEYS in names and bool(signs) != bool(q[2]):       # signs need a driver that knows them
+            for car in self.rows[CAR:]:
+                if q[2] and re.fullmatch(r"Race Car \d+", names[car[2]]):
+                    car[2] = names.index(OBEYS)
+                elif not q[2] and names[car[2]] == OBEYS:
+                    car[2] = self.first[0]
+        if row == THING:                               # Race Cars need a road, QR Bridges needs cards: the drivers change with it
             bridges = next((i for i, d in enumerate(self.can) if d.name == BRIDGES), 0)
             if THINGS[q[2]][1] == "qr" or THINGS[was][1] == "qr":
-                for car, usual in zip(self.rows[4:], self.first):
-                    car[2] = usual if THINGS[q[2]][1] != "qr" else bridges if car is self.rows[4] else 0
+                for car, usual in zip(self.rows[CAR:], self.first):
+                    car[2] = usual if THINGS[q[2]][1] != "qr" else bridges if car is self.rows[CAR] else 0
 
     def key(self, key):
         """Returns False when the program shall end"""
@@ -618,8 +680,8 @@ class Menu:
     def draw(self):
         out, self.spots = page("menu")[0].copy(), []
         plan, who = self.plan()
-        if self.shown != (self.rows[0][2], plan.empty):
-            self.sheet, self.shown = Sheet(plan, 690, 482, 24, 122), (self.rows[0][2], plan.empty)
+        if self.shown != (self.rows[BOARD][2], plan.reverse, plan.empty):
+            self.sheet, self.shown = Sheet(plan, 690, 482, 24, 122), (self.rows[BOARD][2], plan.reverse, plan.empty)
         self.sheet.plan, self.stage = plan, None
         world = self.look()
         if world:
@@ -634,19 +696,19 @@ class Menu:
             self.sheet.draw(out)
         x, y, end = 738, 122, W - 24
         for i, (name, choices, at) in enumerate(self.rows):
-            y += 12 if i == 4 else 0
-            here, car, nobody = i == self.on, i >= 4, i >= 4 and at == 0
-            paint.sheet(out, x, y, end - x, 44, paint.EDGE if here else paint.PAPER, 3)
+            y += 8 if i == CAR else 0
+            here, car, nobody = i == self.on, i >= CAR, i >= CAR and at == 0
+            paint.sheet(out, x, y, end - x, 37, paint.EDGE if here else paint.PAPER, 3)
             if here:                                   # a thick frame, not only another colour
-                cv2.rectangle(out, (x, y), (end - 1, y + 43), paint.BLUE, 3)
+                cv2.rectangle(out, (x, y), (end - 1, y + 36), paint.BLUE, 3)
             if car:
-                plate(out, i - 4, x + 18, y + 9)
-            write(out, "drives" if car else name, x + (66 if car else 18), y + 13, 17, paint.PALE if nobody else paint.SOFT, True, room=160)
-            write(out, choices[at], 1087, y + 11, 20, paint.PALE if nobody else paint.TEXT, True, middle=True, room=276)
+                plate(out, i - CAR, x + 18, y + 5)
+            write(out, "drives" if car else name, x + (66 if car else 18), y + 9, 17, paint.PALE if nobody else paint.SOFT, True, room=160)
+            write(out, choices[at], 1087, y + 7, 20, paint.PALE if nobody else paint.TEXT, True, middle=True, room=276)
             for u, by in ((932, -1), (end - 18, 1)):
-                cv2.fillConvexPoly(out, np.int32([(u + 6 * by, y + 22), (u - 6 * by, y + 13), (u - 6 * by, y + 31)]), paint.BLUE, cv2.LINE_AA)
-            self.spots += [((x, y, 1087, y + 44), i, -1), ((1087, y, end, y + 44), i, 1)]
-            y += 50
+                cv2.fillConvexPoly(out, np.int32([(u + 6 * by, y + 18), (u - 6 * by, y + 9), (u - 6 * by, y + 27)]), paint.BLUE, cv2.LINE_AA)
+            self.spots += [((x, y, 1087, y + 37), i, -1), ((1087, y, end, y + 37), i, 1)]
+            y += 41
         b = self.go
         b.on, b.words = bool(who), "START" if who else "CHOOSE A DRIVER"
         b.draw(out, self.at)
@@ -667,34 +729,63 @@ class Menu:
         return out
 
 
+class Window:
+    """The window of this program: a picture, and under it the keys as buttons"""
+    strip, at, clicked, do = None, (-1, -1), None, None
+
+    @classmethod
+    def use(cls, strip, do):
+        """do(event, x, y) gets the mouse over the picture"""
+        cls.strip, cls.do, cls.clicked = strip, staticmethod(do), None
+        cv2.setMouseCallback(TITLE, cls.mouse)
+
+    @classmethod
+    def mouse(cls, event, x, y, *_):
+        cls.at, k = (x, y), cls.strip.hit(event, x, y)
+        cls.clicked = cls.clicked if k is None else k
+        if y < H:
+            cls.do(event, x, y)
+
+    @classmethod
+    def show(cls, img):
+        cv2.imshow(TITLE, cls.strip.under(img, cls.at))
+
+    @classmethod
+    def key(cls, ms):
+        """The key that was pressed or clicked, or -1"""
+        k = cv2.waitKeyEx(ms)
+        if k == -1 and cls.clicked is not None:
+            k = cls.clicked
+        cls.clicked = None
+        return k
+
+
 def closed():
     return cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) < 1
 
 
-def choose(can, words=()):
-    """The first page. words: what is already chosen on it. Returns (plan, drivers, the world around the board), or None = quit"""
-    menu = Menu(can).preset(words)
-    cv2.imshow(TITLE, menu.draw())
-    cv2.setMouseCallback(TITLE, menu.mouse)
+def choose(can, words=(), last=None):
+    """The first page. words: what is already chosen on it. last: (plan, drivers) of the game before. Returns (plan, drivers, the world around the board), or None = quit"""
+    menu = Menu(can).take(*last) if last else Menu(can).preset(words)
+    Window.use(PICKS, menu.mouse)
     while True:
-        cv2.imshow(TITLE, menu.draw())
-        if not menu.key(cv2.waitKeyEx(30)) or closed():
+        Window.show(menu.draw())
+        if not menu.key(Window.key(30)) or closed():
             return None
         if menu.done:
-            cv2.setMouseCallback(TITLE, lambda *_: None)
             return (*menu.plan(), menu.stage.name if menu.stage else None)
 
 
 def write_down(plan, who, i, q):
     """One line for every measured run, in results.csv: so versions can be compared later"""
-    name = "QR cards" if plan.empty else next((n for n, b in BOARDS if b.get("shape") == plan.shape and b.get("number", plan.number) == plan.number), "%s %d" % (plan.shape, plan.number))
+    name = "QR cards" if plan.empty else next((n for n, b in BOARDS if b.get("shape") == plan.shape and b.get("number", plan.number) == plan.number), "%s %d" % (Path(plan.shape).name, plan.number)) + (", other way" if plan.reverse else "")
     file = HERE / "results.csv"
     new = not file.exists()
     with open(file, "a", newline="", encoding="utf-8") as f:
         table = csv.writer(f)
         if new:
             table.writerow(FIELDS)
-        table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", {q: n for n, q in THINGS}[plan.what], i + 1, who[i].name,
+        table.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), name, "race" if plan.race else "ghosts", "night" if plan.night else "day", " and ".join(n for kind in plan.what.split("+") for n, q in (*SIGNS[1:3], *THINGS[1:]) if q == kind) or "Nothing", i + 1, who[i].name,
                         "%.2f" % q["laps60"], "%.2f" % q["best"] if q["best"] else "", q["outs"], q["hits"], q["obeyed"], q["missed"], q["passed"]])
 
 
@@ -709,11 +800,45 @@ def world_of(plan, place=None):
         return None
 
 
-def play(plan, who, place=None, plan_of_keys=None):
-    """One game. Returns True = back to the first page. place: the world around the board. plan_of_keys: [(second, key), ...] for tests"""
+class Starter:
+    """W and G reach the programs only when every one of them has a picture: before that they do not listen, and one had to press twice.
+    whole: the simulator's START was pressed, so the warm-up begins by itself, and the race after it"""
+
+    def __init__(self, who, whole=False):
+        self.cars, self.wish, self.race, self.since, self.stood, self.done = [i for i, d in enumerate(who) if hidden(d)], "w" if whole else "", whole, None, {}, None
+
+    def ask(self, key):
+        self.wish, self.race = key, False
+
+    def stop(self):
+        self.wish, self.race = "", False
+
+    def go(self, state, now):
+        """The key that goes to the programs now, or "" """
+        there = bool(state) and state["ready"] and all(state["watched"][i] for i in self.cars)
+        self.since = (now if self.since is None else self.since) if there else None
+        if self.wish and there and now - self.since > READY_S:
+            key, self.wish = self.wish, ""
+            return key
+        if self.race and not self.wish and state and self.cars:                       # the warm-up is on
+            for i in self.cars:
+                q = state["cars"][i]
+                self.stood[i] = (now if self.stood.get(i) is None else self.stood[i]) if q["laps"] > 0.9 and not q["moving"] else None
+            ready = [i for i in self.cars if self.stood[i] is not None and now - self.stood[i] > STANDS_S]
+            self.done = now if self.done is None and ready else self.done
+            if ready and (len(ready) == len(self.cars) or now - self.done > LATE_S):
+                self.race = False
+                return "g"
+        return ""
+
+
+def play(plan, who, place=None, plan_of_keys=None, whole=False):
+    """One game. Returns True = back to the first page. place: the world around the board. plan_of_keys: [(second, key), ...] for tests. whole: warm-up and race begin by themselves"""
     world, smooth, mode, off = world_of(plan, place), stage.Smooth(), "READY", [None] * len(who)
-    look = Look(len(who), world)
-    cv2.setMouseCallback(TITLE, look.mouse)
+    look, starter = Look(len(who), world), Starter(who, whole)
+    if whole:
+        look.go(next((i for i, d in enumerate(who) if d.name != SLOW), 0))
+    Window.use(KEYS, look.mouse)
     table, sheet = Table(plan, who), Sheet(plan, W - SIDE - 28, H - FOOT - 124, 20, 72)
     trails, noted, note, todo, begun = [deque(maxlen=40) for _ in who], [False] * len(who), "", list(plan_of_keys or ()), time.perf_counter()
     try:
@@ -731,13 +856,15 @@ def play(plan, who, place=None, plan_of_keys=None):
                     if q["laps60"] is not None and not noted[i]:
                         write_down(plan, who, i, q)
                     noted[i] = q["laps60"] is not None
-                if not state["ready"]:
+                if state["broken"] or state["trouble"]:
+                    note = trouble_of(state)
+                elif not state["ready"]:
                     note = "The cameras are starting..."
                 elif note.startswith("The cameras"):
-                    note = "Wait until every program shows its picture. Then " + ("G: they look for the first card." if plan.empty else "W: all cars learn the road.")
+                    note = "Press G: they look for the first card." if plan.empty else "The cars are ready. W: all learn the road. G: race."
                 elif all(noted):
                     order = sorted(range(len(who)), key=lambda i: -state["cars"][i]["laps60"])
-                    note = "60 seconds: " + "    ".join("%d. %s %.2f laps" % (k + 1, short(who[i].name), state["cars"][i]["laps60"]) for k, i in enumerate(order))
+                    note = "60 seconds: " + "    ".join("%d. %s %.2f laps" % (k + 1, "car %d" % (i + 1), state["cars"][i]["laps60"]) for k, i in enumerate(order))
             cars = smooth.cars(begin) if state else []
             flat = not cars or world is None or world.scene is None or "broken" in stage.world3d._state
             if cars and world and look.view != "above":
@@ -745,8 +872,8 @@ def play(plan, who, place=None, plan_of_keys=None):
             else:
                 img = show_game(plan, who, sheet, state, trails, note, None if flat else (world, cars))
                 look.find_spots(cars)
-            cv2.imshow(TITLE, img)
-            key = cv2.waitKey(max(int(1000 * (FRAME_S - time.perf_counter() + begin)), 1)) & 0xFF
+            Window.show(img)
+            key = Window.key(max(int(1000 * (FRAME_S - time.perf_counter() + begin)), 1)) & 0xFF
             if todo and time.perf_counter() - begun > todo[0][0]:
                 key = ord(todo.pop(0)[1])
             if closed() or key in (ord("q"), ord("Q"), 27):
@@ -754,23 +881,31 @@ def play(plan, who, place=None, plan_of_keys=None):
             if key in (ord("m"), ord("M")):
                 return True
             if key in (ord("w"), ord("W"), ord("g"), ord("G")):
+                starter.ask(chr(key).lower())
+                note = "The programs are starting. The cars go by themselves in a moment."
+            begins = starter.go(state, begin)
+            key = ord(begins) if begins else key
+            if key in (ord("w"), ord("g")) and not starter.wish:
                 table.tell("run")
                 table.press("w" if key in (ord("w"), ord("W")) else "g")
                 mode = "WARM-UP" if key in (ord("w"), ord("W")) else "RACE"
-                note = "All cars: warm-up lap." if key in (ord("w"), ord("W")) else "All cars: race."
+                note = "All cars: warm-up lap%s." % (", then the race" if starter.race else "") if key == ord("w") else "All cars: race."
             elif key == 32:
+                starter.stop()
                 table.press(" ")
                 mode, note = "READY", "All cars: stop."
             elif key in (ord("h"), ord("H")):
+                starter.stop()
                 table.press(" ")
                 table.tell("home")
                 note = "All cars are back at the start."
             else:
                 look.key(key)
     finally:
-        cv2.setMouseCallback(TITLE, lambda *_: None)
-        cv2.imshow(TITLE, show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
-        cv2.waitKey(1)
+        if not closed():                               # its X was pressed: a window that is gone has no mouse, and OpenCV would end the program with a mistake
+            Window.use(KEYS, lambda *_: None)
+            Window.show(show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
+            cv2.waitKey(1)
         table.close()
 
 
@@ -783,7 +918,11 @@ def from_words(words, can):
         elif q == "dark":
             plan.night, plan.night_eyes = True, False
         elif q in ("signs", "road", "objects", "qr"):
-            plan.what = q
+            plan.what = q if q == "qr" or not plan.what else plan.what + "+" + q
+        elif q == "reverse":
+            plan.reverse = True
+        elif q == "car":                               # the newest one
+            who.append(can[0])
         elif "=" in q:
             name, value = q.split("=", 1)
             setattr(plan, name, value if name == "shape" else int(value))
@@ -800,19 +939,26 @@ def from_words(words, can):
 
 def main():
     ctypes.windll.winmm.timeBeginPeriod(1)             # Windows else waits in steps of 16 ms, and the picture is not smooth
-    can = drivers()
+    global BOARDS
+    BOARDS, can = maps_of_the_simulator(), drivers()
     cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
-    cv2.imshow(TITLE, page("menu")[0])
+    Window.strip = PICKS
+    Window.show(page("menu")[0])
     cv2.moveWindow(TITLE, 0, 0)
     if stage.ready():
         stage.world3d.begin()                          # the 3D world is read while the first page is already there
     words = sys.argv[1:]
-    given, words = (None, words[1:]) if words[:1] == ["menu"] else (from_words(words, can) if words else None, ())
+    whole, words = "whole" in words, [q for q in words if q != "whole"]
+    place = next((q[6:] for q in words if q.startswith("world=")), None)
+    menu, words = words[:1] == ["menu"], [q for q in words if q != "menu" and not q.startswith("world=")]
+    last = from_words(words, can) if any("=" in q for q in words) and menu else None      # the simulator's page before the start: its whole choice
+    given = (*from_words(words, can), place) if words and not menu else None
+    words = words if menu and not last else ()
     while True:
-        chosen, given = given or choose(can, words), None
-        words = ()
-        if chosen is None or not play(*chosen):
+        chosen = given or choose(can, words, last)
+        if chosen is None or not play(*chosen, whole=whole and given is not None):
             break
+        last, given, words = chosen[:2], None, ()
     cv2.destroyAllWindows()
 
 

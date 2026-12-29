@@ -6,6 +6,7 @@
 Every car has a process of its own for this (watch), because drawing a picture takes about 10 ms."""
 import math
 import sys
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -58,15 +59,16 @@ class Eye:
         for q in sorted(others, key=lambda q: -math.hypot(q[1] - pose[0], q[2] - pose[1])):
             self.add(img, pose, q)
         now = [q for q in (thing(t) for thing in self.things) if q is not None]
-        if now and not self.plan.shines:                # paper: as bright as the board, and dark at night
+        paper, now = [q for q in now if q.name in game.WIDE], [q for q in now if q.name not in game.WIDE]
+        if paper:                                       # the cone and the person: as bright as the board, and dark at night
             before = img.copy()
-            img, _ = self.upright.put(img, pose[:3], now, light=self.bright)
+            img, _ = self.upright.put(img, pose[:3], paper, light=self.bright)
             self.over[cv2.absdiff(img, before).max(2) > 4] = 255
         if self.dark:
             img = self.dark.picture(img)
         else:
             img = cv2.add(img, np.repeat(self.camera.noise[int(self.camera.rng.integers(8))][..., None], 3, 2), dtype=cv2.CV_8U)
-        if now and self.plan.shines:                    # the screen of a phone: it has its own light, at night too
+        if now:                                         # signs throw back the lamps of the car and the traffic light shines: at night too
             before = img.copy()                         # it may draw into the picture itself
             img, _ = self.upright.put(img, pose[:3], now)
             self.over[cv2.absdiff(img, before).max(2) > 4] = 255
@@ -152,5 +154,8 @@ def watch(plan, number, pipe):
             if job is None:
                 return
             pipe.send((job[0], eye.see(*job[1:]), eye.over[:UPPER].tobytes() if eye.over is not None and eye.over[:UPPER].any() else None))
-    except (EOFError, OSError, KeyboardInterrupt):      # the game is over
+    except (EOFError, BrokenPipeError, ConnectionResetError, KeyboardInterrupt):      # the game is over
         return
+    except Exception as e:                              # the window has to say it: without this it would wait for the camera for ever
+        traceback.print_exc()
+        pipe.send((-2, "%s: %s" % (type(e).__name__, e)))

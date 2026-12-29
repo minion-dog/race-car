@@ -206,6 +206,7 @@ class PageTest(unittest.TestCase):
         program, hand = self.open()
         seen = hand.state()["t"]
         hand.stop()
+        self.assertTrue(wait(lambda: program.keys == [" "]), "the window did not get its key")      # GitHub is so quick that the window had not looked yet when it is held below
         for t in (seen, time.perf_counter() - phone.FRESH_S - 0.1, "nan", "inf", "-inf", "1e999", "", "abc"):
             with self.subTest(t):
                 self.assertEqual(409, hand.ask(f"start?{t}", "POST")[0])

@@ -177,21 +177,43 @@ class DriveTest(PagesTest):
         page.map.world = world
 
     def test_tc_pag_6_more_on_the_road(self) -> None:
-        """TC-PAG-6: more cars, signs, people and objects, another PC and a phone each have a button and a key on the page before the start. They open the Virtual Car with that choice; without its folder they are not there."""
+        """TC-PAG-6: other cars, signs, cone and person, and the light are switches on the page before the start, each with a key. START then takes all of them together to the Virtual Car, on this map, in this world and this way round,
+        and afterwards this page comes back. Nothing added: START is the usual race. Without the folder of the Virtual Car the switches are not there."""
+        self.addCleanup(lambda: drive_page.added.__setitem__(slice(None), [0] * 5))
         went = []
         with mock.patch.object(drive_page.virtual_page, "there", lambda: True):
             page = self.page()
-        page.app.go = lambda name, **more: went.append((name, more["words"]))
+        page.app.go = lambda name, **more: went.append((name, more))
         self.assertEqual(5, len(page.b_more))
-        for i, b in enumerate(page.b_more):
-            press(page, b)
-            page.key(ord(drive_page.MORE_KEYS[i]))
-        self.assertEqual([("virtual", words) for _, words in drive_page.MORE for _ in range(2)], went)
+        self.assertFalse(page.more())
+        press(page, page.b_more[1])
+        self.assertFalse(page.more(), "ghosts alone add nothing")
+        press(page, page.b_more[1])
+        for i in (0, 2, 3, 4):
+            press(page, page.b_more[i])
+        for _ in range(2):
+            page.key(ord("8"))
+        press(page, page.b_way[1])
+        press(page, page.b_start)
+        name, what = went.pop()
+        file = str(page.map.file.resolve().with_suffix(""))
+        self.assertEqual((name, what["back"]), ("virtual", ("drive", dict(board=page.map.key, who="program", reverse=True))))
+        self.assertEqual(what["start"], ["whole", "world=" + drive_page.WORLDS[page.map.world]["name"], "shape=" + file, "reverse", "race", "signs", "road", "objects", "night", "slow", "obeys"])
+        press(page, page.b_all)
+        self.assertEqual(went.pop()[1]["start"], ["menu", *what["start"][1:]])
         with mock.patch.object(drive_page.virtual_page, "there", lambda: False):
             page = self.page()
         self.assertEqual([], page.b_more)
         page.key(ord("6"))
         self.assertEqual([], page.app.went)
+
+    def test_tc_pag_7_the_small_map(self) -> None:
+        """TC-PAG-7: while the car drives, a click on the small round map opens the whole map, and one more closes it."""
+        page = self.page()
+        page.step = "drive"
+        for view in (2, 0):
+            click(page, 1142, 136)
+            self.assertEqual(view, page.view)
 
     def test_tc_pag_2_the_start_light(self) -> None:
         """TC-PAG-2: three red lamps, one after the other, each with a beep; then GO with a higher one. It waits while the simulator is not ready. The numbers 3 2 1 and GO are drawn too, so nobody needs the colours."""
@@ -224,7 +246,7 @@ class DriveTest(PagesTest):
                     memory.buf[code] = 0
 
     def test_tc_pag_4_the_hands_drive(self) -> None:
-        """TC-PAG-4: the hands drive the simulated car. Only after START the camera is on, first it learns the hands, then comes the start light. They drive only after the stick was in N. Left is left, R goes back, a key
+        """TC-PAG-4: the hands drive the simulated car. Only after START the camera is on, first it looks for the hands, then comes the start light. They drive at once, also after a key. Left is left, R goes back, a key
         wins, and hands that are gone let the car roll out. C and L work, and leaving the page closes the camera."""
         page, camera = self.page("hands"), self.camera
         self.assertIsNone(page.cam)
@@ -242,17 +264,14 @@ class DriveTest(PagesTest):
             page.draw()
             return said["wheel"], said["up"], said["down"]
 
-        self.assertEqual((None, False, False), drives((0.5, 3, False)), "the stick was not in N yet")
+        self.assertEqual((-0.5, True, False), drives((0.5, 3, False)), "in the simulator nobody has to go to N first")
         self.assertEqual((-0.0, False, False), drives((0.0, 0, True)))
-        self.assertFalse(camera.locked)
         self.assertEqual((-0.5, True, False), drives((0.5, 3, False)))
         self.assertEqual((0.7, False, True), drives((-0.7, -1, False)))
-        self.assertEqual([3, 1], page.engine.gears)
+        self.assertEqual([3, 3, 1], page.engine.gears)
         self.assertEqual((None, True, False), drives((0.5, 3, False), up=True), "a key wins")
-        self.assertEqual((None, False, False), drives((0.5, 3, False)), "after a key the hands begin in N again")
-        drives((0.0, 0, True))
+        self.assertEqual((-0.5, True, False), drives((0.5, 3, False)), "after a key the hands go on in their gear")
         self.assertEqual((None, False, False), drives(None))
-        self.assertTrue(camera.locked)
         page.key(ord("l"))
         page.key(ord("c"))
         self.assertEqual((1, False), (camera.learned, camera.on))
@@ -275,6 +294,33 @@ class DriveTest(PagesTest):
                 self.assertEqual(name, add.call_args.args[3])
                 self.assertEqual((720, 1280, 3), page.draw().shape)
                 self.assertFalse(self.camera.on)
+
+
+class StripTest(unittest.TestCase):
+    """The keys under the picture, for whoever uses only the mouse"""
+
+    def test_tc_pag_8_enter_and_escape_as_buttons(self) -> None:
+        """TC-PAG-8: ESC, SPACE and ENTER are buttons under the picture on every page. A click is that key, once; the page gets no click there, and nothing of its picture is covered."""
+        import studio
+        app = studio.App()
+        app.page = page = mock.Mock()
+        y = studio.H + ui.Strip.HIGH // 2
+        for i, k in enumerate((ui.ESC, ui.SPACE, ui.ENTER)):
+            x = int((i + 0.5) * studio.W / 3)
+            app.mouse(cv2.EVENT_LBUTTONDOWN, x, y, 0)
+            app.mouse(cv2.EVENT_LBUTTONUP, x, y, 0)
+            self.assertEqual([mock.call(k)], page.key.call_args_list)
+            page.key.reset_mock()
+        self.assertNotIn(cv2.EVENT_LBUTTONDOWN, [q.args[0] for q in page.mouse.call_args_list])
+        app.mouse(cv2.EVENT_LBUTTONDOWN, 200, 300, 0)
+        page.key.assert_not_called()
+        self.assertEqual(cv2.EVENT_LBUTTONDOWN, page.mouse.call_args.args[0])
+        img = page.draw.return_value = cv2.UMat(studio.H, studio.W, cv2.CV_8UC3, (9, 9, 9)).get()
+        with mock.patch.object(cv2, "imshow") as show:
+            app.show()
+        out = show.call_args.args[1]
+        self.assertEqual((studio.H + ui.Strip.HIGH, studio.W, 3), out.shape)
+        self.assertTrue((out[:studio.H] == img).all())
 
 
 if __name__ == "__main__":

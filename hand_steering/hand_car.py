@@ -1,8 +1,8 @@
 """Hand Car: you drive with your hands in the air, in front of the laptop's camera. One hand holds a steering wheel that is not there, the other one a gear stick with 6 gears.
 It is Manual Car with another keyboard: the hands press the keys. Real keys work all the time and always win: arrow keys or W A S D = drive, 1-6 = gear, SPACE = stop and save the drive, Q = quit.
-C = switch the laptop's camera on and off (before that it is never opened). L = learn the hands again.
-The hands drive only while all of this is true, else throttle off and wheels straight: both hands were seen in the last 0.3 s, the car's picture is younger than 0.45 s, this window is in front, and after every
-stop, pause or real key the gear stick was in the middle (N) once. No picture of the laptop's camera is saved or sent anywhere."""
+C = switch the laptop's camera on and off (before that it is never opened). L = both hands take hold anew.
+The hands drive only while all of this is true, else throttle off and wheels straight: the wheel hand was seen in the last 0.4 s, the car's picture is younger than 0.45 s, this window is in front, and after every
+stop, real key or pause of more than 3 s the gear stick was in the middle (N) once. The gear stays in while the stick hand is away. No picture of the laptop's camera is saved or sent anywhere."""
 import re
 import sys
 import time
@@ -20,6 +20,7 @@ from hand_camera import HandCamera  # noqa: E402
 
 rc = mc.rc
 TITLE = "Hand Car"
+BACK_S = 3.0                                             # the wheel hand was gone for less than this: the car goes on in the same gear. After a longer pause it waits for N
 ROAD_S = 0.45                                            # the car's picture is older: the hands do not drive
 STEER_S = 0.10                                           # so quickly the wheels follow the hand, from the middle all the way (s)
 KEY_C, KEY_L = (0x43,), (0x4C,)                          # Windows key codes: the same place on every keyboard, also a Hebrew one
@@ -29,7 +30,7 @@ mc.GEARS = 16.0, 22.0, 28.0, 35.0, 45.0, 60.0            # cm/s, slower than wit
 class HandKeys(mc.Keys):
     """The keyboard of Manual Car, made of hands: while the stick is in a gear, "arrow up" is held, and the wheel holds "left" or "right" a little or all the way (0 to 1).
     A real key takes the car away from the hands. They get it back when the stick was in N"""
-    camera, driver, road, free, turn, gear, tapped = None, None, True, False, 0.0, 0, ()
+    camera, driver, road, free, turn, gear, tapped, t_free = None, None, True, False, 0.0, 0, (), -9.0
 
     def front(self):
         """Asked first, 100 times a second: here it is decided who drives"""
@@ -39,9 +40,10 @@ class HandKeys(mc.Keys):
             if down and code not in self.tapped:
                 what()
             self.tapped = (*(q for q in self.tapped if q != code), *((code,) if down else ()))
-        order = self.camera.order(time.perf_counter()) if here and self.road and not any(real(k) for k in (mc.UP, mc.DOWN, mc.LEFT, mc.RIGHT, mc.SPACE)) else None
-        self.free = order is not None and (self.free or order[2])
-        self.camera.locked = not self.free
+        now, mine = time.perf_counter(), here and self.road and not any(real(k) for k in (mc.UP, mc.DOWN, mc.LEFT, mc.RIGHT, mc.SPACE))
+        order = self.camera.order(now) if mine else None
+        self.free = order is not None and (self.free or order[2] or now - self.t_free < BACK_S)
+        self.t_free = now if self.free else self.t_free if mine else -9.0      # a key, another window or no picture of the car: N first
         self.turn, self.gear = order[:2] if self.free else (0.0, 0)
         return here
 
@@ -119,7 +121,7 @@ class Window:
         if said and not mirror and not (self.camera.on and self.camera.view is not None and self.keys.road):
             ui.text(out, said, 640, 40, 26 if len(head) < 45 else 19, ui.WHITE, 700, "center")
         ui.glass(out, 0, 698, view.W, 22, ui.NIGHT, 0.7)
-        ui.text(out, third if third.startswith("Saved") else "C = camera   L = learn the hands again   SPACE = stop and save   Q = quit   arrow keys always win   " + rc.laptop()[0], 640, 714, 14, ui.WHITE, 500, "center")
+        ui.text(out, third if third.startswith("Saved") else "C = camera   L = take hold anew   SPACE = stop and save   Q = quit   arrow keys always win   " + rc.laptop()[0], 640, 714, 14, ui.WHITE, 500, "center")
         return out
 
 

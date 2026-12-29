@@ -1,0 +1,2 @@
+Put your own mp3 or wav files here, and they appear in the song list.
+Only files that you bought or may use. They stay on this computer.
