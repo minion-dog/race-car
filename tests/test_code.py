@@ -65,7 +65,9 @@ class ExtrasTest(unittest.TestCase):
         for file, extra in extras:
             with self.subTest(f"{extra.name} in {file}"):
                 own = {name for name, _ in functions(extra)}
-                self.assertEqual(set(), (kept(extra) - own) & (can | has), "the driver uses this name for something else")
+                takes = {z.value for q in extra.body if isinstance(q, ast.Assign) and getattr(q.targets[0], "id", "") == "TAKES" for z in ast.walk(q.value) if isinstance(z, ast.Constant)}
+                self.assertEqual(set(), takes - has, "it takes over what the driver does not have")
+                self.assertEqual(set(), (kept(extra) - own - takes) & (can | has), "the driver uses this name for something else")
                 self.assertEqual(set(), {q.name for q in extra.body if isinstance(q, ast.FunctionDef) and q.name in can and not calls_the_old_one(q)}, "the driver needs this function")
 
 

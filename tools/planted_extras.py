@@ -41,7 +41,7 @@ EXTRAS = {
         ("Signs beside another road count, too", "../signs/sign_driver.py", [("BESIDE = 16.0", "BESIDE = 160.0")], "TC-SGN-25"),
         ("The race driver sees the sign", "../signs/sign_driver.py", [("            paint_over(img, q)\n", "")], "TC-SGN-26"),
         ("A new start keeps the signs and the limit of the drive before", "../signs/sign_driver.py",
-         [("        self.rules, self.signs, self.cards = Rules(self.places), [], []\n        super().forget(road)", "        super().forget(road)")], "TC-SGN-27"),
+         [("        self.rules, self.signs, self.cards, self.parking = Rules(self.places), [], [], Parking()\n        super().forget(road)", "        super().forget(road)")], "TC-SGN-27"),
         ("What stands in the middle of the road is painted over, also when the car drives on", "../signs/sign_driver.py", [("if q.on < 0.5 or self.rules.stops]", "]")], "TC-SGN-29"),
         ("An older race program keeps a little throttle while it has to stand", "../signs/sign_driver.py",
          [("if gas > 0x80 and (self.goal < CRAWL", "if gas > 0xFF and (self.goal < CRAWL")], "TC-SGN-30"),

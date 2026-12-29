@@ -1,4 +1,4 @@
-"""The sign P: two cars stand side by side, and our car drives slowly between them, or says that it is no place to park. First the parts, calculated; parking_lot.py is the board with the two cars for whole drives in the simulation. Without the real car.
+"""The sign P: two cars stand side by side, and our car drives slowly between them, or says that it is no place to park. First the parts, calculated; then whole drives in the simulation (parking_lot.py). Without the real car.
 Run: python -m unittest discover -s signs/tests"""
 import math
 import os
@@ -16,6 +16,7 @@ from parking_lot import Lot  # noqa: E402  (first: it finds the folders of the r
 import parking  # noqa: E402
 import rules  # noqa: E402
 from lane import LENS  # noqa: E402
+from sign_driver import SignDriver  # noqa: E402
 from test_rules import drive  # noqa: E402
 
 WAYS = (parking.SIDE - np.arange(2 * parking.SIDE + 1)) * parking.FINE
@@ -138,6 +139,91 @@ class Parts(unittest.TestCase):
             seen.append((cm, r.parking))
         self.assertEqual(n, 2, "once in every lap")
         self.assertFalse(any(on for cm, on in seen if 45 < cm < 200))
+
+
+class WholeDrives(unittest.TestCase):
+    """In the simulation: it starts 1.5 m before the two cars"""
+
+    def setUp(self):
+        keep = LENS[:]
+        self.addCleanup(lambda: LENS.__setitem__(slice(None), keep))
+
+    def go(self, seed, side, wide, turn=0.0, seconds=26.0, **more):
+        """-> (the board with the cars, our driver, all words about parking)"""
+        d = SignDriver(auto=True)
+        self.assertIsNotNone(d.others, "without the eyes for other cars it cannot find a place")
+        lot, said = Lot(d, seed, at=150.0, side=side, wide=wide, turn=turn, **more), []
+        lot.start(0.5, False)
+        while lot.t < seconds:
+            lot.run(0.1)
+            word = d.parking.says(d.t_obeyed or 0.0)
+            if word and word not in said:
+                said.append(word)
+            if d.parking.phase == "parked" or word.startswith("NO"):
+                break
+        return lot, d, said
+
+    def parks(self, seed, side, wide, **more):
+        lot, d, said = self.go(seed, side, wide, **more)
+        self.assertEqual(d.parking.phase, "parked", said)
+        lot.run(1.5)
+        s, e, turn = lot.stands_at()
+        self.assertGreater(lot.closest(), 0.0, "it touched a car")
+        self.assertTrue(-0.5 < s < 4.5, "it stands %.1f cm behind the line of the near sides" % s)
+        self.assertLess(abs(e), 1.6)
+        self.assertLess(abs(turn), 0.21)
+        self.assertTrue(said[-1].startswith("PARKED"), said)
+        x, y = lot.pose()[:2]
+        lot.run(2.0)
+        self.assertLess(math.hypot(lot.pose()[0] - x, lot.pose()[1] - y), 0.5, "it stays there")
+
+    def test_tc_sgn_69_beside_the_road(self):
+        """TC-SGN-69: two cars side by side to the right of the road, the sign P to the left of it: our car drives in between them, touches nobody and stands there, straight and in the middle."""
+        self.parks(6, -13.0, 6.8)
+
+    def test_tc_sgn_73_left_of_the_road(self):
+        """TC-SGN-73: the same with the two cars to the left of the road and the sign to the right of it."""
+        self.parks(21, 12.0, 7.5, sign=(4.0, -10.5))
+
+    def test_tc_sgn_74_on_the_road(self):
+        """TC-SGN-74: the two cars stand on the road itself, and the sign P stands behind the space, between them: it drives in just the same."""
+        self.parks(4, 0.0, 6.8, sign=(10.5, 0.0))
+
+    def test_tc_sgn_70_too_narrow(self):
+        """TC-SGN-70: the space beside the road is too narrow: it says how wide it is, does not touch a car and drives on."""
+        lot, d, said = self.go(5, -13.0, 4.6)
+        self.assertRegex(said[-1], r"NO PARKING: only [345]\.\d cm")
+        self.assertFalse(d.parking.drives)
+        s = lot.stands_at()[0]
+        lot.run(3.0)
+        self.assertGreater(math.hypot(lot.stands_at()[0] - s, lot.stands_at()[1]), 25.0, "it drives on")
+        self.assertGreater(lot.closest(), 1.0)
+
+    def test_tc_sgn_71_closed_road(self):
+        """TC-SGN-71: the two cars stand on the road, and there is no room between them or beside them: our car says so and stays standing before them. When they are gone it drives on."""
+        lot, d, said = self.go(5, 0.0, 4.2)
+        self.assertRegex(said[-1], r"NO PARKING: only [345]\.\d cm")
+        lot.run(1.0)
+        self.assertEqual(d.info["car"], said[-1], "the big words on the screen")
+        s = lot.stands_at()[0]
+        lot.run(5.0)
+        self.assertLess(abs(lot.stands_at()[0] - s), 0.5, "it stands")
+        self.assertGreater(lot.closest(), 3.0)
+        lot.others, lot.painters = [], []
+        lot.run(6.0)
+        self.assertGreater(max(lot.seen_from(*q[1:4])[0] for q in lot.path), 20.0, "the road is free again, and it does not drive on")
+
+    def test_tc_sgn_72_no_two_cars(self):
+        """TC-SGN-72: a sign P with nothing beside it, or with one car only: no place to park. It says so, touches nothing and drives on along its road."""
+        for cars in ((), ("red",)):
+            with self.subTest(cars=len(cars)):
+                lot, d, said = self.go(6, -13.0, 6.8, cars=cars)
+                self.assertEqual(said[-1], "NO PARKING: no two cars side by side")
+                lot.run(2.0)
+                self.assertFalse(d.parking.drives)
+                self.assertGreater(lot.closest(), 1.0)
+                b, (x, y) = lot.board, lot.pose()[:2]
+                self.assertLess(np.hypot(*(b.mid - (x, y)).T).min(), 5.0, "it is still on its road")
 
 
 if __name__ == "__main__":

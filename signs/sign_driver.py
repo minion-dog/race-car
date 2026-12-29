@@ -16,6 +16,8 @@ from race_driver import AHEAD, HALF, RaceDriver
 
 from cards import CARD, pixel
 from forks import Forks
+from parking import WIDE as OUR_CAR
+from parking import Parking
 from places import beside_road, paint_over, road_ahead
 from rules import CRAWL, LIMITS, STAND, Places, Rules
 from signs import Reader
@@ -51,6 +53,7 @@ HANDS_OFF = "STOPPING", "MAP READY", "WRONG WAY"           # here the car stands
 LOOKS_FROM = 38.0                                          # as long as the lap is not known, the car stands so far before NO ENTRY (cm): from there it still sees if another path leaves the road before the sign
 ALIKE = 1.35                                               # the NO ENTRY of the other path is remembered: this is the one if at that place it would be at most so many times as big, or as small, as it was
 ANOTHER = "NO ENTRY there: takes the other path"
+PASSES = OUR_CAR + 1.2                                     # a piece of road that is not wider than this is closed for us (cm)
 
 
 class Card:
@@ -143,12 +146,15 @@ class Card:
 
 
 class SignDriver(RaceDriver):
+    TAKES = "steer", "word", "t_move", "t_none"            # while it parks, this driver steers: only these numbers of the race driver are set here, on purpose (TC-COD-9)
+
     def __init__(self, *args, **more):
         self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
         self.pose, self.t_obeyed = (0.0, 0.0, 0.0), None     # our own drive, added up: x, y (cm), heading (rad); when the last picture was looked at
         self.places, self.forks, self.sizes = Places(), Forks(), {}      # where signs stood in the last lap; where the road parts; how big the last sign of every kind was (cm)
         self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
+        self.parking = Parking()                           # the sign P: does it look for a place, does it drive in?
         super().__init__(*args, **more)
         self.reader = Reader(LENS)
         self.reader.lens = LENS                            # not a copy: the driver finds out during the first lap how the camera sits today
@@ -156,7 +162,7 @@ class SignDriver(RaceDriver):
     def forget(self, road=True):
         self.places = Places() if road else self.places.again(self.cm)       # the road stays known: so do the places of the signs, also from the warm-up lap into the race
         self.forks, self.sizes = Forks() if road else self.forks.again(self.cm), {} if road else self.sizes
-        self.rules, self.signs, self.cards = Rules(self.places), [], []
+        self.rules, self.signs, self.cards, self.parking = Rules(self.places), [], [], Parking()
         super().forget(road)
 
     def see(self, img, t, n=None):
@@ -168,7 +174,7 @@ class SignDriver(RaceDriver):
 
     def obey(self, img, t):
         """Reads the signs in this picture and asks the rules. Returns the picture without them"""
-        X, found = self.lane.X, self.reader.read(img)
+        X, found, whole = self.lane.X, self.reader.read(img), img
         gone = 0.0 if self.t_seen is None else float(X[3]) * min(max(t - self.t_seen, 0.0), 0.2)
         turn = float(X[4]) * gone
         step = 0.0 if self.t_obeyed is None else float(X[3]) * min(max(t - self.t_obeyed, 0.0), 0.2)      # since the last picture. Not the same: the race driver leaves out some pictures, and then "gone" goes further back
@@ -203,7 +209,29 @@ class SignDriver(RaceDriver):
         for q in hide:
             img = img.copy() if q is hide[0] else img
             paint_over(img, q)
+        self.place_to_park(whole, t)
         return self.other_path(img, gone, t)
+
+    def place_to_park(self, img, t):
+        """The sign P is near: where do two cars stand side by side, and what does our car do now?"""
+        p, near = self.parking, self.rules.parking
+        if near or p.phase:
+            card = next((q for q in self.cards if q.name == "parking" and q.size is not None), None)
+            if p.looks_now:
+                p.look(self.others, img, t, self.pose, card and (card.x - AHEAD, card.y))
+            if p.decide(t, self, near):
+                self.rules.parked()
+                p.closed = self.no_way_past(p.gap)
+
+    def no_way_past(self, gap):
+        """The place is not for us. Do the two cars close our road? Then our car stays standing before them"""
+        known = near_road(Further(self), 0.0, 0.0, HALF)
+        if gap is None or known is None:
+            return False
+        x, y, way = self.pose
+        d, c, s = gap.corners - np.array([x, y]), math.cos(way), math.sin(way)
+        side = np.ravel(on_road(np.stack([d[:, 0] * c + d[:, 1] * s, d[:, 1] * c - d[:, 0] * s], 1), known, 0.0)[1])
+        return max(HALF - side[0], HALF + side[3]) < PASSES       # the road that is free beside the left one and beside the right one
 
     def stand(self, card):
         return max(card.stand(), LOOKS_FROM) if card.name == "no_entry" and self.lane.ring is None else card.stand()
@@ -292,6 +320,11 @@ class SignDriver(RaceDriver):
         return (t, X, road, min(goal, most), word, min(soon, most)) + note[6:]
 
     def act(self, t):
+        if self.running and self.parking.drives:           # it parks: the race driver does not steer now
+            self.steer, gas, self.word = self.parking.command(t, self)
+            self.t_move = self.t_none = None               # that it stands here does not mean that it hangs
+            self.lane.command(t, self.steer, gas)
+            return self.steer, gas, self.word
         steer, gas, word = super().act(t)
         note, r = self.note, self.rules
         most, stops, why = r.most, r.stops, r.word         # see() runs in another thread and can change them at any moment
@@ -305,8 +338,9 @@ class SignDriver(RaceDriver):
     @property
     def info(self):
         out, most, word, signs = super().info, self.rules.most, self.rules.word, self.signs
-        word = word or (ANOTHER if any(q.other for q in self.cards) else "")
-        if word and not out.get("car"):
+        parks = self.parking.says(self.t_obeyed)           # it knows more about the two cars than the race program, which says "PASS LEFT" there
+        word = parks or word or (ANOTHER if any(q.other for q in self.cards) else "")
+        if parks or word and not out.get("car"):
             out["car"] = word                              # the big words on the screen
         if signs:
             out.update(sign=signs[0][0], sign_at=signs[0][1], sign_side=signs[0][2])
