@@ -26,6 +26,7 @@ YAW, ASKEW = 0.012, 0.04                                                        
 UPWARDS, SIDEWAYS = 0.02, 0.015                                                     # and so much differently than believed when nothing was measured yet in this drive (rad)
 PIXEL, INK = 1.5, 0.25                                                              # how exactly the middle of a dash is seen: pixels, and cm on the board
 LINE, LINE_SEE, ACROSS = 2.5, 17.0, 1.8                                              # a solid line is kept as straight pieces of this length; points on it count up to so far away; and belong to a piece if they are not further beside it (cm)
+LINE_FAR = 27.0                                                                     # ... and up to so far away on a road with more room on a side (lane.open): there the line comes into the picture only 19 to 24 cm away
 LINE_KEEP, LINE_W = 25.0, 0.3                                                       # a piece that was not seen for so many cm of way is not looked for any more, until the lap closes; the points of one picture err together: each counts only so much
 
 
@@ -68,6 +69,7 @@ MOVES = "L W N last near Z D2 ZW zlast zway".split()                            
 class Survey:
     free, hope = (SCALE_ERR, TILT, ROLL), (0.0, 0.0)                                # hope: so far from LENS the tilt and the turn to the side are believed to be before anything is measured
     wish, yaw = (0.0, YAW), 0.0                                                     # so far from LENS it is believed to look beside the way of the car, and how sure that is; what fit() found (rad)
+    open = None, None                                                               # as lane.open: how far the line lies on a side with more room than usual
     report = None                                                                   # how well the last look for the start of the lap fitted, for the log
 
     def __init__(self, gap=5.5):
@@ -88,7 +90,7 @@ class Survey:
         if len(q) < 2:
             return np.zeros((0, 5), complex)
         x, y = floor(q[:, 0], q[:, 1])
-        ok = np.isfinite(x) & (np.hypot(x, y) < LINE_SEE)
+        ok = np.isfinite(x) & (np.hypot(x, y) < (LINE_FAR if any(self.open) else LINE_SEE))
         q, z = q[ok], x[ok] + 1j * y[ok]
         d = z[:, None] - z
         d = np.where(np.abs(d) < 3.0, d, 0)
@@ -533,10 +535,11 @@ class Survey:
     def bare(self):
         """Only what again_through() needs, for the other process"""
         V = Survey(self.gap)
-        V.t, V.way, V.turn, V.how, V.raw, V.lines, V.err = self.t, self.way, self.turn, self.how, self.raw, self.lines, self.err
+        V.t, V.way, V.turn, V.how, V.raw, V.lines, V.err, V.open = self.t, self.way, self.turn, self.how, self.raw, self.lines, self.err, self.open
         return V
     def again_through(self, V, scale):
         """The same pictures once more, through the lens as it is now; the way read from the floor is as much longer. Goes into the empty survey V"""
+        V.open = self.open
         for k in range(len(self.t)):
             V.add(self.t[k], self.way[k] * scale, self.turn[k], self.raw[k], self.lines[k], self.how[k][2] < 0.03, self.err[k])
             if k % 4 == 3:

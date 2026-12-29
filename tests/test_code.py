@@ -97,6 +97,15 @@ class VersionTest(unittest.TestCase):
             refresh_program.refresh(PROGRAM, Path(folder))
             self.assertEqual({q.name for q in PROGRAM.iterdir() if q.is_file()}, {q.name for q in Path(folder).iterdir()})
 
+    def test_tc_cod_11_the_simulator_drives_with_the_same_program(self) -> None:
+        """TC-COD-11: what drives in the 3D simulator is the program of race_car/, file by file, and nothing that it imports is missing. On 29 Dec it was still Race Car 15, twelve versions behind."""
+        here = {q.name: q.read_bytes().replace(b"\r\n", b"\n") for q in (ROOT / "simulator" / "program").iterdir() if q.is_file()}
+        self.assertEqual([], [name for name, text in sorted(here.items()) if (PROGRAM / name).read_bytes().replace(b"\r\n", b"\n") != text], "another version")
+        # race_car.py is there only for its name: the window of the real car never opens in the simulator
+        needed = {name for file in here if file.endswith(".py") and file != "race_car.py" for name in refresh_program.imported_names(here[file].decode("utf-8"))}
+        self.assertEqual([], sorted(name for name in needed if (PROGRAM / f"{name}.py").exists() and f"{name}.py" not in here), "missing")
+        self.assertIn("foresee.npz", here)
+
 
 class ReportTest(unittest.TestCase):
     """Nothing in the repository shows on whose laptop it was made. That happened: two reports of 26 Dec had the folder of Python in them."""
