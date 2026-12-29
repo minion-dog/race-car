@@ -223,7 +223,7 @@ class Driver(unittest.TestCase):
     def test_tc_sgn_27_new_drive(self):
         """TC-SGN-27: a new start forgets the signs and the speed limit of the drive before."""
         D = OnTheRoad()
-        D.rules.limit = 30.0
+        D.rules.limit = "limit_30"
         D.start()
         self.assertIsNone(D.rules.limit)
 

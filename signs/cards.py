@@ -16,9 +16,13 @@ import numpy as np
 AHEAD = 3.0                                            # the lens is so far ahead of the rear axle (cm)
 SIDE = 400                                             # pixels of one side of a drawing
 CARD, LIFT = 6.0, 0.8                                  # a sign is so wide and so high, and its lower edge is so far above the floor (cm)
-NAMES = "stop", "no_entry", "limit_30", "limit_60", "end", "people", "bump", "light_red", "light_yellow", "light_green"
-WORDS = dict(stop="STOP", no_entry="NO ENTRY", limit_30="SPEED 30", limit_60="SPEED 60", end="END OF SPEED LIMIT", people="PEOPLE CROSS HERE", bump="BUMP AHEAD", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
-MEANS = dict(stop="stand 2 seconds, then go on", no_entry="stand until the sign is gone", limit_30="not faster than 30 cm/s", limit_60="not faster than 60 cm/s", end="as fast as you can again",
+PERCENT = 20, 30, 40, 50, 60, 70, 80, 90, 100          # the speed limits: so many percent of the top speed of the car
+LIMITS = tuple("limit_%d" % q for q in PERCENT)
+CLOSED = dict(closed_60="b0", closed_90="q0")          # in many typefaces the 6 and the 9 are nearly closed: only for the reader, they mean limit_60 and limit_90
+NAMES = "stop", "no_entry", *LIMITS, "end", "people", "bump", "light_red", "light_yellow", "light_green"
+WORDS = dict({q: "SPEED " + q[6:] for q in LIMITS}, stop="STOP", no_entry="NO ENTRY", end="END OF SPEED LIMIT", people="PEOPLE CROSS HERE", bump="BUMP AHEAD", light_red="RED LIGHT", light_yellow="YELLOW LIGHT", light_green="GREEN LIGHT")
+MEANS = dict({"limit_%d" % q: "at most %d %% of the top speed" % q if q < 100 else "100 %: as fast as you can" for q in PERCENT},
+             stop="stand 2 seconds, then go on", no_entry="stand until the sign is gone", end="100 % again: as fast as you can",
              people="slow; if somebody stands beside this sign: wait until they have crossed", bump="slow until 30 cm behind the sign",
              light_red="stand (top lamp)", light_yellow="stand (middle lamp)", light_green="go (bottom lamp)")
 RED, BLUE, WHITE, BLACK, DARK = "#d21419", "#0046c8", "#f5f5f5", "#141414", "#2d2d2d"
@@ -39,7 +43,12 @@ LETTERS = dict(                                        # thick lines in a box fr
     T=[[(0, 0), (1, 0)], [(0.5, 0), (0.5, 1)]],
     O=[arc(0.5, 0.5, 0.5, 0.5, 0, 360)],
     P=[[(0, 1), (0, 0)] + arc(0.5, 0.29, 0.5, 0.29, 270, 450) + [(0, 0.58)]])
-LETTERS.update({"3": [arc(0.45, 0.26, 0.5, 0.26, 205, 450) + arc(0.45, 0.76, 0.55, 0.24, 270, 515)], "6": [[(0.93, 0.13)] + arc(0.5, 0.42, 0.5, 0.42, 300, 180) + [(0, 0.68)], arc(0.5, 0.69, 0.5, 0.31, 0, 360)], "0": LETTERS["O"]})
+LETTERS.update({"3": [arc(0.45, 0.26, 0.5, 0.26, 205, 450) + arc(0.45, 0.76, 0.55, 0.24, 270, 515)], "6": [arc(0.55, 0.42, 0.55, 0.42, 285, 180) + [(0, 0.68)], arc(0.5, 0.69, 0.5, 0.31, 0, 360)], "0": LETTERS["O"],
+                "1": [[(0.12, 0.24), (0.62, 0), (0.62, 1)]], "2": [arc(0.5, 0.28, 0.5, 0.28, 190, 385) + [(0, 1), (1, 1)]], "4": [[(0.76, 1), (0.76, 0), (0, 0.68), (1, 0.68)]],
+                "5": [[(0.92, 0), (0.14, 0), (0.07, 0.46)] + arc(0.47, 0.68, 0.53, 0.32, 230, 505)], "7": [[(0, 0), (1, 0), (0.36, 1)]], "8": [arc(0.5, 0.25, 0.44, 0.25, 0, 360), arc(0.5, 0.74, 0.5, 0.26, 0, 360)]})
+LETTERS["9"] = [[(1 - x, 1 - y) for x, y in line] for line in LETTERS["6"]]
+LETTERS["b"] = [[(0.93, 0.13)] + arc(0.5, 0.42, 0.5, 0.42, 300, 180) + [(0, 0.68)], LETTERS["6"][1]]          # a 6 and a 9 that are nearly closed
+LETTERS["q"] = [[(1 - x, 1 - y) for x, y in line] for line in LETTERS["b"]]
 
 
 def write(text, x, y, wide, high, gap, thick, color):
@@ -73,8 +82,10 @@ def parts(name):
         return [("area", WHITE, octagon(0.535)), ("area", RED, octagon(0.51)), ("area", WHITE, block(0.365, 0.5, 0.64, 0.76)), *fingers, ("line", WHITE, 0.065, [(0.61, 0.7), (0.71, 0.52)])]
     if name == "no_entry":
         return [("disc", WHITE, middle, 0.495), ("disc", RED, middle, 0.475), ("area", WHITE, block(0.18, 0.415, 0.82, 0.585))]
-    if name in ("limit_30", "limit_60"):
-        return [("disc", WHITE, middle, 0.495), ("disc", RED, middle, 0.475), ("disc", WHITE, middle, 0.335), *write(name[-2:], 0.5, 0.5, 0.18, 0.33, 0.11, 0.068, BLACK)]
+    if name in LIMITS or name in CLOSED:
+        number = CLOSED.get(name, name[6:])
+        size = (0.18, 0.33, 0.11, 0.068) if len(number) < 3 else (0.12, 0.29, 0.085, 0.058)         # three digits are narrower
+        return [("disc", WHITE, middle, 0.495), ("disc", RED, middle, 0.475), ("disc", WHITE, middle, 0.335), *write(number, 0.5, 0.5, *size, BLACK)]
     if name == "end":
         return [("disc", WHITE, middle, 0.495), ("disc", BLUE, middle, 0.475), ("disc", WHITE, middle, 0.335), ("line", BLUE, 0.13, [(0.26, 0.74), (0.74, 0.26)])]
     if name in ("people", "bump"):                     # the warning triangles: somebody on a crossing, and a hump on the road
