@@ -269,7 +269,9 @@ EXTRAS = {
         ("The QR code always shows the first address of the PC", "../virtual_car/phone_car.py", [("self.can[self.at % len(self.can)]", "self.can[0]")], "TC-VIR-37"),
         ("The QR code shows an address in the WiFi of the real car", "../virtual_car/phone_car.py", [(' and (q == "172.16.11.1" or not q.startswith("172.16.11."))', "")], "TC-VIR-37"),
         ("The game ends because json does not know the numbers of numpy", "../virtual_car/virtual_car.py", [("place=int(place)", "place=place")], "TC-VIR-39"),
-        ("On the phone the laps go on after the 60 seconds", "../virtual_car/virtual_car.py", [("float(counted(q))", 'float(q["laps"])')], "TC-VIR-39"),
+        ("On the phone the laps go on after the 60 seconds", "../virtual_car/virtual_car.py", [("* float(counted(q))", '* float(q["laps"])')], "TC-VIR-39"),
+        ("A click on a car from above does nothing", "../virtual_car/virtual_car.py", [("(u - 34, v - 34, u + 34, v + 34)", "(u, v, u, v)")], "TC-VIR-44"),
+        ("The 3D picture stays in the old game when a new one begins", "../virtual_car/stage.py", [('state["t"] < self.q[-1]["t"]:', 'state["t"] < -1:')], "TC-VIR-47"),
     ],
     "web": [
         # ---- a mistake that really happened: a comment in the middle of the line cut off its end, and the page did not start

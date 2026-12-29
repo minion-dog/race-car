@@ -20,6 +20,7 @@ LOOKS = "yellow", "red", "blue", "white"               # car 1, 2, 3, 4: also th
 FAR = 260                                              # another car further away than this is smaller than a pixel or two (cm)
 QUALITY = [cv2.IMWRITE_JPEG_QUALITY, 45]               # the picture is squeezed only once, the simulator's own pictures (30) twice
 ROOM, LAMPS = 4.0, 60.0                                # at night: so bright is the board without the car's own blue lamps, and with them right before the car (of 255)
+UPPER = 231                                            # so many rows of a picture reach up into the room behind the board (stage.py lays another room there)
 VEIL = 10.0                                            # nothing in the picture is blacker than this
 
 
@@ -42,6 +43,7 @@ class Eye:
             self.cards = [p for q, x, y, facing in plan.cards()[0] for p in world.stand(q, x, y, facing)]
             for p in self.cards:
                 p.levels = [cv2.convertScaleAbs(q, alpha=self.bright) for q in p.levels]
+        self.over = None                                # where another car or a sign stands in the last picture: the window lays its own room behind them (stage.py)
         self.dark = None
         if plan.night:
             from dark_room import DarkRoom
@@ -50,6 +52,7 @@ class Eye:
     def see(self, t, pose, others=()):
         """t: second of the game (a traffic light changes). pose: as sim.Race.pose(). others: (number, x, y of its middle, heading, speed) of every car it can see. Returns the JPEG"""
         img = self.board(pose, 1e5 if self.plan.empty else 0.0)
+        self.over = np.zeros(img.shape[:2], np.uint8) if others or self.things else None
         if self.cards:
             self.put_cards(img, pose)
         for q in sorted(others, key=lambda q: -math.hypot(q[1] - pose[0], q[2] - pose[1])):
@@ -62,7 +65,9 @@ class Eye:
         else:
             img = cv2.add(img, np.repeat(self.camera.noise[int(self.camera.rng.integers(8))][..., None], 3, 2), dtype=cv2.CV_8U)
         if now and self.plan.shines:                    # the screen of a phone: it has its own light, at night too
+            before = img.copy()                         # it may draw into the picture itself
             img, _ = self.upright.put(img, pose[:3], now)
+            self.over[cv2.absdiff(img, before).max(2) > 4] = 255
         return cv2.imencode(".jpg", img, QUALITY)[1].tobytes()
 
     def board(self, pose, away=0.0):
@@ -127,6 +132,8 @@ class Eye:
         if x1 - x0 < 2 or y1 - y0 < 2:
             return
         colour, cover = (cv2.GaussianBlur(z, *c.blur) for z in painter.sprite(shape, x0, y0, x1, y1, 3 if n == 1 or q.real > 40 else 2))
+        if self.over is not None:
+            self.over[y0:y1, x0:x1] = np.maximum(self.over[y0:y1, x0:x1], np.clip(255 * cover, 0, 255).astype(np.uint8))
         part = img[y0:y1, x0:x1]
         part[:] = np.clip(part * (1 - cover[..., None]) + colour * c.light[0, x0:x1, None], 0, 255).astype(np.uint8)
 
@@ -142,6 +149,6 @@ def watch(plan, number, pipe):
             job = pipe.recv()
             if job is None:
                 return
-            pipe.send((job[0], eye.see(*job[1:])))
+            pipe.send((job[0], eye.see(*job[1:]), eye.over[:UPPER].tobytes() if eye.over is not None and eye.over[:UPPER].any() else None))
     except (EOFError, OSError, KeyboardInterrupt):      # the game is over
         return
