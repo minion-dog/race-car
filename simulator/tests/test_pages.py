@@ -131,7 +131,7 @@ class DriveTest(PagesTest):
     def setUp(self):
         super().setUp()
         self.held, self.beeps, self.camera = {}, [], Camera()
-        view = types.SimpleNamespace(draw=lambda img, *a, **k: img, BUTTON=(380, 300, 900, 400))
+        view = types.SimpleNamespace(draw=lambda img, *a, **k: img, mirrored=lambda camera: camera.on, BUTTON=(380, 300, 900, 400))
         for name, fake in (("Engine", Engine), ("beep", lambda high, ms: self.beeps.append(high)), ("hand_camera", lambda: self.camera), ("hand_view", lambda: view)):
             patch = mock.patch.object(drive_page, name, fake)
             patch.start()

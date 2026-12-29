@@ -19,6 +19,7 @@ import cards  # noqa: E402
 LIFT = 1.6                                             # the lower edge of a sign is so far above the floor (cm)
 POST, FOOT, FOOT_HIGH = 0.13, 0.85, 0.28               # half as wide are the post and the foot; so high is the foot (cm)
 STEEL, RUBBER = (126, 122, 118), (44, 42, 42)          # their colours in a picture (blue, green, red)
+STRONG = 0.2, 1.25                                     # the same two for the solid sign: a thicker post and a heavier foot (cm)
 THICK = 0.16                                           # so thick is the plate (cm)
 LAYER = 0.02                                           # every part of the drawing lies so much before the one behind it (cm)
 DEEP, HOOD = 0.6, 0.20                                 # so deep is the box of the traffic light, and so far its hoods stand out (cm)
@@ -93,24 +94,32 @@ def thing(name, x, y, facing):
     return q
 
 
-def solid_of(name):
-    """The cone or the person for the 3D world"""
-    import build3d
-    b = build3d.Builder(9.0)
-    red, white, cloth, skin, shoes = (tuple((q / 255.0) ** 2.2 for q in color[::-1]) for color in (RED, WHITE, CLOTH, SKIN, SHOES))
-    if name == "cone":
-        at = lambda z: 0.8 - 0.55 * z / 2.0
-        for low, top, color in ((0.0, BAND[0], red), (*BAND, white), (BAND[1], 2.0, red)):
-            b.cylinder((0, 0, low), at(low), top - low, color, 24, r2=at(top), rough=0.5)
-        return b.mesh()
-    for side in (-1, 1):
-        y = side * (GAP + LEG) / 2
-        b.box((0.15, y, 0), (1.5, LEG, 0.4), shoes, rough=0.6)
-        b.cylinder((0, y, 0.4), LEG / 2, HIP - 0.4, cloth, 16, rough=0.8)
-        b.cylinder((0, side * 1.2, HIP), 0.25, NECK - HIP - 0.3, cloth, 12, rough=0.8)      # an arm
-    b.box((0, 0, HIP), (1.3, 2.1, NECK - HIP), cloth, taper=0.85, rough=0.8)
-    b.ball((0, 0, (THINGS[name][1] + NECK) / 2), (THINGS[name][1] - NECK) / 2, skin, 20, rough=0.6)
-    return b.mesh()
+def solid_of(name, who=0, pose=None):
+    """The cone or the person for the 3D world. who: 0 = somebody with a school bag, 1 = a guard in a bright vest. pose: see figures.person"""
+    import figures
+    return figures.cone() if name == "cone" else figures.person(figures.KINDS[who % 2], pose)
+
+
+def ready(who):
+    """Reads and builds every picture of this person"""
+    import figures
+    for pose in (None, *range(2 * figures.STEPS)):
+        solid_of("person", who, pose)
+
+
+def walking(thing, t):
+    """Which way the person looks in second t, and which picture of the walk it is (None = stands). thing: function of the time, see game.Plan.things"""
+    import figures
+    now, x, y, moves = thing(t), 0.0, 0.0, 0.0
+    for k in range(-4, 5):                             # they turn round within half a second
+        a, b = thing(max(t + 0.06 * k, 0.0)), thing(max(t + 0.06 * k, 0.0) + 0.02)
+        dx, dy = b.x - a.x, b.y - a.y
+        fast = math.hypot(dx, dy)
+        goes = fast > 1e-4
+        x += dx / fast if goes else math.cos(now.facing)
+        y += dy / fast if goes else math.sin(now.facing)
+        moves = fast / 0.02 if goes and k == 0 else moves
+    return math.atan2(y, x), figures.pose_after(moves * t) if moves else None
 
 
 @lru_cache(64)
@@ -142,10 +151,10 @@ def outline(part):
 
 
 @lru_cache(64)
-def solid(name, wide, shines=False):
+def solid(name, wide, shines=False, who=0, pose=None):
     """shines: at night its face can be seen without the sun, as real signs throw back the lamps of the car"""
     if name in THINGS:
-        return solid_of(name)
+        return solid_of(name, who, pose)
     import build3d
     light = name in cards.LAMPS
     b = build3d.Builder(wide + LIFT + 1.0)
@@ -169,8 +178,11 @@ def solid(name, wide, shines=False):
             b.quad([A[i], B[i], B[j], A[j]], color, **k)
 
     steel, dark = (0.42, 0.43, 0.45), (0.025, 0.025, 0.028)
-    b.cylinder((-0.12, 0, 0), FOOT, FOOT_HIGH, dark, 24, r2=FOOT * 0.8, rough=0.85)
-    b.cylinder((-THICK - POST, 0, FOOT_HIGH), POST, LIFT + wide * 0.8 - FOOT_HIGH, steel, 12, rough=0.35, metal=1.0)
+    post, foot = STRONG
+    b.cylinder((-0.12, 0, 0), foot, FOOT_HIGH, dark, 32, r2=foot * 0.8, rough=0.85)
+    b.lathe((-0.12, 0, 0), [(foot - 0.01, 0.10), (foot - 0.05, 0.22)], (0.95, 0.58, 0.004), 32, rough=0.5)      # a yellow ring around the foot
+    b.lathe((-THICK - post, 0, 0), [(0.42, FOOT_HIGH), (0.34, 0.7), (post, 0.78)], dark, 24, rough=0.6)
+    b.cylinder((-THICK - post, 0, FOOT_HIGH), post, LIFT + wide * 0.8 - FOOT_HIGH, steel, 16, rough=0.35, metal=1.0)
     parts = cards.parts(name)
     P = outline(parts[0])
     body(P, -THICK, 0.0, steel, rough=0.4, metal=1.0)

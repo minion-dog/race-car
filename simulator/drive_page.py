@@ -144,6 +144,7 @@ class Page:
         self.view, self.speed, self.pause, self.keys, self.early = 0, 1, False, Keys(), []
         self.name, self.engine, self.scene, self.step, self.wheel, self.go = program_name(), None, None, "loading", None, 0
         self.look, self.green = detection.Look(), 0.0
+        self.word = ""                                                # the word of the instruments while the mirror takes its place
         self.cam, self.free, self.beeps = None, False, 0            # the laptop's camera; do the hands drive (the hand was in N once)?; so many beeps were given
         self.hands, self.who = who == "hands", "you" if who == "hands" else who
         self.drivers = [("program", "BY ITSELF"), ("you", "YOU: KEYS")] + [("hands", "YOU: HANDS")] * (HAND_FILES / "hand_view.py").exists()
@@ -302,6 +303,10 @@ class Page:
         self.off_t = None if wrong is None else q["t"] if self.off_t is None else self.off_t
         if wrong and q["t"] - self.off_t < BIG_S:
             i["warning"] = wrong
+        self.word = ""
+        if self.hands and self.cam and self.step == "drive" and hand_view().mirrored(self.cam):      # the mirror lies where the word and the note are: hand_view writes one of them below the mirror
+            note, word = i.pop("note", None), i["word"]
+            self.word, i["word"] = "" if "warning" in i else wrong or note or word, ""      # a big warning stands there already
         return i
 
     def draw_choice(self, img):
@@ -380,7 +385,7 @@ class Page:
 
     def draw_drive(self, img):
         if self.hands and self.cam:
-            hand_view().draw(img, self.cam, self.free, True, self.last["v"], True, self.app.at)
+            hand_view().draw(img, self.cam, self.free, True, self.last["v"], True, self.app.at, word=self.word)
         started = time.perf_counter() - self.green > GO_S
         if not started:
             self.draw_light(img, 3)
