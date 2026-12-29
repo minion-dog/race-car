@@ -483,7 +483,7 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
     pipe: orders of the window (("state", None or the car whose picture is wanted), ("home",), ("run",), ("quit",)), and the answers. eyes: a pipe to the camera of every car (car_view.watch).
     homes: the address of every car on this PC, None = this car is for another PC. guests: addresses of this PC that other PCs use"""
     awake(True)
-    game, clock, radios, trouble, inbox = Game(plan), time.perf_counter, [], [], deque()
+    game, clock, radios, trouble, broken, inbox = Game(plan), time.perf_counter, [], [], [], deque()
     n, asked, ready, lost = len(game.cars), [{} for _ in game.cars], [False] * len(game.cars), [0] * len(game.cars)
     free = Guests(i for i in range(n) if homes[i] is None)
     heard = lambda car, steer, gas, _: inbox.append((clock(), car, steer, gas))
@@ -500,6 +500,9 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
             try:
                 k, jpeg, *over = eyes[i].recv()
             except (EOFError, OSError):
+                return
+            if k == -2:                                 # it has ended with a mistake
+                broken.append("Camera %d stopped: %s" % (i + 1, jpeg))
                 return
             if k < 0:
                 ready[i] = True
@@ -537,7 +540,7 @@ def serve(plan, pipe, eyes, homes, guests=(), ports=(COMMANDS, CAMERA)):
             while pipe.poll():
                 order, *more = pipe.recv()
                 if order == "state":
-                    pipe.send(dict(game.state(), seen=last[more[0]] if more and more[0] is not None else None, ready=all(ready), trouble=trouble, guests=dict(free.who), lost=list(lost), shots=[c.shots for c in game.cars], watched=[any(r.watched(i) for r in radios) for i in range(n)]))
+                    pipe.send(dict(game.state(), seen=last[more[0]] if more and more[0] is not None else None, ready=all(ready), trouble=trouble, broken=broken, guests=dict(free.who), lost=list(lost), shots=[c.shots for c in game.cars], watched=[any(r.watched(i) for r in radios) for i in range(n)]))
                 elif order == "home":
                     game.home()
                 elif order == "run":

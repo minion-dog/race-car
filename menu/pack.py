@@ -9,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 LEAVE = "__pycache__", "tests", "My Music", "songs", "Drives", "drives.json", "results.json", "options.json", "trouble.txt", ".gitignore"
 PARTS = "signs", "names", "dark", "manual_car", "hand_steering", "qr_bridges", "overlay", "menu"
 VIRTUAL = dict(sim=("*.py", "maps/long.npz", "maps/pink.npz", "maps/white1.npz"), phone=("phone.py",), web=("style.css", "hands.js", "hud.js"))      # what the Virtual Car needs from its neighbours
+ROOMS = "dark/tests/dark_room.py", "qr_bridges/tests/world.py"      # and the dark and the cards of its cameras: in the repo they lie with the tests, which stay at home
 
 
 def pack(car, new, sim=None):
@@ -35,6 +36,8 @@ def pack(car, new, sim=None):
             to = new / q.relative_to(HERE.parent)
             to.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(q, to)
+    for q in ROOMS:
+        shutil.copyfile(HERE.parent / q, new / "virtual_car" / Path(q).name)
     words = bat.read_bytes().decode("utf-8").replace("menu\\settings.py", "simulator\\studio.py").replace("title Race Car Extras", "title Race Car")
     (new / "START Race Car.bat").write_bytes(words.encode("utf-8"))
     bat.unlink()

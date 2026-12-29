@@ -1,12 +1,14 @@
 """The window of the virtual cars, who can drive, and the whole way with a race program.
 Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
 import math
+import multiprocessing as mp
 import os
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from multiprocessing import shared_memory
@@ -147,7 +149,7 @@ class StageTest(unittest.TestCase):
 
     def state(self, me=None):
         s = self.game.state()
-        s.update(watched=[True] * 4, ready=True, trouble=[], seen=None)
+        s.update(watched=[True] * 4, ready=True, trouble=[], broken=[], seen=None)
         if me is not None:
             c = self.game.cars[me]
             eye = vc.stage.car_view.Eye(self.plan, me)
@@ -391,6 +393,40 @@ class KeysTest(unittest.TestCase):
         for q in "wg q":
             table.press(q)
         self.assertEqual(sent, [(1, "1"), (1, "w"), (2, "w"), (1, "1"), (1, "g"), (2, "g"), (1, " "), (2, " "), (1, "q"), (2, "q")])
+
+
+class EndTest(unittest.TestCase):
+    """What the window does when something ends"""
+
+    def test_tc_vir_58_a_camera_that_ends(self):
+        """TC-VIR-58: a camera that ends with a mistake says which one, the game hands it on, and the window shows it instead of waiting."""
+        near, far = mp.Pipe()
+        with mock.patch.object(vc.car_view, "Eye", side_effect=ModuleNotFoundError("No module named 'dark_room'")), mock.patch("sys.stderr"):
+            vc.car_view.watch(None, 0, far)
+        its, pipe = mp.Pipe()
+        game_ = threading.Thread(target=game.serve, args=(game.Plan(), its, [near], ["127.0.0.77"], (), (23958, 23959)), daemon=True)
+        game_.start()
+        end, state = time.time() + 20, None
+        while time.time() < end and not (state and state["broken"]):
+            pipe.send(("state", None))
+            state = pipe.recv()
+            time.sleep(0.05)
+        pipe.send(("quit",))
+        game_.join(5)
+        self.assertEqual(state["broken"], ["Camera 1 stopped: ModuleNotFoundError: No module named 'dark_room'"])
+        self.assertIn("Press M", vc.trouble_of(state))
+        self.assertEqual(vc.trouble_of(dict(state, broken=[])), "")
+
+    def test_tc_vir_59_closed_by_its_x(self):
+        """TC-VIR-59: the X of the window ends the game without a mistake. (OpenCV does not forgive a call for a window that is gone: the simulator then said "That page had a problem".)"""
+        gone = mock.Mock(side_effect=cv2.error("NULL window"))
+        first = mock.Mock(side_effect=[None])
+        table = mock.Mock(**{"news.return_value": None})
+        calls = iter([first, *[gone] * 5])
+        with mock.patch.multiple(vc.cv2, setMouseCallback=lambda *a: next(calls)(*a), imshow=mock.Mock(), waitKey=lambda *_: -1, getWindowProperty=lambda *_: 0.0), \
+             mock.patch.object(vc, "Table", lambda *_: table), mock.patch.object(vc, "world_of", lambda *_: None):
+            self.assertFalse(vc.play(game.Plan(), [vc.GUEST]))
+        table.close.assert_called_once()
 
 
 class JoinTest(unittest.TestCase):

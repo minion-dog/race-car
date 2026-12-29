@@ -368,6 +368,13 @@ def place_of(cars, i):
     return 1 + sum(counted(q) > counted(cars[i]) + 1e-6 for q in cars), (laps - counted(cars[i])) * s / laps if laps > 0 else 0.0
 
 
+def trouble_of(state):
+    """What the visitor has to know when the game cannot go on, or "" """
+    if state and state.get("broken"):
+        return "!  %s. Press M and start again." % state["broken"][0]
+    return "!  An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0] if state and state["trouble"] else ""
+
+
 def show_game(plan, who, sheet, state, trails, note, world=None):
     """One picture of the game from above. world: the 3D world (stage.Stage) and the cars in it; without it the board is drawn flat"""
     cars = state["cars"] if state else []
@@ -424,9 +431,10 @@ def show_game(plan, who, sheet, state, trails, note, world=None):
         write(out, text.strip(), x + 14, y + 119, 17, paint.TEXT, room=wide - 28)
         y += 158
     room = W - SIDE - 28
-    if state and state["trouble"]:
+    wrong = trouble_of(state)
+    if wrong:
         paint.glass(out, 20, 84, room, 36, paint.NIGHT, 0.85)
-        write(out, "!  An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 32, 92, 18, paint.ALERT, True, room=room - 24)
+        write(out, wrong, 32, 92, 18, paint.ALERT, True, room=room - 24)
     if note:
         paint.glass(out, 20, H - FOOT - 44, room, 36, paint.NIGHT, 0.62)
         write(out, note, 32, H - FOOT - 36, 18, paint.TEXT, True, room=room - 24)
@@ -731,7 +739,9 @@ def play(plan, who, place=None, plan_of_keys=None):
                     if q["laps60"] is not None and not noted[i]:
                         write_down(plan, who, i, q)
                     noted[i] = q["laps60"] is not None
-                if not state["ready"]:
+                if state["broken"]:
+                    note = trouble_of(state)
+                elif not state["ready"]:
                     note = "The cameras are starting..."
                 elif note.startswith("The cameras"):
                     note = "Wait until every program shows its picture. Then " + ("G: they look for the first card." if plan.empty else "W: all cars learn the road.")
@@ -768,9 +778,10 @@ def play(plan, who, place=None, plan_of_keys=None):
             else:
                 look.key(key)
     finally:
-        cv2.setMouseCallback(TITLE, lambda *_: None)
-        cv2.imshow(TITLE, show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
-        cv2.waitKey(1)
+        if not closed():                               # its X was pressed: a window that is gone has no mouse, and OpenCV would end the program with a mistake
+            cv2.setMouseCallback(TITLE, lambda *_: None)
+            cv2.imshow(TITLE, show_game(plan, who, sheet, table.state, trails, "The programs save their drives..."))
+            cv2.waitKey(1)
         table.close()
 
 

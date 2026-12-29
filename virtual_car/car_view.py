@@ -6,6 +6,7 @@
 Every car has a process of its own for this (watch), because drawing a picture takes about 10 ms."""
 import math
 import sys
+import traceback
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -152,5 +153,8 @@ def watch(plan, number, pipe):
             if job is None:
                 return
             pipe.send((job[0], eye.see(*job[1:]), eye.over[:UPPER].tobytes() if eye.over is not None and eye.over[:UPPER].any() else None))
-    except (EOFError, OSError, KeyboardInterrupt):      # the game is over
+    except (EOFError, BrokenPipeError, ConnectionResetError, KeyboardInterrupt):      # the game is over
         return
+    except Exception as e:                              # the window has to say it: without this it would wait for the camera for ever
+        traceback.print_exc()
+        pipe.send((-2, "%s: %s" % (type(e).__name__, e)))

@@ -22,6 +22,11 @@ for shape in ("bean", "pink", "white1", "long"):
     v.Sheet(v.from_words(["shape=" + shape, "%s"], can)[0], 800, 500).ground()
 import phone_car
 print("|".join(d.name for d in can))"""
+SEES = """
+import car_view, game
+for more in (dict(night=True, race=True, cars=2), dict(night=True, what="signs"), dict(what="objects"), dict(what="qr", night=True)):
+    eye = car_view.Eye(game.Plan(shape="bean", number=7, **more), 0)
+    print(len(eye.see(0.0, (40.0, 40.0, 0.0, 0.0, 0.0, 0.0))) > 2000)"""
 PLATES = """
 import sys, types
 from pathlib import Path
@@ -72,6 +77,13 @@ class OneProgramTest(unittest.TestCase):
         self.assertEqual(self.run_in(new / "simulator", PLATES)[:2], ["extras maps replays virtual fits", "extras maps replays fits"])
         wrong = [q.relative_to(new).as_posix() for q in new.rglob("*") if q.name.lower() in ("drives", "logs", "results.csv", "tests", "__pycache__", "last_run.txt", "settings.json") or q.name.startswith("test_")]
         self.assertEqual(wrong, [])
+
+    def test_tc_set_16_cameras_of_the_packed_folder(self):
+        """TC-SET-16: in the packed folder the camera of a virtual car sends its picture at night, with signs, with a cone and a person, and with QR cards.
+        (29 Dec: the file that makes the dark was left out, the cameras ended, and the window waited for them for ever.)"""
+        new = self.folder / "Race_Car_99_Full"
+        pack.pack(ROOT / "race_car", new, ROOT / "simulator")
+        self.assertEqual(self.run_in(new / "virtual_car", SEES)[:4], ["True"] * 4)
 
     def test_tc_set_11_the_virtual_car_and_back(self):
         """TC-SET-11: when the Virtual Car is closed, the opening page comes back; when it ended with a mistake, that page says so."""
