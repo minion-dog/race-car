@@ -438,7 +438,7 @@ class Parking:
             return self.no(t, "too far to the side")
         if to_go:
             return self.back(to_go, side, s)
-        self.go("in", "PARKING: %.1f cm, drives in" % wide)
+        self.go("in", "PARKING: about %.0f cm, drives in" % wide)                                    # with a camera that is a bit tilted it is up to 1 cm wrong: no digit more than it is worth
         return False
 
     def back(self, cm, side, s):
@@ -467,7 +467,7 @@ class Parking:
             return self.steer, 0x80 if self.enough else BACK_GAS if v > -BACK_V else BACK_HOLD, "PARKING"
         s, e, turn = self.gap.seen_from(x, y, way)
         if s + rolls_on(car, v) > self.deep:
-            self.phase, self.word, self.steer = "parked", "PARKED: %.1f cm between the cars" % self.gap.place()[2], 0x80
+            self.phase, self.word, self.steer = "parked", "PARKED between the two cars", 0x80
             return 0x80, 0x80, "PARKED"
         self.steer = wheel_byte(driver, steer_in(s, e, turn), v)
         return self.steer, self.throttle.byte(IN_V, v, car, float(np.interp((self.steer - 64) / 1.28, WHEEL, BEND)), t, float(X[3])), "PARKING"

@@ -173,7 +173,9 @@ class WholeDrives(unittest.TestCase):
         self.assertTrue(-0.5 < s < 4.5, "it stands %.1f cm behind the line of the near sides" % s)
         self.assertLess(abs(e), 1.6)
         self.assertLess(abs(turn), 0.21)
-        self.assertTrue(said[-1].startswith("PARKED"), said)
+        self.assertEqual(said[-1], "PARKED between the two cars", said)
+        about = [float(q.split()[2]) for q in said if q.endswith("drives in")]
+        self.assertTrue(about and all(abs(q - wide) < 1.5 for q in about), "%s, and it is %.1f cm" % (said, wide))
         x, y = lot.pose()[:2]
         lot.run(2.0)
         self.assertLess(math.hypot(lot.pose()[0] - x, lot.pose()[1] - y), 0.5, "it stays there")
