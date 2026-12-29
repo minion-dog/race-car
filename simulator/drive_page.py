@@ -3,6 +3,7 @@ import ctypes
 import math
 import os
 import re
+import sys
 import threading
 import time
 from collections import deque
@@ -15,18 +16,25 @@ import numpy as np
 import boards
 import detection
 import direction
+import options
 import world3d
 import ui
 import wheels
 from worlds import WORLDS
 from engine import RACE_S, Engine, standing
 
+try:
+    import winsound
+except ImportError:                                                 # only Windows has it: then the start light is silent
+    winsound = None
+
 HERE = Path(__file__).resolve().parent
 VIEWS = [("behind", "BEHIND"), ("camera", "CAMERA"), ("above", "ABOVE")]
 SPEEDS = 1, 2, 4                                                    # times real time
 WORDS = {"LEARN": "WARM-UP", "FIND": "FINDS ITS PLACE", "HOLD": "FROM MEMORY", "STOP": "READY"}      # the words of the program, for visitors
 WARNINGS = {"NO LINE": "LOST", "WRONG WAY": "WRONG WAY", "BACK": "PULLS BACK"}      # one word when something happens
-COUNT_S = 0.7                                                       # 3 ... 2 ... 1: so long each
+COUNT_S, GO_S = 0.8, 1.2                                            # the start light: so long each of the three red lamps, and so long GO
+HAND_FILES = HERE.parent / "hand_steering"                          # driving with the hands in front of the laptop's camera; without this folder there are only two drivers
 BIG_S = 1.5                                                         # the big warning goes away after so long: one has to see the way back to the road
 TRAIL_CM = 500.0                                                    # so much of the driven way is shown
 ONE = threading.Lock()
@@ -62,7 +70,7 @@ def camera_colors(paper):
 
 
 class Keys:
-    """Which arrow keys are held right now. They count only while this window is in front"""
+    """Which driving keys are held right now. They count only while this window is in front"""
 
     def __init__(self):
         self.user = ctypes.WinDLL("user32")
@@ -72,11 +80,33 @@ class Keys:
         self.test = shared_memory.SharedMemory(name=test) if test else None
 
     def held(self):
-        """dict for Engine.tell: up, down, left, right"""
+        """dict for Engine.tell: up, down, left, right. Arrows, W A S D, or both: that is chosen in the settings"""
         whose = ctypes.c_ulong()
         self.user.GetWindowThreadProcessId(self.user.GetForegroundWindow(), ctypes.byref(whose))
         on = lambda k: bool(self.test.buf[k]) if self.test else whose.value == os.getpid() and self.user.GetAsyncKeyState(k) & 0x8000 != 0
-        return dict(up=on(0x26), down=on(0x28), left=on(0x25), right=on(0x27))
+        which = options.get("keys")
+        return {way: which != "letters" and on(arrow) or which != "arrows" and on(letter) for way, arrow, letter in (("up", 0x26, 0x57), ("down", 0x28, 0x53), ("left", 0x25, 0x41), ("right", 0x27, 0x44))}
+
+
+def beep(high, ms):
+    """One beep of the start light, without waiting for it"""
+    if winsound and options.get("beeps"):
+        threading.Thread(target=lambda: winsound.Beep(high, ms), daemon=True).start()
+
+
+def hand_view():
+    """The file that draws the hands (folder hand_steering)"""
+    if str(HAND_FILES) not in sys.path:
+        sys.path.append(str(HAND_FILES))
+    import hand_view
+    return hand_view
+
+
+def hand_camera():
+    """The laptop's camera. It is not opened yet, that does switch()"""
+    hand_view()
+    import hand_camera
+    return hand_camera.HandCamera(os.environ.get("RACE_SIM_HANDS") or 0)      # the other one is only for testing: a film
 
 
 class Follow:
@@ -109,10 +139,14 @@ class Page:
         self.app, self.map, self.who, self.reverse = app, boards.find(board), who, reverse
         self.view, self.speed, self.pause, self.keys, self.early = 0, 1, False, Keys(), []
         self.name, self.engine, self.scene, self.step, self.wheel, self.go = program_name(), None, None, "loading", None, 0
-        self.look = detection.Look()
+        self.look, self.green = detection.Look(), 0.0
+        self.cam, self.free, self.beeps = None, False, 0            # the laptop's camera; do the hands drive (the hand was in N once)?; so many beeps were given
+        self.hands, self.who = who == "hands", "you" if who == "hands" else who
+        self.drivers = [("program", "BY ITSELF"), ("you", "YOU: KEYS")] + [("hands", "YOU: HANDS")] * (HAND_FILES / "hand_view.py").exists()
         x, y, w = 28, 96, 480
-        self.b_who = [ui.Button(self.name, x + 24, y + 176, 212, 52, ui.BLUE, 20), ui.Button("YOU", x + 244, y + 176, 212, 52, ui.BLUE, 20)]
-        self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 20), ui.Button("THE OTHER WAY", x + 244, y + 276, 212, 52, ui.BLUE, 20)]
+        wide = 441 // len(self.drivers) - 9
+        self.b_who = [ui.Button(words, x + 24 + (wide + 9) * i, y + 176, wide, 52, ui.BLUE, 16) for i, (_, words) in enumerate(self.drivers)]
+        self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 17), ui.Button("ANTI-CLOCKWISE", x + 244, y + 276, 212, 52, ui.BLUE, 17)]
         self.b_start = ui.Button("START", x + 24, y + 364, w - 48, 84, ui.YELLOW, 42)
         self.b_world = ui.Button("", x + 24, y + 466, 268, 40, size=17)
         self.b_back = ui.Button("OTHER MAP", x + 300, y + 466, 156, 40, size=17)
@@ -160,21 +194,39 @@ class Page:
 
     def finish(self, q):
         """The race is over, or something went wrong"""
+        if self.cam:
+            self.cam.on = False                                     # the laptop's camera is on only while it is needed
         self.engine.close()
         self.engine, self.step, self.result = None, "result", q
         if q["phase"] == "done" and q["warm"] is not None:
             t = [0.0] + list(q["lap_t"])
             q["best"] = min((b - a for a, b in zip(t, t[1:])), default=None)
-            q["before"] = boards.add_result(self.map.key, q["laps"], q["best"], self.name if self.who == "program" else "YOU", self.reverse)
+            q["before"] = boards.add_result(self.map.key, q["laps"], q["best"], self.driver_name(), self.reverse)
 
     def tell(self):
         """The wishes of the visitor for the simulator"""
         if self.engine is None or self.step != "drive":
             return
         held = self.keys.held() if self.who == "you" else {}
+        if self.hands:
+            return self.tell_hands(held)
         if self.wheel is not None:                                  # the mouse drives: button held = forwards, the place of the mouse = the steering wheel
             held = dict(up=self.wheel[1] > 0, down=self.wheel[1] < 0, left=False, right=False)
         self.engine.tell(go=True, speed=self.speed, pause=self.pause, wheel=self.wheel and self.wheel[0], **held)
+
+    def tell_hands(self, held):
+        """The hands drive while both are seen, and only after the stick hand was in N once. A key always wins"""
+        order = self.cam.order(time.perf_counter()) if self.cam and not any(held.values()) else None
+        self.free = order is not None and (self.free or order[2])
+        if self.cam:
+            self.cam.locked = not self.free
+        wheel = None
+        if self.free:
+            turn, gear = order[:2]
+            wheel, held = -turn, dict(up=gear > 0, down=gear < 0, left=False, right=False)
+            if gear:
+                self.engine.tell(gear=max(gear, 1))                 # R goes back with the slowest gear
+        self.engine.tell(go=True, speed=1, pause=self.pause, wheel=wheel, **held)
 
     # ---- the picture
     def draw(self):
@@ -194,7 +246,7 @@ class Page:
         self.tell()
         q = self.follow.now()
         img = self.hud.draw(self.world(q), self.values(q)) if self.step in ("count", "drive") else cv2.resize(self.world(q), (1280, 720))
-        {"choose": self.draw_choice, "count": self.draw_count, "drive": self.draw_drive, "result": self.draw_result}[self.step](img)
+        {"choose": self.draw_choice, "learn": self.draw_learn, "count": self.draw_count, "drive": self.draw_drive, "result": self.draw_result}[self.step](img)
         return img
 
     def world(self, q):
@@ -235,6 +287,9 @@ class Page:
             i.update(mid=self.board.mid, edges=[self.board.left, self.board.right], closed=True)
         else:
             i.update(mid=s.get("mid"), edges=s.get("edges") or [], closed=s.get("closed", False), plan=None if s.get("plan") is None else s["plan"][:, :2])
+        if self.hands and self.cam and self.cam.on and self.step == "drive":      # the big wheel and the boxes of the gears show these
+            for k in ("v", "throttle", "steer", "gear"):
+                i.pop(k)
         wrong = None
         if self.step == "drive" and not self.pause:
             wrong = "PUT BACK" if q["hand"] else "OFF THE ROAD" if q["off"] else WARNINGS.get(q["word"])
@@ -255,43 +310,77 @@ class Page:
             ui.text(img, "best here %.2f laps, %s" % (best["laps"], best["who"]), 54, 209, 17, ui.SOFT, 500)
         if self.map.key in boards.TOO_TIGHT:
             ui.text(img, "!  Some bends are too tight. Can you do it?", 54, 233, 17, ui.ALERT, 650)
-        ui.text(img, "WHO DRIVES?   1  2", 54, 260, 17, ui.BLUE, 650)
-        ui.text(img, "WHICH WAY ROUND?   3", 54, 360, 17, ui.BLUE, 650)
+        ui.text(img, "WHO DRIVES?   " + "  ".join(str(k + 1) for k in range(len(self.drivers))), 54, 260, 17, ui.BLUE, 650)
+        ui.text(img, "WHICH WAY ROUND?   4", 54, 360, 17, ui.BLUE, 650)
         for i, b in enumerate(self.b_who):
-            b.draw(img, self.app.at, (self.who == "you") == bool(i))
+            b.draw(img, self.app.at, self.drivers[i][0] == self.driver())
         for i, b in enumerate(self.b_way):
             b.draw(img, self.app.at, self.reverse == bool(i))
         if self.reverse and self.who == "program":
             ui.text(img, "!  This way is harder: the real car pulls to the right.", 54, 447, 16, ui.ALERT, 600)
         self.b_start.draw(img, self.app.at)
-        self.b_world.words = "4  WORLD: %s" % WORLDS[self.map.world]["name"]
+        self.b_world.words = "5  WORLD: %s" % WORLDS[self.map.world]["name"]
         self.b_world.draw(img, self.app.at)
         self.b_back.draw(img, self.app.at)
         ui.sheet(img, 28, 636, 480, 36, lift=3)
-        ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "ENTER = start.   Drive with the arrow keys or the mouse", 268, 660, 14, ui.SOFT, 500, "center")
+        ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "START = the laptop's camera goes on. Nothing is saved." if self.hands else "ENTER = start.   Drive with %s or the mouse" % self.key_words(), 268, 660, 14, ui.SOFT, 500, "center")
+
+    def driver(self):
+        return "hands" if self.hands else self.who
+
+    def driver_name(self):
+        return self.name if self.who == "program" else "YOUR HANDS" if self.hands else "YOU"
+
+    def key_words(self):
+        return {"both": "arrow keys, W A S D", "arrows": "the arrow keys", "letters": "W A S D"}[options.get("keys")]
+
+    def draw_learn(self, img):
+        """Before the start light: the camera learns the two hands"""
+        hand_view().draw(img, self.cam, at_mouse=self.app.at)
+        self.b_out.draw(img, self.app.at)
+        if self.cam.on and self.cam.eyes.state == "FOLLOW" and time.perf_counter() - self.cam.t_seen < 0.3:
+            self.step, self.go, self.beeps = "count", time.perf_counter(), 0
+
+    def draw_light(self, img, n):
+        """The start light at the top: one more red lamp each time, then all green. n = 0, 1, 2 or 3 = GO. The numbers and the word say it too, not only the colour"""
+        ui.sheet(img, 452, 92, 376, 134, ui.NIGHT, 9)
+        ui.chequers(img, 452, 92, 376, 8)
+        for k in range(3):
+            c, on = (530 + 110 * k, 163), n >= 3 or k <= n
+            cv2.circle(img, c, 48, (28, 24, 22), -1, cv2.LINE_AA)
+            cv2.circle(img, c, 43, (58, 52, 48) if not on else (90, 215, 60) if n >= 3 else ui.RED, -1, cv2.LINE_AA)
+            cv2.circle(img, c, 43, ui.WHITE if on else (90, 84, 80), 3, cv2.LINE_AA)
+            ui.italic(img, "GO!"[k] if n >= 3 else str(3 - k), c[0], c[1] + 21, 58, ui.INK if n >= 3 else ui.WHITE if on else (110, 104, 100), "center")
 
     def draw_count(self, img):
-        """3, 2, 1 on a bright plate: meanwhile the simulator gets ready"""
+        """The start light: meanwhile the simulator gets ready"""
         n = int((time.perf_counter() - self.go) / COUNT_S)
-        if n < 3:
-            ui.sheet(img, 540, 170, 200, 210, (ui.RED, ui.YELLOW, (90, 215, 60))[n], lift=9)      # like the lights at the start: the number says it, the colour only helps
-            ui.italic(img, str(3 - n), 640, 335, 170, ui.WHITE if n == 0 else ui.INK, "center")
-        elif self.ready:
-            self.step = "drive"
-        else:
+        while self.beeps <= min(n, 2):
+            self.beeps += 1
+            beep(620, 180)
+        if n >= 3 and self.ready:
+            self.step, self.green = "drive", time.perf_counter()
+            beep(1240, 500)
+        elif n >= 3:
             ui.sheet(img, 430, 290, 420, 100, lift=7)
             ui.italic(img, "GETTING READY ...", 640, 354, 38, align="center")
+        self.draw_light(img, 3 if self.step == "drive" else min(n, 2))
 
     def draw_drive(self, img):
+        if self.hands and self.cam:
+            hand_view().draw(img, self.cam, self.free, True, self.last["v"], True, self.app.at)
+        started = time.perf_counter() - self.green > GO_S
+        if not started:
+            self.draw_light(img, 3)
         for i, b in enumerate(self.b_view):
             b.draw(img, self.app.at, i == self.view)
-        for s, b in zip(SPEEDS, self.b_speed):
+        for s, b in zip(SPEEDS, self.b_speed if not self.hands else ()):      # the hands drive in real time
             b.draw(img, self.app.at, s == self.speed)
         self.b_pause.draw(img, self.app.at, self.pause)
         self.b_out.draw(img, self.app.at)
-        if self.who == "you" and self.last["left"] is None:
+        if self.who == "you" and not self.hands and started and self.last["left"] is None:
             ui.sheet(img, 340, 108, 600, 78, lift=5)
-            ui.text(img, "DRIVE WITH THE ARROW KEYS", 640, 140, 25, ui.TEXT, 700, "center")
+            ui.text(img, "DRIVE WITH " + self.key_words().upper(), 640, 140, 25, ui.TEXT, 700, "center")
             ui.text(img, "or hold the mouse button and steer with the mouse.   1 to 6 = gear", 640, 169, 15, ui.SOFT, 500, "center")
         if self.pause:
             ui.sheet(img, 440, 270, 400, 140, lift=8)
@@ -315,7 +404,7 @@ class Page:
             ui.text(img, more, 640, 322, 20, ui.SOFT, 500, "center")
         else:
             before = q["before"]
-            ui.text(img, "%s     %s" % (self.map.name.upper(), self.name if self.who == "program" else "YOU"), 640, 160, 22, ui.BLUE, 650, "center")
+            ui.text(img, "%s     %s" % (self.map.name.upper(), self.driver_name()), 640, 160, 22, ui.BLUE, 650, "center")
             ui.italic(img, "%.2f LAPS" % max(q["laps"], 0.0), 640, 268, 88, ui.YELLOW, "center")
             ui.text(img, "in %d seconds, in the simulator" % RACE_S, 640, 314, 22, ui.SOFT, 500, "center")
             numbers = ("BEST LAP", "%.2f s" % q["best"] if q["best"] else "-"), ("WARM-UP LAP", "%.0f s" % q["warm"] if self.who == "program" else "-"), ("LEFT THE ROAD", "%d x" % q["outs"])
@@ -332,10 +421,25 @@ class Page:
 
     # ---- what the visitor does
     def choose(self, who=None, reverse=None):
+        if who is not None:
+            self.hands, who = who == "hands", "you" if who == "hands" else who
+            if not self.hands:
+                self.no_camera()
         who, reverse = self.who if who is None else who, self.reverse if reverse is None else reverse
         if (who, reverse) != (self.who, self.reverse):
             self.who, self.reverse = who, reverse
             self.new_world()
+
+    def no_camera(self):
+        """The laptop's camera is closed"""
+        if self.cam:
+            self.cam.on = self.cam.alive = False
+        self.cam, self.free = None, False
+
+    def place_buttons(self):
+        """With the hands the lower edge belongs to the wheel and the gears: then the buttons stand on the left, one above the other"""
+        for i, b in enumerate((*self.b_view, self.b_pause, self.b_out)):
+            b.x, b.y, b.w = (10, 420 + 36 * i, 92) if self.hands else ((330 + 98 * i, 680, 92) if i < 3 else (808, 680, 80) if i == 3 else (894, 680, 56))
 
     def other_world(self):
         """The next room for this map; the road and the race stay the same"""
@@ -343,10 +447,15 @@ class Page:
         self.scene.world = WORLDS[self.map.world]
 
     def begin(self):
-        """Off it goes: 3, 2, 1"""
+        """Off it goes: with the hands the camera learns them first, then the start light"""
         if self.engine is None:
             self.new_world()
-        self.step, self.go, self.wheel = "count", time.perf_counter(), None
+        self.step, self.go, self.wheel, self.beeps, self.green, self.free = "count", time.perf_counter(), None, 0, 0.0, False
+        self.place_buttons()
+        if self.hands:
+            self.cam, self.step, self.speed = self.cam or hand_camera(), "learn", 1
+            if not self.cam.on:
+                self.cam.switch()
 
     def key(self, k):
         if k == ui.ESC:
@@ -356,16 +465,21 @@ class Page:
         elif self.step == "choose":
             if k in (ui.ENTER, ui.SPACE):
                 self.begin()
-            elif k in (ord("1"), ord("2")):
-                self.choose(who="program" if k == ord("1") else "you")
-            elif k == ord("3"):
-                self.choose(reverse=not self.reverse)
+            elif ord("1") <= k < ord("1") + len(self.drivers):
+                self.choose(who=self.drivers[k - ord("1")][0])
             elif k == ord("4"):
+                self.choose(reverse=not self.reverse)
+            elif k == ord("5"):
                 self.other_world()
             elif k in (ui.LEFT, ui.RIGHT):
-                self.choose(who="program" if k == ui.LEFT else "you")
+                names = [q for q, _ in self.drivers]
+                self.choose(who=names[min(max(names.index(self.driver()) + (1 if k == ui.RIGHT else -1), 0), len(names) - 1)])
             elif k in (ui.UP, ui.DOWN):
                 self.choose(reverse=k == ui.DOWN)
+        elif self.step in ("learn", "drive") and self.hands and k in (ord("c"), ord("C")):
+            self.cam.switch()
+        elif self.step in ("learn", "drive") and self.hands and k in (ord("l"), ord("L")):
+            self.cam.learn_again()
         elif self.step == "drive":
             if k == ui.SPACE:
                 self.pause = not self.pause
@@ -380,9 +494,10 @@ class Page:
 
     def mouse(self, event, x, y, flags):
         if self.step == "choose":
-            for i, (a, b) in enumerate(zip(self.b_who, self.b_way)):
-                if a.hit(event, x, y):
-                    return self.choose(who=("program", "you")[i])
+            for (who, _), b in zip(self.drivers, self.b_who):
+                if b.hit(event, x, y):
+                    return self.choose(who=who)
+            for i, b in enumerate(self.b_way):
                 if b.hit(event, x, y):
                     return self.choose(reverse=bool(i))
             if self.b_start.hit(event, x, y):
@@ -390,6 +505,11 @@ class Page:
             elif self.b_world.hit(event, x, y):
                 self.other_world()
             elif self.b_back.hit(event, x, y):
+                self.app.go("maps", show=self.map.key)
+        elif self.step in ("learn", "drive") and self.hands and not self.cam.on and self.camera_button(event, x, y):
+            self.cam.switch()
+        elif self.step == "learn":
+            if self.b_out.hit(event, x, y):
                 self.app.go("maps", show=self.map.key)
         elif self.step == "drive":
             self.drive_mouse(event, x, y, flags)
@@ -401,12 +521,16 @@ class Page:
             elif self.b_end[2].hit(event, x, y):
                 self.app.go("maps", show=self.map.key)
 
+    def camera_button(self, event, x, y):
+        x0, y0, x1, y1 = hand_view().BUTTON
+        return event == cv2.EVENT_LBUTTONDOWN and x0 <= x <= x1 and y0 <= y <= y1
+
     def drive_mouse(self, event, x, y, flags):
         for i, b in enumerate(self.b_view):
             if b.hit(event, x, y):
                 self.view = i
                 return
-        for s, b in zip(SPEEDS, self.b_speed):
+        for s, b in zip(SPEEDS, self.b_speed if not self.hands else ()):
             if b.hit(event, x, y):
                 self.speed = s
                 return
@@ -414,7 +538,7 @@ class Page:
             self.pause = not self.pause
         elif self.b_out.hit(event, x, y):
             self.app.go("maps", show=self.map.key)
-        elif self.who == "you":
+        elif self.who == "you" and not self.hands:
             press = event in (cv2.EVENT_LBUTTONDOWN, cv2.EVENT_RBUTTONDOWN)
             if press or self.wheel is not None and event == cv2.EVENT_MOUSEMOVE and flags & (cv2.EVENT_FLAG_LBUTTON | cv2.EVENT_FLAG_RBUTTON):
                 way = (1 if event == cv2.EVENT_LBUTTONDOWN else -1) if press else self.wheel[1]
@@ -423,6 +547,7 @@ class Page:
                 self.wheel = None
 
     def close(self):
+        self.no_camera()
         if self.engine is not None:
             self.engine.close()
             self.engine = None

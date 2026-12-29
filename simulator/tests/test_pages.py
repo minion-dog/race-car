@@ -1,11 +1,14 @@
-"""The pages of the simulator: every button and every key does something (TC-SET-14, TC-SIM). No window opens, no camera is opened, no sound is made, and nothing is saved.
+"""The pages of the simulator: every button and every key does something (TC-SET-14, 15, TC-PAG). No window opens, no camera is opened, no sound is made, and nothing is saved.
 
 Run only this file:  python -m unittest discover -s simulator/tests -p test_pages.py -v
 """
 
+import os
 import sys
+import time
 import types
 import unittest
+from multiprocessing import shared_memory
 from pathlib import Path
 from unittest import mock
 
@@ -13,6 +16,8 @@ import cv2
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "simulator")]
+import boards  # noqa: E402
+import drive_page  # noqa: E402
 import options  # noqa: E402
 import settings_page  # noqa: E402
 import start_page  # noqa: E402
@@ -80,6 +85,179 @@ class SettingsTest(PagesTest):
         for wrong in ("x", 3, None):
             self.assertEqual("both", options.clean(dict(keys=wrong))["keys"])
         self.assertTrue(options.clean({})["beeps"])
+
+
+class Engine:
+    """Stands for the simulator behind the page: it only remembers what it was told"""
+
+    def __init__(self, m, reverse=False, who="program"):
+        self.who, self.said, self.gears = who, {}, []
+
+    def tell(self, **what):
+        self.gears += [what["gear"]] if "gear" in what else []
+        self.said.update(what)
+
+    def news(self):
+        return []
+
+    def seen(self):
+        return None
+
+    def alive(self):
+        return True
+
+    def close(self):
+        pass
+
+
+class Camera:
+    """Stands for the laptop's camera with two hands in front of it. answer: what the hands say, None = not seen"""
+
+    def __init__(self):
+        self.on, self.alive, self.locked, self.answer, self.t_seen = False, True, True, None, -9.0
+        self.eyes, self.learned = types.SimpleNamespace(state="EMPTY"), 0
+
+    def switch(self):
+        self.on = not self.on
+
+    def learn_again(self):
+        self.learned += 1
+
+    def order(self, now):
+        return self.answer
+
+
+class DriveTest(PagesTest):
+    def setUp(self):
+        super().setUp()
+        self.held, self.beeps, self.camera = {}, [], Camera()
+        view = types.SimpleNamespace(draw=lambda img, *a, **k: img, BUTTON=(380, 300, 900, 400))
+        for name, fake in (("Engine", Engine), ("beep", lambda high, ms: self.beeps.append(high)), ("hand_camera", lambda: self.camera), ("hand_view", lambda: view)):
+            patch = mock.patch.object(drive_page, name, fake)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def page(self, who="program"):
+        page = drive_page.Page(App(), boards.all_maps()[0].key, who)
+        page.keys = types.SimpleNamespace(held=lambda: dict(dict(up=False, down=False, left=False, right=False), **self.held))
+        page.draw()
+        page.draw()
+        self.assertEqual("choose", page.step)
+        return page
+
+    def go(self, page):
+        """Through the start light"""
+        page.ready = True
+        page.go -= 3 * drive_page.COUNT_S
+        page.draw()
+        self.assertEqual("drive", page.step)
+
+    def test_tc_pag_1_the_choice(self) -> None:
+        """TC-PAG-1: DRIVE A MAP: three drivers, two directions and the room, each by click and by key. The words say who drives: BY ITSELF, YOU: KEYS, YOU: HANDS."""
+        page = self.page()
+        self.assertEqual(["BY ITSELF", "YOU: KEYS", "YOU: HANDS"], [b.words for b in page.b_who])
+        self.assertEqual(["CLOCKWISE", "ANTI-CLOCKWISE"], [b.words for b in page.b_way])
+        for i, who in enumerate(("program", "you", "hands")):
+            press(page, page.b_who[(i + 1) % 3])
+            press(page, page.b_who[i])
+            self.assertEqual(who, page.driver())
+            page.key(ord("1") + (i + 1) % 3)
+            page.key(ord("1") + i)
+            self.assertEqual((who, "program" if who == "program" else "you"), (page.driver(), page.engine.who))
+            page.draw()
+        page.key(ui.LEFT)
+        self.assertEqual("you", page.driver())
+        press(page, page.b_way[1])
+        self.assertTrue(page.reverse)
+        page.key(ord("4"))
+        self.assertFalse(page.reverse)
+        world = page.map.world
+        page.key(ord("5"))
+        self.assertNotEqual(world, page.map.world)
+        page.map.world = world
+
+    def test_tc_pag_2_the_start_light(self) -> None:
+        """TC-PAG-2: three red lamps, one after the other, each with a beep; then GO with a higher one. It waits while the simulator is not ready. The numbers 3 2 1 and GO are drawn too, so nobody needs the colours."""
+        page, seen = self.page("you"), []
+        page.draw_light = lambda img, n, old=page.draw_light: (seen.append(n), old(img, n))
+        page.key(ui.ENTER)
+        page.draw()
+        for _ in range(3):
+            page.go -= drive_page.COUNT_S
+            page.draw()
+        self.assertEqual(([0, 1, 2, 2], [620] * 3, "count"), (seen, self.beeps, page.step))
+        page.ready = True
+        page.draw()
+        self.assertEqual((3, [620] * 3 + [1240], "drive"), (seen[-1], self.beeps, page.step))
+
+    def test_tc_pag_3_which_keys(self) -> None:
+        """TC-PAG-3: arrows, W A S D or both drive, as the settings say. Nothing else does."""
+        memory = shared_memory.SharedMemory(create=True, size=256)
+        self.addCleanup(memory.unlink)
+        self.addCleanup(memory.close)
+        with mock.patch.dict(os.environ, RACE_SIM_KEYS=memory.name):
+            keys = drive_page.Keys()
+        self.addCleanup(keys.test.close)
+        for which, arrows, letters in (("both", True, True), ("arrows", True, False), ("letters", False, True)):
+            self.kept["keys"] = which
+            for codes, works in (((0x26, 0x28, 0x25, 0x27), arrows), (b"WSAD", letters), (b"QEZX", False)):
+                for code, way in zip(codes, ("up", "down", "left", "right")):
+                    memory.buf[code] = 1
+                    self.assertEqual({q: works and q == way for q in ("up", "down", "left", "right")}, keys.held(), (which, code))
+                    memory.buf[code] = 0
+
+    def test_tc_pag_4_the_hands_drive(self) -> None:
+        """TC-PAG-4: the hands drive the simulated car. Only after START the camera is on, first it learns the hands, then comes the start light. They drive only after the stick was in N. Left is left, R goes back, a key
+        wins, and hands that are gone let the car roll out. C and L work, and leaving the page closes the camera."""
+        page, camera = self.page("hands"), self.camera
+        self.assertIsNone(page.cam)
+        press(page, page.b_start)
+        page.draw()
+        self.assertEqual(("learn", True), (page.step, camera.on))
+        camera.eyes.state, camera.t_seen = "FOLLOW", time.perf_counter()
+        page.draw()
+        self.assertEqual("count", page.step)
+        self.go(page)
+        said = page.engine.said
+
+        def drives(answer, **held):
+            camera.answer, self.held = answer, held
+            page.draw()
+            return said["wheel"], said["up"], said["down"]
+
+        self.assertEqual((None, False, False), drives((0.5, 3, False)), "the stick was not in N yet")
+        self.assertEqual((-0.0, False, False), drives((0.0, 0, True)))
+        self.assertFalse(camera.locked)
+        self.assertEqual((-0.5, True, False), drives((0.5, 3, False)))
+        self.assertEqual((0.7, False, True), drives((-0.7, -1, False)))
+        self.assertEqual([3, 1], page.engine.gears)
+        self.assertEqual((None, True, False), drives((0.5, 3, False), up=True), "a key wins")
+        self.assertEqual((None, False, False), drives((0.5, 3, False)), "after a key the hands begin in N again")
+        drives((0.0, 0, True))
+        self.assertEqual((None, False, False), drives(None))
+        self.assertTrue(camera.locked)
+        page.key(ord("l"))
+        page.key(ord("c"))
+        self.assertEqual((1, False), (camera.learned, camera.on))
+        click(page, 640, 350)
+        self.assertTrue(camera.on, "the big button switches it on again")
+        press(page, page.b_view[1])
+        self.assertEqual(1, page.view)
+        press(page, page.b_out)
+        self.assertEqual(["maps"], page.app.went)
+        page.close()
+        self.assertEqual((False, False), (camera.on, camera.alive))
+
+    def test_tc_pag_5_the_result_has_a_name(self) -> None:
+        """TC-PAG-5: the result says who drove, and the camera is off as soon as the race is over."""
+        for who, name in (("program", drive_page.program_name()), ("you", "YOU"), ("hands", "YOUR HANDS")):
+            with self.subTest(who), mock.patch.object(boards, "add_result", return_value=None) as add:
+                page = self.page(who)
+                page.begin()
+                page.finish(dict(phase="done", warm=9.0, laps=3.2, lap_t=[10.0, 21.0], outs=0))
+                self.assertEqual(name, add.call_args.args[3])
+                self.assertEqual((720, 1280, 3), page.draw().shape)
+                self.assertFalse(self.camera.on)
 
 
 if __name__ == "__main__":
