@@ -24,10 +24,11 @@ STILL = 0.018                                            # and the middle of a h
 MARKERS = 1, 2                                           # numbers of the printed markers (DICT_4X4_50): wheel, gear stick
 MARKER_R = 0.667                                         # a marker of 6 cm counts like a fist with a radius of 4 cm
 PRIOR = 1.1                                              # so much more likely it must be "hand" than "something else" (logarithm)
-REACH = 0.27                                             # about 20 cm: what is further away from the place where the hand was learned is not this hand (cards that were swapped)
+REACH = 0.33                                             # about 25 cm, from N to the box of R and a little more: what is further away from the place where the hand was learned is not this hand (cards that were swapped)
 READ_S, WERE_THERE = 3.0, "YOUR HANDS WERE THERE TOO EARLY: take them down"      # so long it shows why learning did not succeed
 LIFT = 2.5                                               # so many times its own radius (10 cm) a hand may be higher than it was learned if it also came to the middle: that is where the head is
 FAR_UP, INWARD, AGAIN = 4.0, 1.0, 5.0                    # in radii: beside the wheel it may be so much higher or lower (16 cm: who turns a wheel in the air lifts the hand); so far to the middle; a lost hand is looked for so far around (20 cm)
+BOXES = 0.15, 0.20                                       # the stick hand may go so far up (also to the middle: gear 1) and down, in shares of the picture, however small it is: there are the boxes of the gears
 LIGHTS = 0.72, 0.82, 0.91, 1.0, 1.1, 1.22                # the learned colours also count when they are so much darker or brighter
 PART, SWAY = 4, 2                                        # is something new here? That is asked in a picture that is 4 times smaller; the head may move so many pixels of it and is still nothing new
 SIZES = (0.70, 1.45), (0.55, 1.9)                        # a fist may get so much smaller and bigger than it was learned: the wheel hand stays where it is, the stick hand moves to and from the camera
@@ -336,7 +337,7 @@ class HandEyes:
                     q = None                             # that is the other hand's side
                 if q and q[3] > 0.55 and SIZES[i][0] * rest.r < q[2] / WIDE < SIZES[i][1] * rest.r and (not old or 0.7 < q[2] / WIDE / old.r < 1.4):
                     found[i] = Place(q[0] / WIDE, q[1] / WIDE, q[2] / WIDE, "hand")
-        found = [q if q and self.at_its_place(q, rest) else None for q, rest in zip(found, self.rest)]
+        found = [q if q and self.at_its_place(q, rest, i) else None for i, (q, rest) in enumerate(zip(found, self.rest))]
         if None not in found and math.hypot(found[0].x - found[1].x, found[0].y - found[1].y) < 0.8 * (found[0].r + found[1].r):
             found = [None, None]                         # both have the same hand
         self.count += 1
@@ -352,11 +353,12 @@ class HandEyes:
                 self.hands[i], self.speed[i] = None, (0.0, 0.0)
         self.found = found
 
-    def at_its_place(self, q, rest):
+    def at_its_place(self, q, rest, i):
         """A hand that is lifted or lowered by more than 16 cm has let go of the wheel or the stick, even when it can still be seen. On its way to the head already at 10 cm"""
         lifted = (q.y - self.high / 2) / q.r - (rest.y - self.high / 2) / rest.r
         inward = ((q.x - 0.5) / q.r - (rest.x - 0.5) / rest.r) * (1 if rest.x < 0.5 else -1)
-        return abs(lifted) < (LIFT if lifted < 0 and inward > INWARD else FAR_UP) and math.hypot(q.x - rest.x, q.y - rest.y) < REACH
+        up, down = (max(LIFT, BOXES[0] / q.r), max(FAR_UP, BOXES[1] / q.r)) if i else (LIFT, FAR_UP)
+        return abs(lifted) < (up if lifted < 0 and inward > INWARD else down) and math.hypot(q.x - rest.x, q.y - rest.y) < REACH
 
     def learn_more(self, now, i, at):
         """The light changes, and the colours of the hand with it: 1/3 of what it knows comes from the last seconds. The other 2/3 always stay as they were learned"""
