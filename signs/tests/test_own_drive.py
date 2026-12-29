@@ -64,6 +64,20 @@ class OwnDrive(unittest.TestCase):
             self.assertLess(abs(places[-1]), 5.0, (name, places))
             self.assertEqual(cm > 90.0, name == "stop")
 
+    def test_tc_sgn_60_one_sign_after_a_quick_turn(self):
+        """TC-SGN-60: in a quick turn the car thinks for a moment that it has turned less than it did, and the sign is not where it should be. It is still the same one, so nothing is obeyed twice. Two of a kind in one picture are two."""
+        def seen(way, far=40.0, name="stop"):
+            return SimpleNamespace(ahead=far * math.cos(way), left=far * math.sin(way), card=6.0, name=name, up=8.0, box=(300, 100, 1700 / far, 1700 / far))
+        for way, name, alone, same in ((0.1, "stop", True, True), (0.45, "stop", True, True), (0.45, "stop", False, False), (0.45, "no_entry", True, False), (1.1, "stop", True, False)):
+            D = OnTheRoad()
+            first = D.remember(seen(0.0), 1.0)
+            first.size = 4.0
+            again = D.remember(seen(way, 34.0, name), 1.2, alone)
+            self.assertEqual(again is first, same, (way, name, alone))
+            self.assertEqual(len(D.cards), 2 - same)
+            if same and way > 0.2:
+                self.assertEqual((len(again.looks), again.before), (1, 4.0))
+
     def test_tc_sgn_58_as_big_as_the_last_one(self):
         """TC-SGN-58: a sign is most likely as big as the last one of its kind. So the car knows its size after a few looks, also when it hardly moves. Is it another one, twice or half as big, then the looks win. A new road: all is forgotten."""
         def drive_on(D, size, upto):                       # past a sign of this size (cm) that stands 10 cm beside a straight road. What the car believes, from look to look

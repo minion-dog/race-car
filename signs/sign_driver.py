@@ -30,6 +30,7 @@ NEAR = 70.0                                                # signs further away 
 BESIDE = 16.0                                              # the middle of a sign stands at most so far beside the line of our road (cm), or on the road: others belong to another road
 KEPT_S = 0.8                                               # a sign that was read so long ago (s) still stands there, even if this picture is smeared or only half of the sign is in it
 SAME_WAY, SAME_BIG = 0.16, 1.45                            # two looks at one sign: the direction differs by less than this (rad), and one is at most so many times as big as the other
+QUICK = 0.7, 2.2                                           # and if it is the only one of its kind in the picture: so far to the side (rad), so many times as big. In a quick turn the car does not know well how far it has turned
 EVERY, LOOKS_KEPT = 0.8, 14                                # its real size: a look every so many cm of our drive, the last so many of them
 ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.06            # how wrong a look is: its height (a share of it, and pixels), its direction (rad; the car does not know its own heading better)
 LIKE_BEFORE = 0.25                                         # a sign is most likely as big as the last one of its kind, to this share of it: that helps where there is little time to measure
@@ -111,6 +112,12 @@ class Card:
         elif size <= 0 and self.sure:
             self.size = 99.0                               # it does not come nearer at all: it is far away
 
+    def turned(self):
+        """It is not where we thought, because we have turned more or less than we thought: the older looks say nothing any more. How big it is stays"""
+        if self.size is not None and SIZES[0] < self.size < SIZES[1]:
+            self.before = self.size
+        self.looks.clear()
+
     def counts(self, seen):
         """May the car obey it? Our own cards of 6 cm at once, everything else when its real size is known. What hangs on a wall never"""
         if self.size is None:
@@ -164,7 +171,7 @@ class SignDriver(RaceDriver):
         self.pose = x + step * math.cos(way + bent / 2), y + step * math.sin(way + bent / 2), way + bent
         for q in self.cards:
             q.move(step, bent)
-        mine, stood = [self.remember(q, t) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
+        mine, stood = [self.remember(q, t, sum(z.name == q.name for z in found) == 1) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
         for q, k in zip(found, mine):
             if stood is not None and k.size is None and q.name not in LIMITS:
                 k.known(q, stood)
@@ -210,13 +217,20 @@ class SignDriver(RaceDriver):
         k = min(max(int(round((q["along"] - known["start"]) / known["step"])), 0), len(known["mid"]) - 1)
         return abs(q["beside"]) - float(np.hypot(*(known["left" if q["beside"] > 0 else "right"][k] - known["mid"][k])))
 
-    def remember(self, seen, t):
-        """One more look at a sign: is it one that we know? Returns its card"""
-        way, big = math.atan2(seen.left, seen.ahead), float(seen.box[3])
-        near = min((q for q in self.cards if q.t < t), key=lambda q: abs(math.atan2(q.y, q.x - AHEAD) - way), default=None)
-        if near is None or abs(math.atan2(near.y, near.x - AHEAD) - way) > SAME_WAY or not 1 / SAME_BIG < big / near.big < SAME_BIG:
-            near = Card(seen.ahead + AHEAD, seen.left, self.sizes.get(seen.name))
-            self.cards.append(near)
+    def remember(self, seen, t, alone=True):
+        """One more look at a sign: is it one that we know? alone = the only one of its kind in this picture. Returns its card"""
+        big, old = float(seen.box[3]), [q for q in self.cards if q.t < t]
+
+        def off(q):
+            return abs(math.atan2(q.y, q.x - AHEAD) - math.atan2(seen.left, seen.ahead))
+        near = min(old, key=off, default=None)
+        if near is None or off(near) > SAME_WAY or not 1 / SAME_BIG < big / near.big < SAME_BIG:
+            alike = [q for q in old if q.name == seen.name and off(q) < QUICK[0] and 1 / SAME_BIG < big / q.big < QUICK[1]] if alone else []
+            near = alike[0] if len(alike) == 1 else Card(seen.ahead + AHEAD, seen.left, self.sizes.get(seen.name))
+            if alike[:1] == [near]:
+                near.turned()
+            else:
+                self.cards.append(near)
         near.look(seen, t, self.pose)
         if near.sure and SIZES[0] < near.size < SIZES[1]:
             self.sizes[near.name] = near.size
