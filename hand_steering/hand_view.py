@@ -197,6 +197,12 @@ def draw(out, camera, ready=True, road=True, v=None, photo=True, at_mouse=(-1, -
                 ring(out, x, y, 0.082 * W, ui.YELLOW, 14, eyes.done)
             ui.glass(out, x - 140, y + 118, 280, 42, ui.NIGHT, 0.8)
             ui.text(out, name, x, y + 148, 24, ui.WHITE, 700, "center", ui.ITALIC)
+        x, y = at(*he.OVAL[:2])                          # here the face belongs: it has the colour of the hands, so the program must know it
+        for c, thick in ((ui.NIGHT, 10), (ui.YELLOW if state == "EMPTY" else ui.WHITE, 5)):
+            cv2.ellipse(out, (int(x), int(y)), (int(he.OVAL[2] * W), int(1.4 * he.OVAL[2] * W)), 0, 0, 360, c, thick, cv2.LINE_AA)
+        if state == "EMPTY":
+            ui.glass(out, x - 60, y + 160, 120, 38, ui.NIGHT, 0.8)
+            ui.text(out, "FACE", x, y + 187, 24, ui.YELLOW, 700, "center", ui.ITALIC)
         plate(out, *advice(camera), y=12)
         return out
     if not seen:                                         # nobody steers: straight on, no gear. The whole person is shown, so the hands find their places again

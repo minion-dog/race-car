@@ -159,6 +159,27 @@ class EyesTest(unittest.TestCase):
                 for hand, true, rest, begin in zip(play.eyes.hands, (left, right), play.eyes.rest, (WHEEL, STICK)):
                     self.assertLess(abs(hs.aside(hand.x, hand.r, rest) - (true[0] - begin[0])), 2.0)
 
+    def test_tc_hnd_35_never_the_face(self) -> None:
+        """TC-HND-35: the videos of 29 Dec: the person leans over, and the stick jumped from the hand to the face (in 64 of 64 pictures with the old finder). Now the head is followed too. The stick hand is gone and the
+        head is where the gears are: nothing is found. The hand is there as well: it is found, not the face. The person comes 1.35 times closer: the bigger hand is still found."""
+        for name, person in PERSONS.items():
+            for lean, near, hand in (((110, 10), 1.0, None), ((110, 10), 1.0, (9, 6)), ((70, 20), 1.35, (6, 0))):
+                with self.subTest(name, lean=lean, near=near, hand=hand):
+                    play, wrong, seen = Play(person).learned(), 0, 0
+                    for i in range(50):
+                        u = min(i / 25, 1.0)
+                        play.person.lean, play.person.near = (lean[0] * u, lean[1] * u), 1 + (near - 1) * u
+                        z = STICK[2] / play.person.near
+                        true = hand and (STICK[0] + hand[0] * u, STICK[1] + hand[1] * u, z)
+                        play.go(1 / FPS, (WHEEL[0], WHEEL[1], z), true)
+                        q = play.eyes.found[1]
+                        if i > 25 and q:
+                            seen += 1
+                            wrong += not hand or math.hypot(q.x - 0.5 - drawn.F * true[0] / z / drawn.W, q.y - play.eyes.high / 2 - drawn.F * true[1] / z / drawn.W) > 0.05
+                    self.assertEqual(0, wrong, "the face is taken for the hand")
+                    self.assertGreaterEqual(seen, 22 if hand else 0)
+                    self.assertAlmostEqual(0.5 + lean[0] / drawn.W, play.eyes.head[0] / he.WIDE, delta=0.03)
+
     def test_tc_hnd_6_somebody_behind(self) -> None:
         """TC-HND-6: somebody with the same skin walks behind the person, once while the hands are learned and once while they drive: the hands stay where they are."""
         play = Play(dict(PERSONS["bare arms"], other=True)).learned()

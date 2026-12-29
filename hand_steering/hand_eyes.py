@@ -4,6 +4,8 @@
 2. HOLD: both fists are held in two circles for 2 s. It learns their colours (any skin, gloves too), and the colours of everything else.
 3. FOLLOW: in every picture it asks each pixel near the last place: do you have a colour of this hand, and are you different from the picture without hands? The middle of the thickest
    spot is the middle of the fist, and its middle distance to the edge is the size. A hand that comes closer gets bigger.
+The HEAD has the colour of the hands. When the person leans over, it is in a new place, and there it looks like a hand. So the head is found in the picture without hands, followed by what it looks like
+(hair, eyes, beard), and nothing inside it can be a hand. How big it is also says how close the person sits: the hands are that much bigger too.
 Second way, for bad light: a printed marker in the hand. When a hand is learned with a marker, only this marker counts for it.
 
 All lengths are shares of the width of the picture. x and y are those of the mirrored picture, as the person sees it: 0, 0 = upper left corner."""
@@ -28,12 +30,19 @@ REACH = 0.33                                             # about 25 cm, from N t
 READ_S, WERE_THERE = 3.0, "YOUR HANDS WERE THERE TOO EARLY: take them down"      # so long it shows why learning did not succeed
 LIFT = 2.5                                               # so many times its own radius (10 cm) a hand may be higher than it was learned if it also came to the middle: that is where the head is
 FAR_UP, INWARD, AGAIN = 4.0, 1.0, 5.0                    # in radii: beside the wheel it may be so much higher or lower (16 cm: who turns a wheel in the air lifts the hand); so far to the middle; a lost hand is looked for so far around (20 cm)
+SIDE = 0.55, 0.54                                        # the wheel hand is never further right than this, the stick hand never further left: in the middle there is the face
 BOXES = 0.15, 0.20                                       # the stick hand may go so far up (also to the middle: gear 1) and down, in shares of the picture, however small it is: there are the boxes of the gears
 LIGHTS = 0.72, 0.82, 0.91, 1.0, 1.1, 1.22                # the learned colours also count when they are so much darker or brighter
 PART, SWAY = 4, 2                                        # is something new here? That is asked in a picture that is 4 times smaller; the head may move so many pixels of it and is still nothing new
-SIZES = (0.70, 1.45), (0.55, 1.9)                        # a fist may get so much smaller and bigger than it was learned: the wheel hand stays where it is, the stick hand moves to and from the camera
+SIZES = (0.70, 1.45), (0.55, 1.5)                        # a fist may get so much smaller and bigger than it was learned. A face is 1.75 times as big as a fist
 UP = 0.4                                                 # the hand is the upper end of the arm: so much more a place counts that lies one radius higher
 ANGLES, STEPS = 48, 26                                   # rays from the middle of the fist to its edge, points on each
+HEAD = 0.05, 0.13                                        # radius of a face: smaller or bigger is something else, a wall for example
+OVAL, OVAL_NEAR = (0.5, 0.280, 0.085), 0.09              # here the face belongs while it learns: x, y, radius. A spot of skin counts as the face only when it is so near to it
+HEAD_AT, HEAD_FIRST = 0.55, 0.40                         # so alike a place must be to count as the head, and so alike to the face as it was learned
+HEAD_LOST, HEAD_WAY = 0.3, 0.05                          # not sure for so long (0.5 s) = lost; so far it may move between two pictures
+HEAD_DOWN = 0.12                                         # the head never sinks lower than this: there is the shirt
+HEAD_FAR = 0.9, 1.6                                      # and the head may get so much smaller and bigger (the person moves back or comes closer)
 RAYS = np.stack([np.cos(np.arange(ANGLES) * 2 * math.pi / ANGLES), np.sin(np.arange(ANGLES) * 2 * math.pi / ANGLES)], 1).astype(np.float32)
 OUT = np.linspace(0.30, 2.0, STEPS, dtype=np.float32)
 
@@ -128,6 +137,7 @@ class HandEyes:
         self.hands, self.rest, self.found, self.speed = [None, None], [None, None], [None, None], [(0.0, 0.0), (0.0, 0.0)]
         self.begin, self.since, self.keep, self.t = None, None, [], [None, None]
         self.ref, self.noise, self.gain, self.table, self.mine, self.late, self.rare, self.count = None, 2.0, np.ones(3), [None, None], [None, None], [None, None], None, 0
+        self.head, self.near = None, 1.0                 # the face: x, y, radius (pixels of the small picture), how sure; and how much bigger it is than it was learned
         self.ways, self.sure, self.wait = ["hand", "hand"], 0.0, 0.0
 
     # ---------------------------------------------------------------- every picture
@@ -158,10 +168,88 @@ class HandEyes:
                 out[MARKERS.index(i)] = Place(1.0 - float(q[:, 0].mean()) / w, float(q[:, 1].mean()) / w, MARKER_R * float(side) / w, "marker")
         return out
 
+    # ---------------------------------------------------------------- the head
+
+    def find_head(self):
+        """The face in the picture without hands. The person put it into the oval. When a spot with the colours of the hands is there and as big as a face, its exact place and size count.
+        In a real room hair, coat and shadows often have these colours too: then it is the oval"""
+        ref, spot = self.ref.astype(np.uint8), None
+        mask = np.zeros(ref.shape[:2], np.uint8)
+        for q, way in zip(self.mine, self.ways):
+            if way == "hand" and q is not None:          # the colours that make up 9/10 of a hand
+                order = np.sort(q)[::-1]
+                mask |= (q[bins(ref)] >= max(order[np.searchsorted(np.cumsum(order), 0.9 * order.sum())], 1e-6)).astype(np.uint8)
+        mask = cv2.copyMakeBorder(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)), 1, 1, 1, 1, cv2.BORDER_CONSTANT)
+        cv2.drawContours(mask, cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], -1, 1, -1)       # eyes, mouth and beard are face too
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11)))[1:-1, 1:-1]      # thin lines are no face
+        for x, y, w, h, _ in cv2.connectedComponentsWithStats(mask)[2][1:].tolist():
+            i, r = x + w / 2, w / 2
+            j = y + min(h / 2, 1.1 * r)                  # below that is the neck
+            if HEAD[0] < r / WIDE < HEAD[1] and 0.7 * w < h < 2.2 * w and math.hypot(i / WIDE - OVAL[0], j / WIDE - OVAL[1]) < OVAL_NEAR and (spot is None or r > spot[2]):
+                spot = i, j, r
+        self.take_head(ref, *(spot or [q * WIDE for q in OVAL]))
+
+    def take_head(self, ref, i, j, r):
+        """From now on this is the face: a grey picture from the hair to the chin"""
+        x0, y0, x1, y1 = max(int(i - 1.25 * r), 0), max(int(j - 1.7 * r), 0), min(int(i + 1.25 * r), WIDE), min(int(j + 1.5 * r), ref.shape[0])
+        self.face = cv2.cvtColor(ref, cv2.COLOR_BGR2GRAY)[y0:y1, x0:x1]
+        self.late_face, self.face_at = self.face.copy(), ((i - x0) / (x1 - x0), (j - y0) / (y1 - y0))
+        self.face_y = float(j)
+        self.face_r, self.head, self.near = r, (float(i), float(j), float(r), 1.0), 1.0
+
+    def match(self, grey, face, x, y, way, sizes):
+        """Where near (x, y) does the picture look most like this face? (how alike, left, top, wide, high, size)"""
+        best, high, wide = None, *self.face.shape
+        for size in sizes:
+            q = cv2.resize(face, (max(int(wide * size), 8), max(int(high * size), 8)), interpolation=cv2.INTER_AREA)
+            h, w = q.shape
+            left, top, m = x - self.face_at[0] * w, y - self.face_at[1] * h, w // 2      # the head may be half outside the picture
+            a, b = int(max(left - way, -m)), int(max(top - way, -m))
+            c, d = int(min(left + way, grey.shape[1] + m - w)) + w + 1, int(min(top + way, self.face_y + HEAD_DOWN * WIDE - self.face_at[1] * h)) + h + 1
+            if c - a <= w or d - b <= h:
+                continue
+            part = cv2.copyMakeBorder(grey[max(b, 0):d, max(a, 0):c], max(-b, 0), max(d - grey.shape[0], 0), max(-a, 0), max(c - grey.shape[1], 0), cv2.BORDER_REPLICATE)
+            _, like, _, at = cv2.minMaxLoc(cv2.matchTemplate(part, q, cv2.TM_CCOEFF_NORMED))
+            if best is None or like > best[0]:
+                best = like, a + at[0], b + at[1], w, h, size
+        return best
+
+    def follow_head(self, now):
+        """Where is the head now? First what it looked like when the hands were learned, then what it looked like just now, in three sizes, near the last place. Lost: the first face, in the whole picture"""
+        if self.head is None:
+            return
+        grey, (x, y, r, sure) = cv2.cvtColor(now, cv2.COLOR_BGR2GRAY), self.head
+        sizes = [min(max(self.near * k, HEAD_FAR[0]), HEAD_FAR[1]) for k in (0.94, 1.0, 1.06)]
+        if sure < HEAD_LOST and self.count % 4 == 0:     # four times rarer, because it takes four times as long
+            best = self.match(grey, self.face, WIDE / 2, OVAL[1] * WIDE, 0.4 * WIDE, (0.95, 1.1, 1.3))
+            late = None
+        else:
+            best, late = (self.match(grey, face, x, y, HEAD_WAY * WIDE, sizes) for face in (self.face, self.late_face))
+        first = best[0] if best else 0.0
+        if late and late[0] > first + 0.03:              # when both fit the same, the first one counts
+            best = late
+        if best is None or best[0] < HEAD_AT or first < HEAD_FIRST:      # the last seconds alone do not count: so it cannot wander off to a shirt
+            self.head = x, y, r, 0.93 * sure             # not sure: the last place still counts
+            return
+        like, left, top, w, h, size = best
+        self.near += 0.4 * (size - self.near)
+        self.head = left + self.face_at[0] * w, top + self.face_at[1] * h, self.face_r * self.near, 1.0
+        a, b = max(left, 0), max(top, 0)
+        if like > 0.7 and left >= 0 and top >= 0 and grey[b:b + h, a:a + w].shape == (h, w):      # it turns and laughs: a little of it is learned all the time
+            q = cv2.resize(grey[b:b + h, a:a + w], self.face.shape[::-1], interpolation=cv2.INTER_AREA)
+            self.late_face = cv2.addWeighted(self.late_face, 0.85, q, 0.15, 0)
+
+    def no_head(self, new):
+        """What lies in the face or the neck is never a hand"""
+        if self.head is not None:
+            x, y, r, _ = self.head
+            cv2.ellipse(new, (int(x), int(y + 0.35 * r)), (int(1.15 * r), int(1.75 * r)), 0, 0, 360, -12.0, -1)
+        return new
+
     # ---------------------------------------------------------------- 1. without hands
 
     def look_empty(self, small, cards, t):
-        self.hint = "TAKE BOTH HANDS DOWN. Sit as you want to drive"
+        self.hint = "FACE INTO THE OVAL, BOTH HANDS DOWN"
         self.keep = [q for q in self.keep if t - q[0] < EMPTY_S] + [(t, small)]
         a, b = (cv2.resize(q, (32, 18), interpolation=cv2.INTER_AREA).astype(np.float32) + 6 for q in (self.keep[0][1], small))
         moves = self.near_circles(np.abs(a - b * np.median(a / b, (0, 1))).max(2)) > CALM                      # a camera that gets brighter as a whole does no harm
@@ -279,6 +367,7 @@ class HandEyes:
                 return "PUT THE FISTS INTO THE MIDDLE OF THE CIRCLES"
         if self.sure < 0.5 and "hand" in self.ways:
             return "YOUR HANDS LOOK LIKE WHAT IS BEHIND THEM: more light, another shirt, or the markers"
+        self.find_head()
         self.hands, self.t = list(self.rest), [keep[-1][0]] * 2
         self.speed = [(0.0, 0.0), (0.0, 0.0)]
         return ""
@@ -322,6 +411,9 @@ class HandEyes:
     def follow(self, small, cards, t):
         now = self.normal(small) if "hand" in self.ways else None
         new = self.differs(now) if "hand" in self.ways else None
+        if now is not None:
+            self.follow_head(now)
+            new = self.no_head(new)
         found = [None, None]
         for i in (0, 1):
             old, rest = self.hands[i], self.rest[i]
@@ -332,10 +424,10 @@ class HandEyes:
                 at = old or rest
                 dt = min(lost, 0.1)
                 x, y = at.x + self.speed[i][0] * dt, at.y + self.speed[i][1] * dt
-                q = self.search(now, new, i, x * WIDE, y * WIDE, at.r * WIDE, min(1.6 + 6 * lost, 3.0) if old else min(1.6 + 3 * lost, AGAIN))
+                q = self.search(now, new, i, x * WIDE, y * WIDE, at.r * WIDE * (1.0 if old else self.near), min(1.6 + 6 * lost, 3.0) if old else min(1.6 + 3 * lost, AGAIN))
                 if q and not old and (q[0] / WIDE > (self.rest[0].x + self.rest[1].x) / 2) != (i == 1):
                     q = None                             # that is the other hand's side
-                if q and q[3] > 0.55 and SIZES[i][0] * rest.r < q[2] / WIDE < SIZES[i][1] * rest.r and (not old or 0.7 < q[2] / WIDE / old.r < 1.4):
+                if q and q[3] > 0.55 and SIZES[i][0] * rest.r < q[2] / WIDE / self.near < SIZES[i][1] * rest.r and (not old or 0.7 < q[2] / WIDE / old.r < 1.4):
                     found[i] = Place(q[0] / WIDE, q[1] / WIDE, q[2] / WIDE, "hand")
         found = [q if q and self.at_its_place(q, rest, i) else None for i, (q, rest) in enumerate(zip(found, self.rest))]
         if None not in found and math.hypot(found[0].x - found[1].x, found[0].y - found[1].y) < 0.8 * (found[0].r + found[1].r):
@@ -355,6 +447,8 @@ class HandEyes:
 
     def at_its_place(self, q, rest, i):
         """A hand that is lifted or lowered by more than 16 cm has let go of the wheel or the stick, even when it can still be seen. On its way to the head already at 10 cm"""
+        if q.x > SIDE[0] if i == 0 else q.x < SIDE[1]:
+            return False
         lifted = (q.y - self.high / 2) / q.r - (rest.y - self.high / 2) / rest.r
         inward = ((q.x - 0.5) / q.r - (rest.x - 0.5) / rest.r) * (1 if rest.x < 0.5 else -1)
         up, down = (max(LIFT, BOXES[0] / q.r), max(FAR_UP, BOXES[1] / q.r)) if i else (LIFT, FAR_UP)
