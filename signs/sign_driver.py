@@ -31,7 +31,7 @@ BESIDE = 16.0                                              # the middle of a sig
 KEPT_S = 0.8                                               # a sign that was read so long ago (s) still stands there, even if this picture is smeared or only half of the sign is in it
 SAME_WAY, SAME_BIG = 0.16, 1.45                            # two looks at one sign: the direction differs by less than this (rad), and one is at most so many times as big as the other
 EVERY, LOOKS_KEPT = 0.8, 14                                # its real size: a look every so many cm of our drive, the last so many of them
-ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.015           # how wrong a look is: its height (a share of it, and pixels), its direction (rad)
+ERR_BIG, ERR_BIG_PX, ERR_WAY = 0.012, 0.35, 0.06            # how wrong a look is: its height (a share of it, and pixels), its direction (rad; the car does not know its own heading better)
 KNOWN = 0.16                                               # its size is known when it is not more unsure than this (a share of it)
 SIZES, TALLEST = (0.7, 12.0), 14.0                         # a sign for our car is so big (cm), and its middle is at most so high above the floor (cm): else it hangs on a wall far away
 SMALLEST = 1.5                                             # smaller than this (cm) no sign is that the car remembers: then this is another one, further away
@@ -79,7 +79,7 @@ class Card:
         self.x, self.y, self.up = k * seen.ahead + AHEAD, k * seen.left, LENS[6] + k * (seen.up - LENS[6])
 
     def known(self, seen, along):
-        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend"""
+        """In the last lap a sign stood so many cm ahead: this is the one, and that says how big it is. No need to measure it, there may be no time for that behind a bend."""
         size = seen.card * (along - AHEAD) / seen.ahead
         if SMALLEST < size < SIZES[1]:
             self.size = size
@@ -100,10 +100,10 @@ class Card:
             doubt = np.linalg.inv(A.T @ A)
         except np.linalg.LinAlgError:
             return
-        size = float((doubt @ (A.T @ b))[2])
-        if size > 0 and math.sqrt(max(float(doubt[2, 2]), 0.0)) < KNOWN:
+        size, wrong = float((doubt @ (A.T @ b))[2]), math.sqrt(max(float(doubt[2, 2]), 0.0))
+        if size > 0 and wrong < KNOWN:
             self.size = size
-        elif size <= 0 and math.sqrt(max(float(doubt[2, 2]), 0.0)) < KNOWN / 2:
+        elif size <= 0 and wrong < KNOWN / 2:
             self.size = 99.0                               # it does not come nearer at all: it is far away
 
     def counts(self, seen):
@@ -129,7 +129,7 @@ class SignDriver(RaceDriver):
     def __init__(self, *args, **more):
         self.people_card, self.there = None, deque(maxlen=PERSON_LOOKS[1])      # the card with the sign PEOPLE CROSS HERE that comes next; was somebody beside it in the last pictures?
         self.people = small.Small() if small else None
-        self.pose = 0.0, 0.0, 0.0                          # our own drive, added up: x, y (cm), heading (rad)
+        self.pose, self.t_obeyed = (0.0, 0.0, 0.0), None     # our own drive, added up: x, y (cm), heading (rad); when the last picture was looked at
         self.places = Places()                             # where signs stood in the last lap
         self.rules, self.signs, self.cards = Rules(self.places), [], []       # what to do; the signs in this picture that count: (name, cm along the road, cm beside its line, box); the papers and phones that are painted over
         super().__init__(*args, **more)
@@ -153,10 +153,11 @@ class SignDriver(RaceDriver):
         X, found = self.lane.X, self.reader.read(img)
         gone = 0.0 if self.t_seen is None else float(X[3]) * min(max(t - self.t_seen, 0.0), 0.2)
         turn = float(X[4]) * gone
-        x, y, way = self.pose
-        self.pose = x + gone * math.cos(way + turn / 2), y + gone * math.sin(way + turn / 2), way + turn
+        step = 0.0 if self.t_obeyed is None else float(X[3]) * min(max(t - self.t_obeyed, 0.0), 0.2)      # since the last picture. Not the same: the race driver leaves out some pictures, and then "gone" goes further back
+        (x, y, way), bent, self.t_obeyed = self.pose, float(X[4]) * step, t
+        self.pose = x + step * math.cos(way + bent / 2), y + step * math.sin(way + bent / 2), way + bent
         for q in self.cards:
-            q.move(gone, turn)
+            q.move(step, bent)
         mine, stood = [self.remember(q, t) for q in found], self.places.ahead(self.cm + gone, self.lane.ring)
         for q, k in zip(found, mine):
             if stood is not None and k.size is None and q.name not in LIMITS:
