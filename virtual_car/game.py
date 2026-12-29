@@ -52,13 +52,13 @@ CARDS, FLOOR, FOUND = 90.0, 240.0, 45.0                # the four QR cards stand
 @dataclass
 class Plan:
     """Everything that is chosen before a game"""
-    shape: str = "oval"                                # oval, rectangle, triangle, bean, deep bean, L, S, free, or a board of the lab: long, pink, white1
+    shape: str = "oval"                                # oval, rectangle, triangle, bean, deep bean, L, S, free, or a board of the lab: long, pink, white1, or a map of the simulator: its file with the whole way, without .npz
     number: int = 4101                                 # which of the made-up boards of this shape
     reverse: bool = False
     race: bool = False                                 # False = ghosts
     night: bool = False
     night_eyes: bool = True                            # and then every program gets the night eyes of dark/night.py (join.py)
-    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "road" = the signs of ROAD, "objects" = a cone on the road and a person who walks across it, "qr" = QR cards on free floor and no road at all
+    what: str = ""                                     # "" = only the road, "signs" = a STOP sign and a traffic light beside it, "road" = the signs of ROAD, "objects" = a cone on the road and a person who walks across it, "signs+road+objects" or two of them = together, "qr" = QR cards on free floor and no road at all
     cars: int = 1
     seed: int = 1                                      # which car and camera: every number is a slightly different one
 
@@ -74,19 +74,14 @@ class Plan:
         return [(q, a + FLOOR / 2, b + FLOOR / 2, facing) for q, a, b, facing in out], (x + FLOOR / 2, y + FLOOR / 2, way)
 
     @property
-    def shines(self):
-        """The signs can be seen at night too: they throw back the lamps of the car, and the traffic light shines. Everything else is paper"""
-        return self.signed
-
-    @property
     def signed(self):
         """Are there traffic signs?"""
-        return self.what in ("signs", "road")
+        return bool({"signs", "road"} & set(self.what.split("+")))
 
     @property
     def objects(self):
         """Do a cone and a person stand in the way?"""
-        return self.what == "objects"
+        return "objects" in self.what.split("+")
 
     @property
     def shown(self):
@@ -105,13 +100,16 @@ class Plan:
 
     def signs(self):
         """[(name, the point of the middle line beside which it stands)]"""
+        kinds, b, out = self.what.split("+"), self.board() if self.shown else None, []
+        most = 4 * self.objects + len(ROAD) * ("road" in kinds) + 2 * ("signs" in kinds)      # the person may choose among three places
+        places = quiet_places(b, most) if most else []
         if self.objects:
-            b = self.board()
-            cone, *more = quiet_places(b, 4)
-            return [("cone", cone), ("person", max(more, key=lambda i: room_to_wait(b, i)))]
-        if self.what == "road":
-            return list(zip(ROAD, sorted(quiet_places(self.board(), len(ROAD)))))
-        return list(zip(("stop", "light"), quiet_places(self.board(), 2))) if self.what == "signs" else []
+            cone, *more = places[:4]
+            person = max(more, key=lambda i: room_to_wait(b, i))
+            out, places = [("cone", cone), ("person", person)], [i for i in places if i not in (cone, person)]
+        if "signs" in kinds:
+            out, places = [*out, *zip(("stop", "light"), places)], places[2:]
+        return [*out, *zip(ROAD, sorted(places[:len(ROAD)]))] if "road" in kinds else out
 
     def spot(self, name, i, t=0.0):
         """Where it stands in second t of the game: x, y, facing. Everything shows to the cars that come"""
@@ -151,6 +149,8 @@ def board_of(shape, number, reverse):
     """The same board is made only once"""
     key = shape, number, reverse
     if key not in kept:
+        if Path(shape).is_absolute():                  # a map of the simulator has its true size already
+            boards.REAL.setdefault(shape, 1.0)
         kept[key] = sim.Board(number, shape, reverse=reverse)
     return kept[key]
 
@@ -303,12 +303,12 @@ class Car(sim.Race):
             self.touch()
         for name, (i, was, last) in self.signs.items():
             n = self.board.n
-            i += round((toy.LONG + PAST) / self.board.step) if self.plan.objects else 0         # a thing is passed with the tail, a sign with the nose
+            i += round((toy.LONG + PAST) / self.board.step) if name in WIDE else 0         # a thing is passed with the tail, a sign with the nose
             to = (self.place + round(toy.LONG / 2 / self.board.step) - i + n // 2) % n - n // 2
             self.signs[name][1] = to
             if was < 0 <= to < was + 30 and self.driven - last > self.board.lap / 2:        # its nose passes the sign
                 self.signs[name][2] = self.driven
-                good = name not in self.touched if self.plan.objects else light(self.t) != "light_red" if name == "light" else abs(self.car["v"]) < FAST[name] if name in FAST else self.driven - self.stood < BEFORE
+                good = name not in self.touched if name in WIDE else light(self.t) != "light_red" if name == "light" else abs(self.car["v"]) < FAST[name] if name in FAST else self.driven - self.stood < BEFORE
                 if r.laps60 is None and name != "end":            # END allows everything
                     r.obeyed, r.missed = r.obeyed + good, r.missed + (not good)
                 self.touched.discard(name)
@@ -324,6 +324,8 @@ class Car(sim.Race):
         x, y = self.middle()
         c, s = math.cos(self.car["th"]), math.sin(self.car["th"])
         for name, (i, _, _) in self.signs.items():
+            if name not in WIDE:
+                continue
             a, b, _ = self.plan.spot(name, i, self.t)
             a, b, half = a - x, b - y, WIDE[name] / 2
             if abs(a * c + b * s) < toy.LONG / 2 + half and abs(b * c - a * s) < toy.WIDE / 2 + half:

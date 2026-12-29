@@ -31,7 +31,7 @@ class App:
 
     def __init__(self):
         self.page, self.name, self.running, self.at, self.failed = None, "", True, (0, 0), []
-        self.title, self.slow, self.music = TITLE, False, None      # slow: a race is on in its own window, this one needs only four pictures a second
+        self.title, self.slow, self.hidden, self.music = TITLE, False, False, None      # slow: a race is on in its own window, this one needs only four pictures a second; hidden: it is not on the screen meanwhile
         try:
             import music
             self.music = music.Music()
@@ -88,7 +88,7 @@ class App:
 
     def show(self):
         img = self.safe(self.page.draw)
-        if img is not None:
+        if img is not None and not self.hidden:
             cv2.imshow(TITLE, img)
 
     def run(self, name="start"):
@@ -101,7 +101,7 @@ class App:
         ctypes.windll.winmm.timeBeginPeriod(1)                      # the short waits below last as long as they say, not up to 16 ms
         due = time.perf_counter()                                   # when the next picture is wanted
         try:
-            while self.running and cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) >= 1:
+            while self.running and (self.hidden or cv2.getWindowProperty(TITLE, cv2.WND_PROP_VISIBLE) >= 1):
                 self.show()
                 now = time.perf_counter()
                 due = max(due + 1 / (4 if self.slow else FPS), now)

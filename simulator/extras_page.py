@@ -78,7 +78,8 @@ class Page:
         if self.mine and self.step == "racing":
             u.ShowWindow(wintypes.HWND(self.mine), 9)
             u.SetForegroundWindow(wintypes.HWND(self.mine))
-        self.app.slow, self.race, self.step, self.log = False, None, "choose", None
+        self.app.slow = self.app.hidden = False
+        self.race, self.step, self.log = None, "choose", None
 
     def same_place(self):
         """The new window comes exactly where this one is, as if it were the same"""
@@ -104,9 +105,10 @@ class Page:
             self.same_place()
         elif self.step == "opening" and time.perf_counter() - self.t > 0.6:
             self.same_place()                                       # once more: some windows go to their own place after they have opened
-            self.step, self.app.slow = "racing", True               # this window needs the laptop no more: four pictures a second, small in the bar
-            if self.mine:
-                u.ShowWindow(wintypes.HWND(self.mine), 7)
+            self.step, self.app.slow = "racing", True               # this window needs the laptop no more: it only looks four times a second whether the other one is still there
+            if self.mine:                                          # and it goes away: one window at a time
+                self.app.hidden = True
+                u.ShowWindow(wintypes.HWND(self.mine), 0)
 
     # ---- the picture
     def draw(self):
@@ -152,4 +154,4 @@ class Page:
             self.act()
 
     def close(self):
-        self.app.slow = False
+        self.app.slow = self.app.hidden = False

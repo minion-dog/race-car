@@ -177,21 +177,43 @@ class DriveTest(PagesTest):
         page.map.world = world
 
     def test_tc_pag_6_more_on_the_road(self) -> None:
-        """TC-PAG-6: more cars, signs, people and objects, another PC and a phone each have a button and a key on the page before the start. They open the Virtual Car with that choice; without its folder they are not there."""
+        """TC-PAG-6: other cars, signs, cone and person, and the light are switches on the page before the start, each with a key. START then takes all of them together to the Virtual Car, on this map, in this world and this way round,
+        and afterwards this page comes back. Nothing added: START is the usual race. Without the folder of the Virtual Car the switches are not there."""
+        self.addCleanup(lambda: drive_page.added.__setitem__(slice(None), [0] * 5))
         went = []
         with mock.patch.object(drive_page.virtual_page, "there", lambda: True):
             page = self.page()
-        page.app.go = lambda name, **more: went.append((name, more["words"]))
+        page.app.go = lambda name, **more: went.append((name, more))
         self.assertEqual(5, len(page.b_more))
-        for i, b in enumerate(page.b_more):
-            press(page, b)
-            page.key(ord(drive_page.MORE_KEYS[i]))
-        self.assertEqual([("virtual", words) for _, words in drive_page.MORE for _ in range(2)], went)
+        self.assertFalse(page.more())
+        press(page, page.b_more[1])
+        self.assertFalse(page.more(), "ghosts alone add nothing")
+        press(page, page.b_more[1])
+        for i in (0, 2, 3, 4):
+            press(page, page.b_more[i])
+        for _ in range(2):
+            page.key(ord("8"))
+        press(page, page.b_way[1])
+        press(page, page.b_start)
+        name, what = went.pop()
+        file = str(page.map.file.resolve().with_suffix(""))
+        self.assertEqual((name, what["back"]), ("virtual", ("drive", dict(board=page.map.key, who="program", reverse=True))))
+        self.assertEqual(what["start"], ["whole", "world=" + drive_page.WORLDS[page.map.world]["name"], "shape=" + file, "reverse", "race", "signs", "road", "objects", "night", "slow", "obeys"])
+        press(page, page.b_all)
+        self.assertEqual(went.pop()[1]["start"], ["menu", *what["start"][1:]])
         with mock.patch.object(drive_page.virtual_page, "there", lambda: False):
             page = self.page()
         self.assertEqual([], page.b_more)
         page.key(ord("6"))
         self.assertEqual([], page.app.went)
+
+    def test_tc_pag_7_the_small_map(self) -> None:
+        """TC-PAG-7: while the car drives, a click on the small round map opens the whole map, and one more closes it."""
+        page = self.page()
+        page.step = "drive"
+        for view in (2, 0):
+            click(page, 1142, 136)
+            self.assertEqual(view, page.view)
 
     def test_tc_pag_2_the_start_light(self) -> None:
         """TC-PAG-2: three red lamps, one after the other, each with a beep; then GO with a higher one. It waits while the simulator is not ready. The numbers 3 2 1 and GO are drawn too, so nobody needs the colours."""

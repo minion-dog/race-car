@@ -2,7 +2,6 @@
 import ctypes
 import math
 import os
-import re
 import sys
 import threading
 import time
@@ -53,12 +52,8 @@ def instruments():
 
 
 def program_name():
-    """ "RACE CAR 12": the program in the folder, whatever version it is"""
-    try:
-        found = re.search(r"Race Car \d+", (HERE / "program" / "race_car.py").read_text(encoding="utf-8"))
-        return found.group().upper()
-    except (OSError, AttributeError):
-        return "THE PROGRAM"
+    """The program that drives by itself. Its version stands in its file, not on the screen"""
+    return "RACE CAR"
 
 
 def camera_colors(paper):
@@ -134,8 +129,15 @@ class Follow:
             out.update({k: a[k] + f * (b[k] - a[k]) for k in ("x", "y", "v", "k", "steer", "throttle")}, th=a["th"] + f * math.remainder(b["th"] - a["th"], 2 * math.pi))
         return out
 
-MORE = ("MORE CARS, A RACE", ("race", "slow")), ("SIGNS AND TRAFFIC LIGHT", ("signs",)), ("PEOPLE AND OBJECTS", ("objects",)), ("ANOTHER PC (WIFI)", ("race", "guest")), ("A PHONE (QR CODE)", ("race", "phone"))
+# What can be added to the road: every row is a switch with its choices and the words that the Virtual Car understands (from_words in virtual_car.py). All of them can be on together
+MORE = (("OTHER CARS", (("NONE", ()), ("A SLOW CAR", ("slow",)), ("ONE MORE", ("car",)), ("TWO MORE", ("car", "car")), ("THREE MORE", ("car", "car", "car")), ("ANOTHER PC (WIFI)", ("guest",)), ("A PHONE (QR CODE)", ("phone",)))),
+        ("THEY", (("RACE", ("race",)), ("ARE GHOSTS", ("ghosts",)))),
+        ("SIGNS", (("NONE", ()), ("STOP, LIGHT", ("signs",)), ("SPEED, PEOPLE, BUMP", ("road",)), ("ALL", ("signs", "road")))),
+        ("CONE AND PERSON", (("NO", ()), ("YES", ("objects",)))),
+        ("LIGHT", (("DAY", ()), ("NIGHT, NIGHT EYES", ("night",)), ("NIGHT, WITHOUT", ("dark",)))))
 MORE_KEYS = "67890"
+added = [0] * len(MORE)                                             # what is chosen there. It stays while the program is open
+SMALL_MAP = 1142, 136, 112                                          # middle and radius of the round map (hud.py)
 
 
 class Page:
@@ -152,7 +154,8 @@ class Page:
         wide = 441 // len(self.drivers) - 9
         self.b_who = [ui.Button(words, x + 24 + (wide + 9) * i, y + 176, wide, 52, ui.BLUE, 16) for i, (_, words) in enumerate(self.drivers)]
         self.b_way = [ui.Button("CLOCKWISE", x + 24, y + 276, 212, 52, ui.BLUE, 17), ui.Button("ANTI-CLOCKWISE", x + 244, y + 276, 212, 52, ui.BLUE, 17)]
-        self.b_more = [ui.Button(words, 896, 148 + 50 * i, 332, 42, ui.BLUE, 17) for i, (words, _) in enumerate(MORE)] if virtual_page.there() else []
+        self.b_more = [ui.Button("", 896, 148 + 46 * i, 332, 38, ui.BLUE, 16) for i in range(len(MORE))] if virtual_page.there() else []
+        self.b_all = ui.Button("ALL CHOICES, OTHER VERSIONS", 896, 382, 332, 30, size=14)
         self.b_start = ui.Button("START", x + 24, y + 364, w - 48, 84, ui.YELLOW, 42)
         self.b_world = ui.Button("", x + 24, y + 466, 268, 40, size=17)
         self.b_back = ui.Button("OTHER MAP", x + 300, y + 466, 156, 40, size=17)
@@ -336,9 +339,11 @@ class Page:
             ui.sheet(img, 872, 96, 380, 346, lift=7)
             ui.stripe(img, 872, 99, 379)
             ui.text(img, "ADD TO THE ROAD   " + "  ".join(MORE_KEYS), 896, 134, 17, ui.BLUE, 650)
-            for b in self.b_more:
-                b.draw(img, self.app.at)
-            ui.text(img, "Opens the Virtual Car. It has boards of its own.", 1062, 420, 14, ui.SOFT, 500, "center")
+            for (what, choices), i, b in zip(MORE, added, self.b_more):
+                b.words = "%s:  %s" % (what, choices[i][0])
+                b.draw(img, self.app.at, i > 0)
+            self.b_all.draw(img, self.app.at)
+            ui.text(img, "START: all of it together, on this map." if self.more() else "Click to change. All of it can be on together.", 1062, 431, 14, ui.SOFT, 500, "center")
         ui.sheet(img, 28, 636, 480, 36, lift=3)
         ui.text(img, "ENTER = start     ESC = other map" if self.who == "program" else "START = the laptop's camera goes on. Nothing is saved." if self.hands else "ENTER = start.   Drive with %s or the mouse" % self.key_words(), 268, 660, 14, ui.SOFT, 500, "center")
 
@@ -448,9 +453,25 @@ class Page:
             self.new_world()
 
     def add(self, i):
-        """More on the road: that is the Virtual Car, with this choice already made"""
+        """The next choice of this switch"""
+        added[i] = (added[i] + 1) % len(MORE[i][1])
+
+    def more(self):
+        """Is anything added to the road? Race or ghosts alone is nothing"""
+        return bool(self.b_more) and any(added[:1] + added[2:])
+
+    def words(self):
+        """The same choice for the Virtual Car: this map, this way round, this world, this driver, and what is added"""
+        others, *rest = [choices[i][1] for (_, choices), i in zip(MORE, added)]
+        me = "hands" if self.hands else "manual" if self.who == "you" else "obeys" if added[2] else "car"
+        cars = [*others, me] if others == ("slow",) else [me, *others]                      # the slow one starts in front
+        if added[2]:                                                # with signs every race car obeys them
+            cars = ["obeys" if q == "car" else q for q in cars]
+        return ["whole", "world=" + WORLDS[self.map.world]["name"], "shape=" + str(self.map.file.resolve().with_suffix("")), *["reverse"] * self.reverse, *(q for more in rest for q in more), *cars]
+
+    def virtual(self, **what):
         self.no_camera()
-        self.app.go("virtual", words=MORE[i][1])
+        self.app.go("virtual", back=("drive", dict(board=self.map.key, who=self.driver(), reverse=self.reverse)), **what)
 
     def no_camera(self):
         """The laptop's camera is closed"""
@@ -470,6 +491,8 @@ class Page:
 
     def begin(self):
         """Off it goes: with the hands the camera learns them first, then the start light"""
+        if self.step == "choose" and self.more():
+            return self.virtual(start=self.words())
         if self.engine is None:
             self.new_world()
         self.step, self.go, self.wheel, self.beeps, self.green, self.free = "count", time.perf_counter(), None, 0, 0.0, False
@@ -495,6 +518,8 @@ class Page:
                 self.other_world()
             elif self.b_more and 0 < k < 128 and chr(k) in MORE_KEYS:
                 self.add(MORE_KEYS.index(chr(k)))
+            elif self.b_more and k in (ord("a"), ord("A")):
+                self.virtual(start=["menu", *self.words()[1:]])
             elif k in (ui.LEFT, ui.RIGHT):
                 names = [q for q, _ in self.drivers]
                 self.choose(who=names[min(max(names.index(self.driver()) + (1 if k == ui.RIGHT else -1), 0), len(names) - 1)])
@@ -524,6 +549,8 @@ class Page:
             for i, b in enumerate(self.b_more):
                 if b.hit(event, x, y):
                     return self.add(i)
+            if self.b_more and self.b_all.hit(event, x, y):
+                return self.virtual(start=["menu", *self.words()[1:]])
             for i, b in enumerate(self.b_way):
                 if b.hit(event, x, y):
                     return self.choose(reverse=bool(i))
@@ -553,6 +580,9 @@ class Page:
         return event == cv2.EVENT_LBUTTONDOWN and x0 <= x <= x1 and y0 <= y <= y1
 
     def drive_mouse(self, event, x, y, flags):
+        if event == cv2.EVENT_LBUTTONDOWN and math.hypot(x - SMALL_MAP[0], y - SMALL_MAP[1]) < SMALL_MAP[2]:      # the small round map opens the whole one, and closes it again
+            self.view = 0 if self.view == 2 else 2
+            return
         for i, b in enumerate(self.b_view):
             if b.hit(event, x, y):
                 self.view = i

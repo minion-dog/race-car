@@ -1,5 +1,6 @@
 """The window of the virtual cars, who can drive, and the whole way with a race program.
 Run: python -m unittest discover -s virtual_car/tests       With its windows, for half a minute: EX4_WINDOW=1"""
+import json
 import math
 import multiprocessing as mp
 import os
@@ -49,18 +50,18 @@ class PageTest(unittest.TestCase):
         menu = vc.Menu([vc.Driver("Race Car 27", Path("a")), vc.Driver("Race Car 25", Path("b")), vc.GUEST])
         menu.draw()
         self.assertEqual([d.name for d in menu.plan()[1]], ["Race Car 27", "Race Car 25"])
-        menu.key(2621440), menu.key(2555904)                                       # down, right
+        menu.key(2621440), menu.key(2621440), menu.key(2555904)                    # twice down, right
         self.assertTrue(menu.plan()[0].race)
-        spot = next(q for q, row, by in menu.spots if row == 2 and by == 1)
+        spot = next(q for q, row, by in menu.spots if row == vc.LIGHT and by == 1)
         menu.mouse(cv2.EVENT_LBUTTONDOWN, spot[0] + 5, spot[1] + 5)
         self.assertTrue(menu.plan()[0].night)
-        for row in (4, 5):
+        for row in (vc.CAR, vc.CAR + 1):
             menu.rows[row][2] = 0
         menu.draw()
         start = next(q for q, row, _ in menu.spots if row is None)
         menu.mouse(cv2.EVENT_LBUTTONDOWN, start[0] + 5, start[1] + 5)
         self.assertFalse(menu.done)
-        menu.rows[6][2] = 3
+        menu.rows[vc.CAR + 2][2] = 3
         menu.key(13)
         self.assertTrue(menu.done)
         self.assertEqual((menu.plan()[0].cars, menu.plan()[1]), (1, [vc.GUEST]))
@@ -71,6 +72,8 @@ class PageTest(unittest.TestCase):
         can = [vc.Driver("Race Car 27"), vc.Driver("You, with the arrow keys"), vc.GUEST]
         plan, who = vc.from_words(["shape=L", "number=5", "race", "night", "signs", "27", "manual", "guest"], can)
         self.assertEqual((plan.shape, plan.number, plan.race, plan.night, plan.what, plan.cars), ("L", 5, True, True, "signs", 3))
+        plan, more = vc.from_words(["signs", "road", "objects", "reverse", "car"], can)
+        self.assertEqual((plan.what, plan.reverse, [d.name for d in more]), ("signs+road+objects", True, ["Race Car 27"]))
         self.assertEqual([d.name for d in who], ["Race Car 27", "You, with the arrow keys", "Another PC"])
         with self.assertRaises(SystemExit) as e:
             vc.from_words(["19"], can)
@@ -106,24 +109,102 @@ class PageTest(unittest.TestCase):
         """TC-VIR-21: at night every program gets the night eyes, unless the night without them was chosen. In a race it knows that there are other cars."""
         def of(**more):
             return vc.told(game.Plan(**more), vc.Driver("Signs", None, dict(RACE_SMALL="1")), 0.5, (3, 4))
-        self.assertEqual(of(), dict(VIRTUAL_SIZE="0.50", VIRTUAL_PLACE="3,4", RACE_SMALL="1"))
+        self.assertEqual(of(), dict(VIRTUAL_SIZE="0.50", VIRTUAL_PLACE="3,4", RACE_SMALL="1"))      # nobody starts here, so nothing is hidden
+        shown = {d: "VIRTUAL_HIDDEN" in vc.told(game.Plan(), vc.Driver(d, Path("a")), 0.5, (3, 4)) for d in ("Race Car 27", vc.OBEYS, vc.HANDS, vc.PHONE)}
+        self.assertEqual(shown, {"Race Car 27": True, vc.OBEYS: True, vc.HANDS: False, vc.PHONE: False}, "only who has to see something there has a window")
         self.assertEqual([of(night=True).get("VIRTUAL_NIGHT"), of(night=True, night_eyes=False).get("VIRTUAL_NIGHT")], ["1", None])
         self.assertEqual([vc.told(game.Plan(what=q), vc.Driver("Race Car 27"), 0.5, (3, 4)).get("RACE_SMALL") for q in ("objects", "signs")], ["1", None])
+        self.assertEqual(vc.told(game.Plan(race=True, what="signs+objects"), vc.Driver(vc.OBEYS, None, dict(RACE_OTHERS="1", RACE_SMALL="1")), 0.5, (3, 4))["RACE_OTHERS"], "1", "the same word twice was a mistake that ended the game")
         self.assertEqual([of(race=True).get("RACE_OTHERS"), of().get("RACE_OTHERS")], ["1", None])
 
     def test_tc_vir_24_cards_need_their_driver(self):
         """TC-VIR-24: with QR cards the first page puts QR Bridges into car 1 and nobody else, and with a road the usual drivers come back."""
         menu = vc.Menu([vc.Driver("Race Car 27"), vc.Driver("Race Car 25"), vc.Driver(vc.BRIDGES), vc.GUEST])
         got = []
-        for _ in range(5):
-            menu.change(3, 1)
+        for _ in range(3):
+            menu.change(vc.THING, 1)
             menu.draw()
             plan, who = menu.plan()
             got.append((plan.what, [d.name for d in who]))
         both = ["Race Car 27", "Race Car 25"]
-        self.assertEqual(got, [("signs", both), ("road", both), ("objects", both), ("qr", ["QR Bridges"]), ("", both)])
-        menu.change(2, 1), menu.change(2, 1)
+        self.assertEqual(got, [("objects", both), ("qr", ["QR Bridges"]), ("", both)])
+        menu.change(vc.LIGHT, 1), menu.change(vc.LIGHT, 1)
         self.assertEqual((menu.plan()[0].night, menu.plan()[0].night_eyes), (True, False))
+
+
+class TogetherTest(unittest.TestCase):
+    """What was missing on 29 Dec: my own map, everything at once, one window, one press"""
+
+    def test_tc_vir_60_everything_together(self):
+        """TC-VIR-60: signs, cone, person, other cars and the night can be chosen together. Signs bring the driver that obeys them, and without signs the usual one is back. After a game the page still shows its choice."""
+        can = [vc.Driver("Race Car 27"), vc.Driver(vc.SLOW), vc.Driver(vc.OBEYS), vc.GUEST]
+        menu = vc.Menu(can).preset(("race", "slow"))
+        for row, by in ((vc.SIGN, 3), (vc.THING, 1), (vc.LIGHT, 1), (vc.WAY, 1)):
+            menu.change(row, by)
+        plan, who = menu.plan()
+        self.assertEqual((plan.what, plan.race, plan.night, plan.reverse, [d.name for d in who]), ("signs+road+objects", True, True, True, [vc.SLOW, vc.OBEYS]))
+        again = vc.Menu(can).take(plan, who)
+        self.assertEqual((again.plan()[0], [d.name for d in again.plan()[1]]), (plan, [vc.SLOW, vc.OBEYS]))
+        menu.change(vc.SIGN, 1)
+        self.assertEqual([d.name for d in menu.plan()[1]], [vc.SLOW, "Race Car 27"])
+
+    def test_tc_vir_61_all_things_stand_and_count(self):
+        """TC-VIR-61: with everything together all eight things stand at places of their own, each is drawn by the camera, and each counts by its own rule."""
+        plan = game.Plan(shape="bean", number=7, what="signs+road+objects")
+        places = dict(plan.signs())
+        self.assertEqual(set(places), {"cone", "person", "stop", "light", *game.ROAD})
+        self.assertEqual(len(set(places.values())), 8)
+        self.assertEqual({thing(0.0).name for thing in plan.things()} - {"light_red", "light_yellow", "light_green"}, {"cone", "person", "stop", *game.ROAD})
+        car = game.Car(plan, 0)
+        car.touched.add("cone")
+        car.touch()
+        self.assertEqual(set(car.signs), set(places))
+
+    def test_tc_vir_62_maps_of_the_simulator(self):
+        """TC-VIR-62: the simulator hands over its maps: they come first, a race is on exactly this map, in its world, and the other way round if wanted. Garbage changes nothing."""
+        file = HERE.parents[1] / "simulator" / "maps" / "practice" / "new02.npz"
+        with mock.patch.dict(os.environ, VIRTUAL_MAPS=json.dumps([["Practice 2", str(file), "GARAGE"]])):
+            maps = vc.maps_of_the_simulator()
+        self.assertEqual((maps[0][0], maps[1][0]), ("Practice 2", "Oval"))
+        plan, back = game.Plan(**maps[0][1]), game.Plan(**maps[0][1], reverse=True)
+        with np.load(file) as z:
+            size = z["size"]
+        self.assertTrue(np.allclose(plan.board().size, size))
+        self.assertTrue(np.allclose(plan.board().mid[::-1], back.board().mid))
+        self.assertEqual(vc.stage.PLACES[plan.shape], "GARAGE")
+        with mock.patch.dict(os.environ, VIRTUAL_MAPS="[1, 2"):
+            self.assertEqual(vc.maps_of_the_simulator(), vc.BOARDS)
+
+    def test_tc_vir_63_one_press(self):
+        """TC-VIR-63: G before the programs have a picture is kept and sent when all have one, once. START of the simulator: warm-up first, and the race when all stand after it. SPACE ends both."""
+        who = [vc.Driver("Race Car 27", Path("a")), vc.Driver(vc.SLOW, Path("a"), key="1"), vc.GUEST]
+        state = lambda seen, laps=0.0, moving=False: dict(ready=True, watched=[seen, True, False], cars=[dict(laps=laps, moving=moving)] * 3)
+        q = vc.Starter(who)
+        q.ask("g")
+        got = [q.go(state(t > 3), t) for t in np.arange(0.0, 9.0, 0.5)]
+        self.assertEqual("".join(got), "g")
+        self.assertGreater(got.index("g") * 0.5, 3 + vc.READY_S)
+        q = vc.Starter(who, True)
+        self.assertEqual("".join(q.go(state(True), t) for t in (0.0, 1.0, 2.0)), "w")
+        self.assertEqual("".join(q.go(state(True, 0.5, True), t) for t in (3.0, 12.0)), "")
+        self.assertEqual("".join(q.go(state(True, 1.1), t) for t in (13.0, 15.0, 18.0, 25.0)), "g")
+        q = vc.Starter(who, True)
+        q.stop()
+        self.assertEqual("".join(q.go(state(True, 1.1), t) for t in (0.0, 5.0, 60.0)), "")
+
+    def test_tc_vir_64_names(self):
+        """TC-VIR-64: beside its number a car has no version, unless two different versions drive."""
+        q = {n: vc.Driver(n) for n in ("Race Car 27", "Race Car 21", vc.SLOW, vc.OBEYS)}
+        self.assertEqual(vc.called([q["Race Car 27"], q["Race Car 27"], q[vc.SLOW]]), ["Race car", "Race car", "Slow car"])
+        self.assertEqual(vc.called([q["Race Car 27"], q["Race Car 21"], q[vc.OBEYS]]), ["Race Car 27", "Race Car 21", "Race car"])
+
+    def test_tc_vir_65_the_small_map(self):
+        """TC-VIR-65: a click on the small round map opens the whole one."""
+        look = vc.Look(2, mock.Mock())
+        look.go(1)
+        self.assertEqual((look.view, look.me), ("behind", 1))
+        look.mouse(cv2.EVENT_LBUTTONDOWN, 1142, 136)
+        self.assertEqual(look.view, "above")
 
 
 class StageTest(unittest.TestCase):

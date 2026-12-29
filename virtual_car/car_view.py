@@ -59,15 +59,16 @@ class Eye:
         for q in sorted(others, key=lambda q: -math.hypot(q[1] - pose[0], q[2] - pose[1])):
             self.add(img, pose, q)
         now = [q for q in (thing(t) for thing in self.things) if q is not None]
-        if now and not self.plan.shines:                # paper: as bright as the board, and dark at night
+        paper, now = [q for q in now if q.name in game.WIDE], [q for q in now if q.name not in game.WIDE]
+        if paper:                                       # the cone and the person: as bright as the board, and dark at night
             before = img.copy()
-            img, _ = self.upright.put(img, pose[:3], now, light=self.bright)
+            img, _ = self.upright.put(img, pose[:3], paper, light=self.bright)
             self.over[cv2.absdiff(img, before).max(2) > 4] = 255
         if self.dark:
             img = self.dark.picture(img)
         else:
             img = cv2.add(img, np.repeat(self.camera.noise[int(self.camera.rng.integers(8))][..., None], 3, 2), dtype=cv2.CV_8U)
-        if now and self.plan.shines:                    # the screen of a phone: it has its own light, at night too
+        if now:                                         # signs throw back the lamps of the car and the traffic light shines: at night too
             before = img.copy()                         # it may draw into the picture itself
             img, _ = self.upright.put(img, pose[:3], now)
             self.over[cv2.absdiff(img, before).max(2) > 4] = 255
