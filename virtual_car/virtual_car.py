@@ -19,6 +19,7 @@ import sys
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -27,13 +28,14 @@ import cv2  # noqa: E402
 import numpy as np  # noqa: E402
 import car_view  # noqa: E402
 import game  # noqa: E402
+import paint  # noqa: E402
 from radio import own_addresses  # noqa: E402
 
 TITLE = "Virtual Car, SIMULATION"
-W, H, SIDE, FOOT = 1280, 760, 400, 44                  # the window; the table on the right; the line with the keys
-PAPER, WHITE, INK, SOFT, EDGE, BLUE = (240, 238, 236), (255, 255, 255), (38, 32, 28), (120, 114, 108), (205, 200, 196), (150, 80, 20)
+W, H, SIDE, FOOT = paint.W, paint.H, 400, 44            # the window; the table on the right; the line with the keys
 COLOURS = (0, 190, 245), (45, 45, 210), (190, 105, 30), (236, 236, 236)             # car 1 to 4, as car_view.LOOKS. The number on every car says the same
 KEYS_FROM, NEWS_FROM, OLDEST = 47400, 47500, 9         # as in join.py and phone_car.py; the first Race Car that can be plugged in like this
+KEYS = ("W", "warm-up"), ("G", "race"), ("SPACE", "stop"), ("H", "back to the start"), ("M", "menu"), ("Q", "quit")
 BOARDS = (("Oval", dict(shape="oval", number=4101)), ("Bean", dict(shape="bean", number=7)), ("Rectangle", dict(shape="rectangle", number=3)), ("Triangle", dict(shape="triangle", number=3)),
           ("Deep bean", dict(shape="deep bean", number=5)), ("Letter L", dict(shape="L", number=5)), ("Free shape", dict(shape="free", number=11)),
           ("Board #4, camel", dict(shape="pink")), ("Road #1", dict(shape="white1")), ("Long easy board", dict(shape="long")))
@@ -192,56 +194,62 @@ def window_places(n):
 # =====================================================================
 
 
-class Words:
-    """Writes with a font of Windows; without Pillow with the plain one of OpenCV"""
-
-    def __init__(self):
-        self.kept, self.fonts = {}, {}
-        try:
-            from PIL import Image, ImageDraw, ImageFont
-            self.tools = Image, ImageDraw, ImageFont
-        except ImportError:
-            self.tools = None
-
-    def piece(self, text, size, bold):
-        key = text, size, bold
-        if key not in self.kept:
-            if len(self.kept) > 800:
-                self.kept.clear()
-            if self.tools:
-                Image, ImageDraw, ImageFont = self.tools
-                if (size, bold) not in self.fonts:
-                    try:
-                        self.fonts[size, bold] = ImageFont.truetype("seguisb.ttf" if bold else "segoeui.ttf", size)
-                    except OSError:
-                        self.fonts[size, bold] = ImageFont.load_default(size)
-                font = self.fonts[size, bold]
-                img = Image.new("L", (int(font.getlength(text)) + 4, int(size * 1.45)))
-                ImageDraw.Draw(img).text((1, 0), text, 255, font)
-                self.kept[key] = np.asarray(img, np.float32)[..., None] / 255
-            else:
-                img = np.zeros((int(size * 1.45), int(size * 0.62 * len(text)) + 6), np.uint8)
-                cv2.putText(img, text, (1, int(size * 1.05)), cv2.FONT_HERSHEY_SIMPLEX, size / 32, 255, 2 if bold else 1, cv2.LINE_AA)
-                self.kept[key] = img.astype(np.float32)[..., None] / 255
-        return self.kept[key]
-
-    def __call__(self, out, text, x, y, size=17, color=INK, bold=False, right=False, middle=False):
-        """x, y = its upper left corner; right: x is its right end; middle: x is its middle. Returns how wide it is"""
-        a = self.piece(str(text), size, bold)
-        h, w = a.shape[:2]
-        x = int(x - w if right else x - w / 2 if middle else x)
-        x0, y0, x1, y1 = max(x, 0), max(int(y), 0), min(x + w, out.shape[1]), min(int(y) + h, out.shape[0])
-        if x1 > x0 and y1 > y0:
-            a, part = a[y0 - int(y):y1 - int(y), x0 - x:x1 - x], out[y0:y1, x0:x1]
-            part[:] = (part * (1 - a) + np.array(color, np.float32) * a + 0.5).astype(np.uint8)
-        return w
+def wide_of(words, size, bold=True):
+    return cv2.getTextSize((W, H), words, (0, 0), paint.SANS, int(size), 700 if bold else 500)[2]
 
 
-write = Words()
+def write(out, words, x, y, size=17, color=paint.TEXT, bold=False, right=False, middle=False, room=None):
+    """x, y = its upper left corner; right: x is its right end; middle: x is its middle; room: longer words get smaller. Returns how wide it is"""
+    words, base = str(words), y + 1.05 * size
+    if room is not None:
+        wide = wide_of(words, size, bold)
+        size = size if wide <= room else max(int(size * room / wide), 8)
+    return paint.text(out, words, x, base, size, color, 700 if bold else 500, "right" if right else "center" if middle else "left")
+
+
+def label(out, words, u, v, end, size=14):
+    """White words on a small dark plate, so they can be read on every ground. It begins at u, v and stays before end"""
+    wide = wide_of(words, size) + 14
+    u, v = max(min(int(u), end - wide - 4), 4), int(v)
+    paint.glass(out, u, v, wide, size + 9, paint.NIGHT, 0.78)
+    write(out, words, u + 7, v + 2, size, paint.WHITE, True)
+
+
+def plate(out, i, x, y, w=36, h=26):
+    """The number of car i + 1 on its colour"""
+    q = paint.slant(x + 6, x + w, y, y + h, 0.2)
+    cv2.fillConvexPoly(out, q, COLOURS[i], cv2.LINE_AA, 4)
+    cv2.polylines(out, [q], True, paint.WHITE, 1, cv2.LINE_AA, 4)
+    write(out, i + 1, x + w / 2, y + 3, 19, paint.INK if i in (0, 3) else paint.WHITE, True, middle=True)
+
+
+@lru_cache(2)
+def page(name):
+    """(the ground of a page with everything on it that never changes, where its head ends). Take a copy to draw on"""
+    out, playing = paint.floor().copy(), name == "game"
+    size, base = (30, 56) if playing else (42, 66)
+    paint.chequers(out, 0, 0, W)
+    x = 44 + paint.italic(out, "VIRTUAL CAR", 24, base, size)
+    cv2.fillConvexPoly(out, np.array([(x + 9, base - 27), (x + 149, base - 27), (x + 140, base + 3), (x, base + 3)], np.int32), paint.NIGHT, cv2.LINE_AA)
+    paint.text(out, "SIMULATION", x + 75, base - 5, 19, paint.WHITE, 700, "center", paint.ITALIC)
+    if playing:
+        cv2.rectangle(out, (0, H - FOOT), (W, H), paint.NIGHT, -1)
+        u = 40 + write(out, "All cars:", 20, H - FOOT + 13, 17, paint.SOFT)
+        for key, what in KEYS:
+            wide = wide_of(key, 16) + 18
+            cv2.rectangle(out, (u, H - FOOT + 9), (u + wide, H - 10), paint.WHITE, -1)
+            write(out, key, u + wide / 2, H - FOOT + 13, 16, paint.INK, True, middle=True)
+            u += wide + 8
+            u += 28 + write(out, what, u, H - FOOT + 13, 17, paint.WHITE)
+    else:
+        paint.stripe(out, 0, 82, W)
+        write(out, "Every program connects to it as if it were the real car: same address, same commands, same camera.", 24, 92, 17, paint.SOFT)
+        write(out, "ARROW KEYS and ENTER, or the mouse        Q = quit", W / 2, 686, 17, paint.TEXT, True, middle=True)
+    return out, x + 149
 
 
 class Sheet:
-    """The board from above"""
+    """The board from above, as on the maps of the simulator: asphalt with white lines on a bright ground"""
 
     def __init__(self, plan, w, h, x=0, y=0):
         """It fills the place of w times h pixels at x, y"""
@@ -250,54 +258,76 @@ class Sheet:
         wide, high = self.size
         self.k = min((w - 40) / wide, (h - 40) / high)
         self.x0, self.y0 = x + (w - self.k * wide) / 2, y + (h + self.k * high) / 2
-        self.plan = plan
+        self.plan, self.img = plan, None
 
     def dot(self, x, y):
         return int(round(self.x0 + self.k * x)), int(round(self.y0 - self.k * y))
 
+    def points(self, P):
+        """In sixteenths of a pixel, for shift = 4"""
+        return np.round(16 * np.stack([self.x0 + self.k * np.asarray(P)[:, 0], self.y0 - self.k * np.asarray(P)[:, 1]], 1)).astype(np.int32)
+
     def line(self, out, P, color, thick, closed=True):
-        q = np.stack([self.x0 + self.k * np.asarray(P)[:, 0], self.y0 - self.k * np.asarray(P)[:, 1]], 1)
-        cv2.polylines(out, [np.round(q * 16).astype(np.int32)], closed, color, thick, cv2.LINE_AA, 4)
+        cv2.polylines(out, [self.points(P)], closed, color, thick, cv2.LINE_AA, 4)
+
+    def ground(self):
+        """Painted once: a bright ground, and on it the road, or the free floor of the QR cards"""
+        x, y, w, h = self.at
+        img = np.zeros((H, W, 3), np.uint8)
+        img[y:y + h, x:x + w] = paint.ground_of(self.plan.shape, w, h)
+        if self.plan.empty:
+            (x0, y1), (x1, y0) = self.dot(0, 0), self.dot(*self.size)
+            paint.sheet(img, x0, y0, x1 - x0, y1 - y0, paint.ASPHALT, 5, paint.WHITE)
+        else:
+            road, dark = [self.points(q) for q in (self.b.left, self.b.right)], np.zeros((H, W), np.uint8)
+            cv2.fillPoly(dark, [q + np.int32([48, 96]) for q in road], 130, cv2.LINE_AA, 4)        # its shadow falls down and a little to the right
+            img = cv2.multiply(img, cv2.cvtColor(255 - cv2.GaussianBlur(dark, (0, 0), 6), cv2.COLOR_GRAY2BGR), scale=1 / 255)
+            cv2.fillPoly(img, road, paint.ASPHALT, cv2.LINE_AA, 4)
+            for P in (self.b.left, self.b.right):
+                self.line(img, P, paint.WHITE, max(round(0.9 * self.k), 2))
+            for a, b, way, long in self.b.dash:
+                d = long / 2 * np.array([math.cos(way), math.sin(way)])
+                self.line(img, np.array([(a, b) - d, (a, b) + d]), paint.WHITE, max(round(0.8 * self.k), 1), False)
+        return img[y:y + h, x:x + w].copy()
 
     def draw(self, out):
-        b, k = self.b, self.k
-        (x0, y1), (x1, y0) = self.dot(0, 0), self.dot(*self.size)
-        cv2.rectangle(out, (x0, y0), (x1, y1), WHITE, -1)
-        cv2.rectangle(out, (x0, y0), (x1, y1), EDGE, 1)
+        if self.img is None:
+            self.img = self.ground()
+        x, y, w, h = self.at
+        paint.sheet(out, x, y, w, h, lift=5)
+        out[y:y + h, x:x + w] = self.img
+        cv2.rectangle(out, (x, y), (x + w - 1, y + h - 1), paint.WHITE, 2)
         if self.plan.empty:
             return self.draw_cards(out)
-        for P in (b.left, b.right):
-            self.line(out, P, INK, max(round(k * 0.7), 1))
-        for x, y, way, long in b.dash:
-            d = long / 2 * np.array([math.cos(way), math.sin(way)])
-            self.line(out, np.array([(x, y) - d, (x, y) + d]), INK, max(round(k * 0.8), 1), False)
         if self.plan.what == "signs":
             for name, i in self.plan.signs():
-                x, y, _ = game.beside(b, i)
-                u, v = self.dot(x, y)
-                cv2.circle(out, (u, v), 7, INK, 2, cv2.LINE_AA)
-                write(out, name.upper(), u, v - 28, 13, INK, True, middle=True)
+                a, b, _ = game.beside(self.b, i)
+                u, v = self.dot(a, b)
+                cv2.circle(out, (u, v), 8, paint.WHITE, -1, cv2.LINE_AA)
+                cv2.circle(out, (u, v), 8, paint.INK, 2, cv2.LINE_AA)
+                label(out, name.upper(), u - wide_of(name.upper(), 13) / 2 - 7, v - 34, x + w, 13)
 
     def draw_cards(self, out):
-        """Free floor, and every QR card as a line with its number"""
+        """Every QR card on the free floor as a line with its number"""
         for q, x, y, facing in self.plan.cards()[0]:
             side = 10.5 * np.array([-math.sin(facing), math.cos(facing)])
-            self.line(out, np.array([(x, y) - side, (x, y) + side]), INK, 6, False)
-            u, v = self.dot(x, y)
-            write(out, "%d to %d" % (q.number, q.next), u + 34 * math.cos(facing), v - 11 - 18 * math.sin(facing), 15, INK, True, middle=True)
+            self.line(out, np.array([(x, y) - side, (x, y) + side]), paint.WHITE, 6, False)
+            words, (u, v) = "%d to %d" % (q.number, q.next), self.dot(x, y)
+            label(out, words, u + 38 * math.cos(facing) - wide_of(words, 15) / 2 - 7, v - 12 - 24 * math.sin(facing), self.at[0] + self.at[2], 15)
 
     def car(self, out, q, i, name, trail=(), row=0):
         """A car as a box with its number, and beside it who drives it. row: so many names stand there already"""
         if len(trail) > 1:
-            self.line(out, trail, tuple(int(0.55 * c) for c in COLOURS[i]), 2, False)
+            self.line(out, trail, COLOURS[i], 3, False)
         c, s, k = math.cos(q["th"]), math.sin(q["th"]), max(self.k, 4.5) / self.k
         P = np.array([(q["x"] + k * (a * c - b * s), q["y"] + k * (a * s + b * c)) for a, b in ((3.5, 1.1), (2.6, 1.65), (-3.5, 1.65), (-3.5, -1.65), (2.6, -1.65), (3.5, -1.1))])
-        q_ = np.array([self.dot(*p) for p in P], np.int32)
-        cv2.fillPoly(out, [q_], COLOURS[i], cv2.LINE_AA)
-        cv2.polylines(out, [q_], True, INK, 2, cv2.LINE_AA)
+        box = np.array([self.dot(*p) for p in P], np.int32)
+        cv2.fillPoly(out, [box + np.int32([2, 4])], paint.INK, cv2.LINE_AA)
+        cv2.fillPoly(out, [box], COLOURS[i], cv2.LINE_AA)
+        cv2.polylines(out, [box], True, paint.WHITE, 2, cv2.LINE_AA)
         u, v = self.dot(q["x"], q["y"])
-        write(out, str(i + 1), u, v - 11, 15, INK if i in (0, 3) else WHITE, True, middle=True)
-        write(out, "%d  %s" % (i + 1, name), u + 20, v - 30 - 17 * row, 14, INK, True)
+        write(out, i + 1, u, v - 10, 16, paint.INK if i in (0, 3) else paint.WHITE, True, middle=True)
+        label(out, "%d  %s" % (i + 1, name), u + 18, v - 36 - 24 * row, self.at[0] + self.at[2])
 
 
 def short(name):
@@ -318,48 +348,46 @@ def place_of(cars, i):
 
 def show_game(plan, who, sheet, state, trails, note):
     """One picture of the game"""
-    out = np.full((H, W, 3), PAPER, np.uint8)
+    ground, x = page("game")
+    out, cars = ground.copy(), state["cars"] if state else []
+    mode = "RACE: they see each other and can crash" if plan.race else "GHOSTS: they drive through each other"
+    write(out, mode + ("   night, %s night eyes" % ("with" if plan.night_eyes else "without") if plan.night else ""), x + 18, 36, 17, paint.SOFT, room=W - SIDE - 24 - x)
     sheet.draw(out)
-    cars = state["cars"] if state else []
-    write(out, "SIMULATION", 20, 12, 20, BLUE, True)
-    write(out, "   ".join(("RACE: they see each other and can crash" if plan.race else "GHOSTS: they drive through each other", *(["night, " + ("with" if plan.night_eyes else "without") + " night eyes"] if plan.night else []))), 160, 14, 17, SOFT)
     for i, q in enumerate(cars):
         sheet.car(out, q, i, short(who[i].name), trails[i], sum(math.hypot(c["x"] - q["x"], c["y"] - q["y"]) * sheet.k < 60 for c in cars[:i]))
-    x, y = W - SIDE + 8, 14
+    x, y, wide = W - SIDE + 8, 26, SIDE - 22
     begun = any(q["laps"] > 0.02 for q in cars)
     for i, q in enumerate(cars):
-        cv2.rectangle(out, (x, y), (W - 14, y + 148), WHITE, -1)
-        cv2.rectangle(out, (x, y), (W - 14, y + 148), EDGE, 1)
-        cv2.rectangle(out, (x + 12, y + 14), (x + 42, y + 40), COLOURS[i], -1)
-        cv2.rectangle(out, (x + 12, y + 14), (x + 42, y + 40), INK, 1)
-        write(out, i + 1, x + 27, y + 15, 17, INK if i in (0, 3) else WHITE, True, middle=True)
-        write(out, who[i].name, x + 54, y + 13, 18, INK, True)
+        paint.sheet(out, x, y, wide, 148, paint.PAPER, 4, paint.EDGE)
+        plate(out, i, x + 12, y + 12)
         if who[i] is GUEST and not state["watched"][i]:
             word = "waits for the other PC"
         elif not state["watched"][i]:
             word = "the program is starting"
         else:
-            word = "OFF THE ROAD" if q["out"] else "drives" if q["moving"] and abs(q["v"]) > 1 else "stands"
+            word = "! OFF THE ROAD" if q["out"] else "drives" if q["moving"] and abs(q["v"]) > 1 else "stands"
+        used = write(out, word, x + wide - 14, y + 17, 15, paint.ALERT if q["out"] else paint.SOFT, q["out"], right=True)
+        write(out, who[i].name, x + 58, y + 14, 19, paint.TEXT, True, room=wide - 84 - used)
         if begun and len(cars) > 1:
             place, behind = place_of(cars, i)
-            write(out, "%d." % place, W - 28, y + 36, 30, BLUE, True, right=True)
+            paint.italic(out, "%d." % place, x + wide - 14, y + 74, 38, paint.YELLOW, "right")
             if place > 1:
-                write(out, "+%.1f s" % behind, W - 28, y + 76, 15, INK, True, right=True)
-        write(out, word, W - 28, y + 15, 15, INK if q["out"] else SOFT, q["out"], right=True)
-        w, unit = write(out, "%d" % round(4 * counted(q)) if plan.empty else "%.2f" % counted(q), x + 12, y + 46, 34, INK, True), "cards" if plan.empty else "laps"
-        write(out, unit + " in 60 s" if q["laps60"] is not None else "%s in %.0f s" % (unit, q["s"]), x + 20 + w, y + 64, 16, SOFT)
-        cv2.rectangle(out, (x + 12, y + 100), (W - 28, y + 106), EDGE, -1)
-        cv2.rectangle(out, (x + 12, y + 100), (x + 12 + int((W - 40 - x) * min(q["s"] / game.RACE_S, 1.0)), y + 106), BLUE, -1)
-        text = "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-") + ("" if plan.empty else "   off the road %d" % q["outs"])
-        text += ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
-        write(out, text, x + 12, y + 114, 16 if len(text) < 44 else 14 if len(text) < 56 else 12, INK)
+                write(out, "+%.1f s" % behind, x + wide - 14, y + 79, 15, paint.TEXT, True, right=True)
+        used, unit = write(out, "%d" % round(4 * counted(q)) if plan.empty else "%.2f" % counted(q), x + 14, y + 45, 40, paint.TEXT, True), "cards" if plan.empty else "laps"
+        write(out, unit + " in 60 s" if q["laps60"] is not None else "%s in %.0f s" % (unit, q["s"]), x + 24 + used, y + 48, 17, paint.SOFT)
+        write(out, "best %s %s" % ("round" if plan.empty else "lap", "%.2f s" % q["best"] if q["best"] else "-"), x + 24 + used, y + 70, 17, paint.TEXT, True)
+        cv2.rectangle(out, (x + 14, y + 101), (x + wide - 14, y + 109), paint.NIGHT, -1)
+        cv2.rectangle(out, (x + 14, y + 101), (x + 14 + int((wide - 28) * min(q["s"] / game.RACE_S, 1.0)), y + 109), paint.BLUE, -1)
+        text = ("" if plan.empty else "off the road %d" % q["outs"]) + ("   hits %d   overtook %d" % (q["hits"], q["passed"]) if plan.race else "") + ("   signs %d of %d" % (q["obeyed"], q["obeyed"] + q["missed"]) if plan.what == "signs" else "")
+        write(out, text.strip(), x + 14, y + 119, 17, paint.TEXT, room=wide - 28)
         y += 158
+    room = W - SIDE - 28
     if state and state["trouble"]:
-        write(out, "An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 20, H - FOOT - 60, 16, INK, True)
+        paint.glass(out, 20, 84, room, 36, paint.NIGHT, 0.85)
+        write(out, "!  An address is taken: %s. Is another Virtual Car open?" % state["trouble"][0], 32, 92, 18, paint.ALERT, True, room=room - 24)
     if note:
-        write(out, note, 20, H - FOOT - 32, 17, INK, True)
-    cv2.rectangle(out, (0, H - FOOT), (W, H), INK, -1)
-    write(out, "All cars:   W warm-up     G race     SPACE stop     H back to the start          M menu     Q quit", 20, H - FOOT + 9, 17, WHITE)
+        paint.glass(out, 20, H - FOOT - 44, room, 36, paint.NIGHT, 0.62)
+        write(out, note, 32, H - FOOT - 36, 18, paint.TEXT, True, room=room - 24)
     return out
 
 
@@ -377,7 +405,8 @@ class Menu:
         self.first = best, min(best + 1, len(can) - 1), 0, 0
         self.rows = [["Board", [q for q, _ in BOARDS], 0], ["Cars", ["Ghosts", "Race"], 0], ["Light", list(LIGHTS), 0], ["Beside the road", [q for q, _ in THINGS], 0],
                      *(["Car %d" % (i + 1), [q.name for q in self.can], self.first[i]] for i in range(game.MOST))]
-        self.on, self.done, self.spots, self.sheet, self.shown = 0, None, [], None, None
+        self.on, self.done, self.spots, self.sheet, self.shown, self.at = 0, None, [], None, None, (-1, -1)
+        self.go = paint.Button("START", 738, 546, 518, 58, paint.YELLOW, 32)
 
     def plan(self):
         b, race, night, what = (q[2] for q in self.rows[:4])
@@ -409,6 +438,7 @@ class Menu:
         return k not in (ord("q"), ord("Q"), 27)
 
     def mouse(self, event, x, y, *_):
+        self.at = x, y
         for (x0, y0, x1, y1), row, by in self.spots:
             if x0 <= x < x1 and y0 <= y < y1:
                 if row is not None:
@@ -420,38 +450,40 @@ class Menu:
                         self.change(row, by)
 
     def draw(self):
-        out, self.spots = np.full((H, W, 3), PAPER, np.uint8), []
+        out, self.spots = page("menu")[0].copy(), []
         plan, who = self.plan()
         if self.shown != (self.rows[0][2], plan.empty):
-            self.sheet, self.shown = Sheet(plan, 700, 560, 20, 100), (self.rows[0][2], plan.empty)
+            self.sheet, self.shown = Sheet(plan, 690, 482, 24, 122), (self.rows[0][2], plan.empty)
         self.sheet.plan = plan
         self.sheet.draw(out)
-        write(out, "Virtual Car", 24, 18, 34, INK, True)
-        write(out, "SIMULATION. Every program connects to it as if it were the real car: same address, same commands, same camera.", 24, 64, 16, SOFT)
-        y = 100
+        x, y, end = 738, 122, W - 24
         for i, (name, choices, at) in enumerate(self.rows):
-            y += 18 if i == 4 else 0
-            if i == self.on:
-                cv2.rectangle(out, (740, y), (W - 24, y + 52), WHITE, -1)
-                cv2.rectangle(out, (740, y), (W - 24, y + 52), BLUE, 2)
-            write(out, name, 756, y + 14, 17, SOFT)
-            write(out, choices[at], 1080, y + 13, 18, INK, True, middle=True)
-            for sign, x, by in (("<", 900, -1), (">", W - 44, 1)):
-                write(out, sign, x, y + 10, 22, BLUE, True, middle=True)
-            self.spots += [((740, y, 1080, y + 52), i, -1), ((1080, y, W - 24, y + 52), i, 1)]
-            y += 58
-        cv2.rectangle(out, (740, y + 14), (W - 24, y + 70), BLUE if who else EDGE, -1)
-        write(out, "START" if who else "choose a driver", 740 + (W - 764) // 2, y + 25, 24, WHITE, True, middle=True)
-        self.spots.append(((740, y + 14, W - 24, y + 70), None, 0))
+            y += 12 if i == 4 else 0
+            here, car, nobody = i == self.on, i >= 4, i >= 4 and at == 0
+            paint.sheet(out, x, y, end - x, 44, paint.EDGE if here else paint.PAPER, 3)
+            if here:                                   # a thick frame, not only another colour
+                cv2.rectangle(out, (x, y), (end - 1, y + 43), paint.BLUE, 3)
+            if car:
+                plate(out, i - 4, x + 18, y + 9)
+            write(out, "drives" if car else name, x + (66 if car else 18), y + 13, 17, paint.PALE if nobody else paint.SOFT, True, room=160)
+            write(out, choices[at], 1087, y + 11, 20, paint.PALE if nobody else paint.TEXT, True, middle=True, room=276)
+            for u, by in ((932, -1), (end - 18, 1)):
+                cv2.fillConvexPoly(out, np.int32([(u + 6 * by, y + 22), (u - 6 * by, y + 13), (u - 6 * by, y + 31)]), paint.BLUE, cv2.LINE_AA)
+            self.spots += [((x, y, 1087, y + 44), i, -1), ((1087, y, end, y + 44), i, 1)]
+            y += 50
+        b = self.go
+        b.on, b.words = bool(who), "START" if who else "CHOOSE A DRIVER"
+        b.draw(out, self.at)
+        self.spots.append(((b.x, b.y, b.x + b.w, b.y + b.h), None, 0))
         hint = "Ghosts drive through each other: that compares programs." if not plan.race else "A race: they start one behind the other, see each other and can crash. A slow car as car 1 has to be overtaken."
         if plan.empty:
             hint = "Every card says where the next one is. A Race Car needs a road, so here QR Bridges drives, or you."
-        write(out, hint, 24, 672, 17, INK)
+        paint.glass(out, 24, 616, W - 48, 58, paint.NIGHT, 0.55)
+        write(out, hint, 40, 621, 18, paint.TEXT, room=W - 80)
         if any(d.name == PHONE for d in who):
-            write(out, "A phone: its window shows a QR code. Scan it, phone and PC in the same WiFi, and drive with your thumbs.", 24, 698, 16, SOFT)
+            write(out, "A phone: its window shows a QR code. Scan it, phone and PC in the same WiFi, and drive with your thumbs.", 40, 646, 17, paint.SOFT, room=W - 80)
         elif GUEST in who:
-            write(out, "Another PC: it joins the hotspot of this PC, then its program starts as at the real car. See README.", 24, 698, 16, SOFT)
-        write(out, "Arrow keys and Enter, or the mouse.   Q = quit", 24, H - 34, 15, SOFT)
+            write(out, "Another PC: it joins the hotspot of this PC, then its program starts as at the real car. See README.", 40, 646, 17, paint.SOFT, room=W - 80)
         return out
 
 
@@ -488,7 +520,7 @@ def write_down(plan, who, i, q):
 
 def play(plan, who, plan_of_keys=None):
     """One game. Returns True = back to the first page. plan_of_keys: [(second, key), ...] for tests"""
-    table, sheet = Table(plan, who), Sheet(plan, W - SIDE, H - FOOT - 60, 0, 40)
+    table, sheet = Table(plan, who), Sheet(plan, W - SIDE - 28, H - FOOT - 124, 20, 72)
     trails, noted, note, todo, begun = [deque(maxlen=40) for _ in who], [False] * len(who), "", list(plan_of_keys or ()), time.perf_counter()
     try:
         while True:
@@ -558,7 +590,7 @@ def from_words(words, can):
 def main():
     can = drivers()
     cv2.namedWindow(TITLE, cv2.WINDOW_AUTOSIZE)
-    cv2.imshow(TITLE, np.full((H, W, 3), PAPER, np.uint8))
+    cv2.imshow(TITLE, page("menu")[0])
     cv2.moveWindow(TITLE, 0, 0)
     given = from_words(sys.argv[1:], can) if len(sys.argv) > 1 else None
     while True:

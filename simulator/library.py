@@ -16,7 +16,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 KEEP = HERE / "drives.json"
-FORMAT = 7                       # another number here: drives.json is made anew
+FORMAT = 8                       # another number here: drives.json is made anew
 RACE_S = 60.0                    # a race is so long
 HALF_ROAD, STEP = 4.5, 2.0       # from the middle of the road to its solid lines, and from point to point of a road (cm)
 TRAIL_CM = 120.0                 # so much of the way behind the car is shown
@@ -40,8 +40,9 @@ def inside(folder):
 
 
 def find():
-    """All folders <program>\\Drives\\Drive_..., the newest first"""
-    every = [d for place in places() for program in inside(place) for d in inside(os.path.join(program, "Drives")) if os.path.basename(d).startswith("Drive_")]
+    """All folders <program>\\Drives\\Drive_..., the newest first, also those of a folder with the whole program in it: <folder>\\race_car\\Drives. What the Virtual Car saves was never driven by the real car: it stays out"""
+    programs = [q for place in places() for q in inside(place) if os.path.basename(q).lower() != "virtual_car"]
+    every = [d for q in programs for program in (q, os.path.join(q, "race_car")) for d in inside(os.path.join(program, "Drives")) if os.path.basename(d).startswith("Drive_")]
     return sorted(dict.fromkeys(every), key=os.path.basename, reverse=True)
 
 
@@ -66,7 +67,9 @@ def names(folder):
     """(program, day as 2026-12-27, time as 05:14) from the names of the folders"""
     folder = Path(folder)
     m = re.search(r"(\d{4})(0[1-9]|1[0-2])([0-3]\d)_([0-2]\d)([0-5]\d)", folder.name)
-    return folder.parent.parent.name.replace("_", " "), "%s-%s-%s" % m.groups()[:3] if m else "", "%s:%s" % m.groups()[3:] if m else ""
+    program = folder.parent.parent
+    program = program.parent if program.name.lower() == "race_car" else program      # inside a folder with the whole program: that one has the version in its name
+    return program.name.replace("_", " "), "%s-%s-%s" % m.groups()[:3] if m else "", "%s:%s" % m.groups()[3:] if m else ""
 
 
 # ---- reading one
